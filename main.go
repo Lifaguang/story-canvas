@@ -46,11 +46,14 @@ func main() {
 	// 5. 启动 Wails 桌面窗口
 	app := NewApp()
 	err = wails.Run(&options.App{
-		Title:      "Story Canvas — 故事创作白板",
-		Width:      1600,
-		Height:     960,
-		Fullscreen: false,
-		Frameless:  true,
+		Title:            "Story Canvas — 故事创作白板",
+		Width:            1600,
+		Height:           960,
+		MinWidth:         1024,
+		MinHeight:        640,
+		Fullscreen:       false,
+		Frameless:        true,
+		BackgroundColour: options.NewRGB(16, 16, 18),
 		AssetServer: &assetserver.Options{
 			Assets:  embeddedFrontend,
 			Handler: handler,

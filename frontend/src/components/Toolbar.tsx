@@ -113,6 +113,10 @@ export default function Toolbar() {
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable || target.closest('input, textarea, [contenteditable="true"]'))) {
+        return
+      }
       // 快捷键 Ctrl+H 快速切换菜单栏自动隐藏/固定锁定
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h' && !e.shiftKey) {
         e.preventDefault()
