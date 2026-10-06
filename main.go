@@ -30,17 +30,18 @@ func main() {
 	router := handlers.NewRouterHandler(storageMgr)
 	handler := corsMiddleware(auth.AuthMiddleware(router))
 
-	// 4. 同步先完成 127.0.0.1:8088 监听，确保窗口打开前网络服务 100% 准备就绪
+	// 4. 同步尝试完成 127.0.0.1:8088 监听，确保窗口打开前网络服务 100% 准备就绪
 	ln, err := net.Listen("tcp", "127.0.0.1:8088")
 	if err != nil {
-		log.Fatalf("[API] 无法监听 127.0.0.1:8088: %v", err)
+		log.Printf("[API] 127.0.0.1:8088 端口已被监听（已有实例运行中）: %v", err)
+	} else {
+		log.Println("[API] 本地网络服务已成功监听 http://127.0.0.1:8088")
+		go func() {
+			if err := http.Serve(ln, handler); err != nil && err != http.ErrServerClosed {
+				log.Printf("[API] HTTP 服务退出: %v", err)
+			}
+		}()
 	}
-	log.Println("[API] 本地网络服务已成功监听 http://127.0.0.1:8088")
-	go func() {
-		if err := http.Serve(ln, handler); err != nil && err != http.ErrServerClosed {
-			log.Printf("[API] HTTP 服务退出: %v", err)
-		}
-	}()
 
 	// 5. 启动 Wails 桌面窗口
 	app := NewApp()

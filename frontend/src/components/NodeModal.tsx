@@ -139,6 +139,52 @@ export default function NodeModal() {
     setBounds({ ...currentBoundsRef.current })
   }
 
+  // ── 窗口拖拽移动（无标题栏时仍可在顶部区域按住平移浮窗） ──
+  const isDraggingRef = useRef(false)
+  const dragStartRef = useRef({ mouseX: 0, mouseY: 0, left: 0, top: 0 })
+
+  const onWindowDragStart = (e: React.PointerEvent) => {
+    if (e.button !== 0 || isResizingState) return
+    const target = e.target as HTMLElement
+    // 忽略按钮、输入框、下拉框、富文本等交互控件
+    if (target.closest('button, input, textarea, select, a, .context-menu, [contenteditable="true"]')) {
+      return
+    }
+    // 仅在浮窗顶部 48px 区域内按住触发窗口移动
+    const rect = modalRef.current?.getBoundingClientRect()
+    if (!rect || e.clientY - rect.top > 48) return
+
+    isDraggingRef.current = true
+    dragStartRef.current = {
+      mouseX: e.clientX,
+      mouseY: e.clientY,
+      left: currentBoundsRef.current.left,
+      top: currentBoundsRef.current.top,
+    }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+
+  const onWindowDragMove = (e: React.PointerEvent) => {
+    if (!isDraggingRef.current || !modalRef.current) return
+    const dx = e.clientX - dragStartRef.current.mouseX
+    const dy = e.clientY - dragStartRef.current.mouseY
+    const nextLeft = dragStartRef.current.left + dx
+    const nextTop = dragStartRef.current.top + dy
+    currentBoundsRef.current.left = nextLeft
+    currentBoundsRef.current.top = nextTop
+    modalRef.current.style.left = `${nextLeft}px`
+    modalRef.current.style.top = `${nextTop}px`
+  }
+
+  const onWindowDragEnd = (e: React.PointerEvent) => {
+    if (!isDraggingRef.current) return
+    isDraggingRef.current = false
+    try {
+      ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+    } catch {}
+    setBounds({ ...currentBoundsRef.current })
+  }
+
   // ── 拦截并调出自定义右键菜单 ──
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -226,13 +272,18 @@ export default function NodeModal() {
         backdropFilter: 'blur(4px)',
         zIndex: 9999,
       }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          closeModal()
+        }
+      }}
       onPointerDown={(e) => e.stopPropagation()} 
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >
       {/* ... style 标签原样保留 ... */}
       <style>{`
         .modal-content-wrapper { container-type: inline-size; container-name: modal; }
-        .modal-content-wrapper .doc-textarea, .modal-content-wrapper .md-content, .modal-content-wrapper .chat-msg-content, .modal-content-wrapper .chat-input { font-size: font-size: var(--font-size-base) !important; }
+        .modal-content-wrapper .doc-textarea, .modal-content-wrapper .md-content, .modal-content-wrapper .chat-msg-content, .modal-content-wrapper .chat-input { font-size: var(--font-size-base) !important; }
         .modal-content-wrapper .md-h1 { font-size: calc(var(--font-size-base) + 6px) !important; }
         .modal-content-wrapper .md-h2 { font-size: calc(var(--font-size-base) + 4px) !important; }
         .modal-content-wrapper .md-h3 { font-size: calc(var(--font-size-base) + 2px) !important; }
@@ -253,47 +304,53 @@ export default function NodeModal() {
           transition: isResizingState ? 'none' : 'border 0.2s',
           color: 'var(--text)', // 👈 保证字体可见
         }}
-        onPointerDown={(e) => e.stopPropagation()} 
+        onPointerDown={onWindowDragStart}
+        onPointerMove={onWindowDragMove}
+        onPointerUp={onWindowDragEnd}
         onContextMenu={handleContextMenu}
       >
         {/* ... resize 的 div 保留 ... */}
         <div onPointerDown={(e) => onResizeStart(e, 'nw')} onPointerMove={onResizeMove} onPointerUp={onResizeEnd} style={{ position: 'absolute', top: 0, left: 0, width: 24, height: 24, cursor: 'nwse-resize', zIndex: 10 }} />
         <div onPointerDown={(e) => onResizeStart(e, 'se')} onPointerMove={onResizeMove} onPointerUp={onResizeEnd} style={{ position: 'absolute', bottom: 0, right: 0, width: 24, height: 24, cursor: 'nwse-resize', zIndex: 10 }} />
 
-        {/* ── 顶栏 ── */}
-        <div
+        {/* ── 右上角极简悬浮关闭按钮（隐藏原本冗余的 42px 独立窗口顶栏） ── */}
+        <button
           style={{
-            height: '42px',
-            backgroundColor: 'var(--surface-2)', // 👈 跟随主题次级背景
-            borderBottom: '1px solid var(--border)',
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: '0 16px', userSelect: 'none',
+            position: 'absolute',
+            top: '8px',
+            right: '12px',
+            width: '26px',
+            height: '26px',
+            borderRadius: '50%',
+            background: 'var(--surface-2)',
+            border: '1px solid var(--border)',
+            color: 'var(--text-muted)',
+            fontSize: '18px',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: 'all 0.15s ease',
+            zIndex: 40,
+            boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
           }}
+          onClick={closeModal}
+          onMouseOver={(e) => {
+            e.currentTarget.style.color = 'var(--danger)'
+            e.currentTarget.style.borderColor = 'var(--danger)'
+            e.currentTarget.style.transform = 'scale(1.08)'
+          }}
+          onMouseOut={(e) => {
+            e.currentTarget.style.color = 'var(--text-muted)'
+            e.currentTarget.style.borderColor = 'var(--border)'
+            e.currentTarget.style.transform = 'scale(1)'
+          }}
+          title="关闭 (Esc)"
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '14px' }}>{modalNode.type === 'doc' ? <FileText size={16} /> : <MessageSquare size={16} />}</span>
-            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text)' }}>
-              {modalNode.title || (modalNode.type === 'doc' ? '编辑文档' : '对话详情')}
-            </span>
-          </div>
-          
-          <button
-            style={{
-              background: 'none', border: 'none',
-              color: 'var(--text-muted)', fontSize: '20px', cursor: 'pointer',
-              padding: '4px 8px', lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              transition: 'color 0.2s', zIndex: 20
-            }}
-            onClick={closeModal}
-            onMouseOver={(e) => (e.currentTarget.style.color = 'var(--danger)')}
-            onMouseOut={(e) => (e.currentTarget.style.color = 'var(--text-muted)')}
-            title="关闭 (Esc)"
-          >
-            ×
-          </button>
-        </div>
+          ×
+        </button>
 
-        {/* ... Modal Content 区域保留 ... */}
+        {/* ... Modal Content 区域（获得全量垂直净空间） ... */}
         <div className="modal-content-wrapper" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', pointerEvents: isResizingState ? 'none' : 'auto', userSelect: isResizingState ? 'none' : 'auto' }}>
           {modalNode.type === 'doc' && modalNode.nodeId && <DocEditor nodeId={modalNode.nodeId} />}
           {modalNode.type === 'chat' && modalNode.nodeId && <ChatPanel nodeId={modalNode.nodeId} />}
