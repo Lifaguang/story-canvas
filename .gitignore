@@ -1,0 +1,15 @@
+# Go
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+data/*.db*
+data/projects/*.db*
+
+# Node / Frontend
+node_modules/
+dist/
+.DS_Store
+*.log
