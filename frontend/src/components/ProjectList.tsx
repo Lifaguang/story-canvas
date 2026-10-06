@@ -27,6 +27,7 @@ import {
 import { api } from '../api'
 import { useStore, Theme } from '../store'
 import type { ProjectData } from '../types'
+import WindowControls, { toggleMaximizeWindow } from './WindowControls'
 
 // ── 封面渐变色板 ──
 const COVER_GRADIENTS = [
@@ -818,7 +819,12 @@ export default function ProjectList() {
       )}
 
       {/* ── 顶部导航栏 ── */}
-      <header className="project-dashboard-header">
+      <header
+        className="project-dashboard-header"
+        onDoubleClick={(e) => {
+          if (e.target === e.currentTarget) toggleMaximizeWindow()
+        }}
+      >
         <div className="dashboard-brand">
           <div className="brand-icon-box">
             <BookOpen size={18} />
@@ -928,6 +934,9 @@ export default function ProjectList() {
           >
             退出登录
           </button>
+
+          {/* 桌面原生级窗口控制按钮 */}
+          <WindowControls />
         </div>
       </header>
 

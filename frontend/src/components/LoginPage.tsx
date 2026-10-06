@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { BookOpen, User, Lock, Eye, EyeOff, LogIn, UserPlus, AlertCircle } from 'lucide-react'
 import { useStore } from '../store'
+import WindowControls, { toggleMaximizeWindow } from './WindowControls'
 
 export default function LoginPage() {
   const setAuth = useStore((s) => s.setAuth)
@@ -52,7 +53,30 @@ export default function LoginPage() {
       backgroundColor: 'var(--bg)',
       color: 'var(--text)',
       fontFamily: 'system-ui, -apple-system, sans-serif',
+      position: 'relative',
     }}>
+      {/* 顶部无边框拖拽控制区 */}
+      <div
+        className="wails-drag-region"
+        onDoubleClick={(e) => {
+          if (e.target === e.currentTarget) toggleMaximizeWindow()
+        }}
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: '42px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          padding: '0 12px',
+          zIndex: 1000,
+        }}
+      >
+        <WindowControls />
+      </div>
+
       <div style={{
         width: '380px',
         backgroundColor: 'var(--surface-2)',

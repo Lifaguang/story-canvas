@@ -50,6 +50,7 @@ func main() {
 		Width:      1600,
 		Height:     960,
 		Fullscreen: false,
+		Frameless:  true,
 		AssetServer: &assetserver.Options{
 			Assets:  embeddedFrontend,
 			Handler: handler,

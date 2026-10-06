@@ -25,6 +25,7 @@ import { useReactFlow } from 'reactflow'
 import { api } from '../api'
 import type { CanvasNodeData } from '../types'
 import ImportDialog from './ImportDialog'
+import WindowControls, { toggleMaximizeWindow } from './WindowControls'
 
 export default function Toolbar() {
   const {
@@ -165,7 +166,12 @@ export default function Toolbar() {
   return (
     <>
       <ImportDialog isOpen={importOpen} onClose={() => setImportOpen(false)} />
-      <header className="toolbar-topbar">
+      <header
+        className="toolbar-topbar"
+        onDoubleClick={(e) => {
+          if (e.target === e.currentTarget) toggleMaximizeWindow()
+        }}
+      >
         {/* ── 左侧：项目导航与模式切换 ── */}
         <div className="toolbar-left-group">
           <button
@@ -375,6 +381,9 @@ export default function Toolbar() {
               <LogOut size={13} className="logout-icon" />
             </button>
           )}
+
+          {/* 桌面原生级窗口控制按钮 */}
+          <WindowControls />
         </div>
       </header>
     </>
