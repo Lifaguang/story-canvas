@@ -1,0 +1,151 @@
+package storage
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"story-canvas/internal/models"
+)
+
+// StorageManager 管理项目本地资产文件的读写与流式分发
+type StorageManager struct {
+	baseDir string
+}
+
+func NewStorageManager(baseDir string) *StorageManager {
+	return &StorageManager{baseDir: baseDir}
+}
+
+func (s *StorageManager) getProjectAssetDir(projectID string) (string, error) {
+	dir := filepath.Join(s.baseDir, "projects", projectID, "assets")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", fmt.Errorf("创建资产目录失败: %w", err)
+	}
+	return dir, nil
+}
+
+// SaveUploadedFile 保存前端上传的文件流，计算 SHA256 哈希作为文件名去重
+func (s *StorageManager) SaveUploadedFile(projectID string, filename string, r io.Reader) (*models.Asset, error) {
+	assetDir, err := s.getProjectAssetDir(projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("读取文件流失败: %w", err)
+	}
+
+	hash := sha256.Sum256(data)
+	hashStr := hex.EncodeToString(hash[:16])
+
+	ext := filepath.Ext(filename)
+	if ext == "" {
+		mimeType := http.DetectContentType(data)
+		exts, _ := mime.ExtensionsByType(mimeType)
+		if len(exts) > 0 {
+			ext = exts[0]
+		} else {
+			ext = ".bin"
+		}
+	}
+
+	savedName := hashStr + ext
+	targetPath := filepath.Join(assetDir, savedName)
+
+	if err := os.WriteFile(targetPath, data, 0644); err != nil {
+		return nil, fmt.Errorf("写入资产文件失败: %w", err)
+	}
+
+	mimeType := mime.TypeByExtension(ext)
+	if mimeType == "" {
+		mimeType = http.DetectContentType(data)
+	}
+
+	return &models.Asset{
+		ID:        savedName,
+		ProjectID: projectID,
+		FileName:  filename,
+		MimeType:  mimeType,
+		Size:      int64(len(data)),
+		URL:       fmt.Sprintf("/api/projects/%s/assets/%s", projectID, savedName),
+	}, nil
+}
+
+// SaveBase64Media 将旧格式或剪贴板直传的 Base64 转存为文件并返回资产
+func (s *StorageManager) SaveBase64Media(projectID string, base64Data string, filenameHint string) (*models.Asset, error) {
+	parts := strings.SplitN(base64Data, ",", 2)
+	raw := base64Data
+	mimeType := "image/png"
+	if len(parts) == 2 {
+		raw = parts[1]
+		if strings.HasPrefix(parts[0], "data:") && strings.Contains(parts[0], ";") {
+			mimeType = strings.TrimPrefix(strings.Split(parts[0], ";")[0], "data:")
+		}
+	}
+
+	data, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, fmt.Errorf("解析 Base64 失败: %w", err)
+	}
+
+	ext := ".png"
+	exts, _ := mime.ExtensionsByType(mimeType)
+	if len(exts) > 0 {
+		ext = exts[0]
+	}
+
+	if filenameHint == "" {
+		filenameHint = "clipboard" + ext
+	}
+
+	assetDir, err := s.getProjectAssetDir(projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	hash := sha256.Sum256(data)
+	hashStr := hex.EncodeToString(hash[:16])
+	savedName := hashStr + ext
+	targetPath := filepath.Join(assetDir, savedName)
+
+	if err := os.WriteFile(targetPath, data, 0644); err != nil {
+		return nil, fmt.Errorf("保存 Base64 资产失败: %w", err)
+	}
+
+	return &models.Asset{
+		ID:        savedName,
+		ProjectID: projectID,
+		FileName:  filenameHint,
+		MimeType:  mimeType,
+		Size:      int64(len(data)),
+		URL:       fmt.Sprintf("/api/projects/%s/assets/%s", projectID, savedName),
+	}, nil
+}
+
+// ServeAsset 流式分发项目本地资产文件，支持 HTTP 强缓存
+func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, projectID string, fileName string) {
+	// 防止路径穿越
+	cleanName := filepath.Base(fileName)
+	assetPath := filepath.Join(s.baseDir, "projects", projectID, "assets", cleanName)
+
+	stat, err := os.Stat(assetPath)
+	if err != nil {
+		http.Error(w, "Asset not found", http.StatusNotFound)
+		return
+	}
+
+	// 静态资产按哈希命名，可安全开启持久缓存
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	http.ServeFile(w, r, assetPath)
+	_ = stat
+}

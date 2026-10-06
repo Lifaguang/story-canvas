@@ -1,0 +1,1239 @@
+package handlers
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"story-canvas/internal/ai"
+	"story-canvas/internal/auth"
+	"story-canvas/internal/database"
+	"story-canvas/internal/models"
+	"story-canvas/internal/storage"
+
+	"github.com/google/uuid"
+)
+
+type RouterHandler struct {
+	storageMgr *storage.StorageManager
+	mux        *http.ServeMux
+}
+
+func NewRouterHandler(storageMgr *storage.StorageManager) *RouterHandler {
+	h := &RouterHandler{
+		storageMgr: storageMgr,
+		mux:        http.NewServeMux(),
+	}
+	h.registerRoutes()
+	return h
+}
+
+func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// CORS 兜底处理（主要支持开发模式直接浏览器调试）
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Project-ID")
+
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	h.mux.ServeHTTP(w, r)
+}
+
+func jsonOK(w http.ResponseWriter, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func jsonErr(w http.ResponseWriter, msg string, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func getProjectDBFromRequest(r *http.Request) (*sql.DB, error) {
+	projectID := r.Header.Get("X-Project-ID")
+	if projectID == "" {
+		projectID = r.PathValue("projectId")
+	}
+	if projectID == "" {
+		return nil, fmt.Errorf("缺少 X-Project-ID 请求头")
+	}
+	if !database.EnsureProjectExists(projectID) {
+		return nil, fmt.Errorf("项目不存在")
+	}
+	return database.ProjectManager.GetProjectDB(projectID)
+}
+
+func (h *RouterHandler) registerRoutes() {
+	m := h.mux
+
+	// 认证（公开）
+	m.HandleFunc("POST /api/auth/register", h.handleRegister)
+	m.HandleFunc("POST /api/auth/login", h.handleLogin)
+
+	// 资产静态文件流分发
+	m.HandleFunc("GET /api/projects/{projectId}/assets/{file}", h.handleGetAsset)
+
+	// 项目管理
+	m.HandleFunc("GET /api/projects", h.handleListProjects)
+	m.HandleFunc("POST /api/projects", h.handleCreateProject)
+	m.HandleFunc("PUT /api/projects/{id}", h.handleUpdateProject)
+	m.HandleFunc("DELETE /api/projects/{id}", h.handleDeleteProject)
+
+	// Provider 管理
+	m.HandleFunc("GET /api/providers", h.handleGetProviders)
+	m.HandleFunc("POST /api/providers", h.handleCreateProvider)
+	m.HandleFunc("PUT /api/providers/{id}", h.handleUpdateProvider)
+	m.HandleFunc("DELETE /api/providers/{id}", h.handleDeleteProvider)
+	m.HandleFunc("POST /api/providers/{id}/test", h.handleTestProvider)
+	m.HandleFunc("GET /api/providers/{id}/models", h.handleGetModels)
+
+	// 设置
+	m.HandleFunc("GET /api/settings/max-nodes", h.handleGetMaxNodes)
+	m.HandleFunc("PUT /api/settings/max-nodes", h.handleUpdateMaxNodes)
+
+	// 搜索
+	m.HandleFunc("GET /api/search", h.handleSearch)
+
+	// 画布核心 CRUD（需 X-Project-ID）
+	m.HandleFunc("GET /api/canvas", h.handleGetCanvas)
+	m.HandleFunc("POST /api/nodes", h.handleCreateNode)
+	m.HandleFunc("POST /api/nodes/batch-update", h.handleBatchUpdateNodes)
+	m.HandleFunc("POST /api/nodes/upload", h.handleUploadNode)
+	m.HandleFunc("PUT /api/nodes/{id}", h.handleUpdateNode)
+	m.HandleFunc("DELETE /api/nodes/{id}", h.handleDeleteNode)
+	m.HandleFunc("POST /api/nodes/{id}/ai-summary", h.handleAISummary)
+	m.HandleFunc("POST /api/nodes/{id}/ai-extract-roles", h.handleAIExtractRoles)
+
+	// 连线
+	m.HandleFunc("POST /api/edges", h.handleCreateEdge)
+	m.HandleFunc("PUT /api/edges/{id}", h.handleUpdateEdge)
+	m.HandleFunc("DELETE /api/edges/{id}", h.handleDeleteEdge)
+
+	// 文档与对话详情
+	m.HandleFunc("GET /api/docs", h.handleGetDoc)
+	m.HandleFunc("PUT /api/docs/{id}", h.handleUpdateDoc)
+	m.HandleFunc("GET /api/chat/{nodeId}", h.handleGetConversation)
+	m.HandleFunc("PUT /api/chat/{nodeId}", h.handleUpdateConversation)
+	m.HandleFunc("POST /api/chat", h.handleChat)
+	m.HandleFunc("POST /api/chat/preview", h.handlePreviewContext)
+
+	// 导入导出
+	m.HandleFunc("GET /api/canvas/export", h.handleExportCanvas)
+	m.HandleFunc("POST /api/canvas/import", h.handleImportCanvas)
+}
+
+// ── 认证逻辑 ──
+
+func (h *RouterHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
+	var count int
+	_ = database.GlobalDB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	if count > 0 {
+		jsonErr(w, "系统已注册主账号，单用户模式禁止新注册", http.StatusForbidden)
+		return
+	}
+
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, "参数格式错误", 400)
+		return
+	}
+	if strings.TrimSpace(req.Username) == "" || len(req.Password) < 6 {
+		jsonErr(w, "密码不能少于6位", 400)
+		return
+	}
+
+	hash, err := auth.HashPassword(req.Password)
+	if err != nil {
+		jsonErr(w, "密码加密失败", 500)
+		return
+	}
+
+	id := uuid.New().String()
+	_, err = database.ExecWrite(database.GlobalDB, "INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)", id, req.Username, hash)
+	if err != nil {
+		jsonErr(w, "创建用户失败", 500)
+		return
+	}
+
+	token, _ := auth.GenerateToken(id)
+	jsonOK(w, map[string]any{"token": token, "user": map[string]string{"id": id, "username": req.Username}})
+}
+
+func (h *RouterHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var count int
+	_ = database.GlobalDB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	if count == 0 {
+		// 没有用户时提示去注册
+		jsonErr(w, "系统尚未注册，请先注册主账号", http.StatusNotFound)
+		return
+	}
+
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, "参数错误", 400)
+		return
+	}
+
+	var u models.User
+	err := database.GlobalDB.QueryRow("SELECT id, username, password_hash FROM users WHERE username = ?", req.Username).
+		Scan(&u.ID, &u.Username, &u.PasswordHash)
+	if err != nil || !auth.CheckPassword(u.PasswordHash, req.Password) {
+		jsonErr(w, "用户名或密码错误", http.StatusUnauthorized)
+		return
+	}
+
+	token, _ := auth.GenerateToken(u.ID)
+	jsonOK(w, map[string]any{"token": token, "user": map[string]string{"id": u.ID, "username": u.Username}})
+}
+
+// ── 项目管理 ──
+
+func (h *RouterHandler) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	rows, err := database.GlobalDB.Query("SELECT id, name, x, y, created_at FROM projects ORDER BY created_at DESC")
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+
+	var list []models.Project
+	for rows.Next() {
+		var p models.Project
+		if err := rows.Scan(&p.ID, &p.Name, &p.X, &p.Y, &p.CreatedAt); err == nil {
+			list = append(list, p)
+		}
+	}
+	jsonOK(w, list)
+}
+
+func (h *RouterHandler) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string  `json:"name"`
+		X    float64 `json:"x"`
+		Y    float64 `json:"y"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = "未命名剧本"
+	}
+	p := models.Project{
+		ID:        uuid.New().String(),
+		Name:      req.Name,
+		X:         req.X,
+		Y:         req.Y,
+		CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
+	}
+
+	_, err := database.ExecWrite(database.GlobalDB, "INSERT INTO projects (id, name, x, y) VALUES (?, ?, ?, ?)", p.ID, p.Name, p.X, p.Y)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+
+	// 提前初始化该项目的独立数据库
+	_, _ = database.ProjectManager.GetProjectDB(p.ID)
+	jsonOK(w, p)
+}
+
+func (h *RouterHandler) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Name string  `json:"name"`
+		X    float64 `json:"x"`
+		Y    float64 `json:"y"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	_, err := database.ExecWrite(database.GlobalDB, "UPDATE projects SET name=?, x=?, y=? WHERE id=?", req.Name, req.X, req.Y, id)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	database.ProjectManager.CloseProjectDB(id)
+	_, _ = database.ExecWrite(database.GlobalDB, "DELETE FROM projects WHERE id=?", id)
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+// ── 资产静态分发与上传 ──
+
+func (h *RouterHandler) handleGetAsset(w http.ResponseWriter, r *http.Request) {
+	projectID := r.PathValue("projectId")
+	file := r.PathValue("file")
+	h.storageMgr.ServeAsset(w, r, projectID, file)
+}
+
+func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	projectID := r.Header.Get("X-Project-ID")
+
+	if err := r.ParseMultipartForm(50 << 20); err != nil {
+		jsonErr(w, "解析上传表单失败: "+err.Error(), 400)
+		return
+	}
+
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		jsonErr(w, "未收到上传文件", 400)
+		return
+	}
+	defer file.Close()
+
+	xVal := 200.0
+	yVal := 200.0
+	fmt.Sscanf(r.FormValue("x"), "%f", &xVal)
+	fmt.Sscanf(r.FormValue("y"), "%f", &yVal)
+
+	contentType := header.Header.Get("Content-Type")
+	filename := header.Filename
+
+	// 判断是否为图片
+	isImage := strings.HasPrefix(contentType, "image/") ||
+		strings.HasSuffix(strings.ToLower(filename), ".png") ||
+		strings.HasSuffix(strings.ToLower(filename), ".jpg") ||
+		strings.HasSuffix(strings.ToLower(filename), ".jpeg") ||
+		strings.HasSuffix(strings.ToLower(filename), ".webp") ||
+		strings.HasSuffix(strings.ToLower(filename), ".gif")
+
+	nodeID := uuid.New().String()
+
+	if isImage {
+		asset, err := h.storageMgr.SaveUploadedFile(projectID, filename, file)
+		if err != nil {
+			jsonErr(w, "保存图片失败: "+err.Error(), 500)
+			return
+		}
+
+		dataJSON, _ := json.Marshal(map[string]any{
+			"url":      asset.URL,
+			"asset_id": asset.ID,
+			"filename": asset.FileName,
+			"size":     asset.Size,
+		})
+
+		node := models.CanvasNode{
+			ID:     nodeID,
+			Type:   "image",
+			X:      xVal,
+			Y:      yVal,
+			Width:  320,
+			Height: 240,
+			Title:  strings.TrimSuffix(filename, "."+strings.Split(filename, ".")[len(strings.Split(filename, "."))-1]),
+			Data:   string(dataJSON),
+		}
+
+		_, err = database.ExecWrite(projectDB, "INSERT INTO canvas_nodes (id, type, x, y, width, height, title, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			node.ID, node.Type, node.X, node.Y, node.Width, node.Height, node.Title, node.Data)
+		if err != nil {
+			jsonErr(w, err.Error(), 500)
+			return
+		}
+		jsonOK(w, node)
+		return
+	}
+
+	// 否则作为文档卡片读入正文
+	contentBytes, err := io.ReadAll(file)
+	if err != nil {
+		jsonErr(w, "读取文件失败", 500)
+		return
+	}
+	content := string(contentBytes)
+
+	node := models.CanvasNode{
+		ID:     nodeID,
+		Type:   "document",
+		X:      xVal,
+		Y:      yVal,
+		Width:  280,
+		Height: 180,
+		Title:  filename,
+		Data:   "{}",
+	}
+
+	err = database.WithWriteTx(projectDB, func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO canvas_nodes (id, type, x, y, width, height, title, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			node.ID, node.Type, node.X, node.Y, node.Width, node.Height, node.Title, node.Data)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec("INSERT INTO docs (node_id, title, content) VALUES (?, ?, ?)", node.ID, node.Title, content)
+		return err
+	})
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, node)
+}
+
+// ── 画布节点与连线 CRUD ──
+
+func (h *RouterHandler) handleGetCanvas(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	nodes, err := database.GetAllNodes(projectDB)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	edges, err := database.GetAllEdges(projectDB)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+
+	if nodes == nil {
+		nodes = []models.CanvasNode{}
+	}
+	if edges == nil {
+		edges = []models.CanvasEdge{}
+	}
+
+	jsonOK(w, map[string]any{"nodes": nodes, "edges": edges})
+}
+
+func (h *RouterHandler) handleCreateNode(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	var node models.CanvasNode
+	if err := json.NewDecoder(r.Body).Decode(&node); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	if node.ID == "" {
+		node.ID = uuid.New().String()
+	}
+	if node.Width == 0 {
+		node.Width = 260
+	}
+	if node.Height == 0 {
+		node.Height = 160
+	}
+
+	err = database.WithWriteTx(projectDB, func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO canvas_nodes (id, type, x, y, width, height, title, data, collapsed, group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			node.ID, node.Type, node.X, node.Y, node.Width, node.Height, node.Title, node.Data, node.Collapsed, node.GroupID)
+		if err != nil {
+			return err
+		}
+
+		if node.Type == "document" {
+			_, err = tx.Exec("INSERT INTO docs (node_id, title, content) VALUES (?, ?, '')", node.ID, node.Title)
+		} else if node.Type == "chat" {
+			_, err = tx.Exec("INSERT INTO conversations (id, node_id, title) VALUES (?, ?, ?)", uuid.New().String(), node.ID, node.Title)
+		}
+		return err
+	})
+
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, node)
+}
+
+func (h *RouterHandler) handleBatchUpdateNodes(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	var req struct {
+		Nodes []struct {
+			ID        string   `json:"id"`
+			X         *float64 `json:"x"`
+			Y         *float64 `json:"y"`
+			Width     *float64 `json:"width"`
+			Height    *float64 `json:"height"`
+			GroupID   *string  `json:"group_id"`
+			Collapsed *bool    `json:"collapsed"`
+		} `json:"nodes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	err = database.WithWriteTx(projectDB, func(tx *sql.Tx) error {
+		for _, up := range req.Nodes {
+			query := "UPDATE canvas_nodes SET "
+			var updates []string
+			var args []any
+
+			if up.X != nil {
+				updates = append(updates, "x=?")
+				args = append(args, *up.X)
+			}
+			if up.Y != nil {
+				updates = append(updates, "y=?")
+				args = append(args, *up.Y)
+			}
+			if up.Width != nil {
+				updates = append(updates, "width=?")
+				args = append(args, *up.Width)
+			}
+			if up.Height != nil {
+				updates = append(updates, "height=?")
+				args = append(args, *up.Height)
+			}
+			if up.GroupID != nil {
+				updates = append(updates, "group_id=?")
+				args = append(args, *up.GroupID)
+			}
+			if up.Collapsed != nil {
+				updates = append(updates, "collapsed=?")
+				args = append(args, *up.Collapsed)
+			}
+			if len(updates) == 0 {
+				continue
+			}
+
+			query += strings.Join(updates, ", ") + " WHERE id=?"
+			args = append(args, up.ID)
+			if _, err := tx.Exec(query, args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	id := r.PathValue("id")
+
+	var req map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	allowedCols := map[string]bool{
+		"x": true, "y": true, "width": true, "height": true,
+		"title": true, "data": true, "collapsed": true, "group_id": true,
+	}
+
+	var updates []string
+	var args []any
+	for k, v := range req {
+		if allowedCols[k] {
+			updates = append(updates, k+"=?")
+			args = append(args, v)
+		}
+	}
+
+	if len(updates) > 0 {
+		q := "UPDATE canvas_nodes SET " + strings.Join(updates, ", ") + " WHERE id=?"
+		args = append(args, id)
+		_, err = database.ExecWrite(projectDB, q, args...)
+		if err != nil {
+			jsonErr(w, err.Error(), 500)
+			return
+		}
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	id := r.PathValue("id")
+
+	err = database.WithWriteTx(projectDB, func(tx *sql.Tx) error {
+		_, _ = tx.Exec("DELETE FROM canvas_nodes WHERE id=?", id)
+		_, _ = tx.Exec("DELETE FROM canvas_edges WHERE source=? OR target=?", id, id)
+		_, _ = tx.Exec("DELETE FROM docs WHERE node_id=?", id)
+		_, _ = tx.Exec("DELETE FROM conversations WHERE node_id=?", id)
+		return nil
+	})
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleCreateEdge(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	var edge models.CanvasEdge
+	if err := json.NewDecoder(r.Body).Decode(&edge); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	if edge.ID == "" {
+		edge.ID = uuid.New().String()
+	}
+	if edge.Type == "" {
+		edge.Type = "inherit"
+	}
+
+	_, err = database.ExecWrite(projectDB, "INSERT INTO canvas_edges (id, source, target, type, note) VALUES (?, ?, ?, ?, ?)",
+		edge.ID, edge.Source, edge.Target, edge.Type, edge.Note)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, edge)
+}
+
+func (h *RouterHandler) handleUpdateEdge(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	id := r.PathValue("id")
+
+	var req struct {
+		Type string `json:"type"`
+		Note string `json:"note"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	_, err = database.ExecWrite(projectDB, "UPDATE canvas_edges SET type=?, note=? WHERE id=?", req.Type, req.Note, id)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleDeleteEdge(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	id := r.PathValue("id")
+	_, err = database.ExecWrite(projectDB, "DELETE FROM canvas_edges WHERE id=?", id)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+// ── 文档与对话 ──
+
+func (h *RouterHandler) handleGetDoc(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	nodeID := r.URL.Query().Get("node_id")
+	doc, err := database.GetDocByNodeID(projectDB, nodeID)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	if doc == nil {
+		jsonOK(w, models.Doc{NodeID: nodeID})
+		return
+	}
+	jsonOK(w, doc)
+}
+
+func (h *RouterHandler) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	nodeID := r.PathValue("id")
+
+	var req struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		HTML    string `json:"html"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	_, err = database.ExecWrite(projectDB, `INSERT INTO docs (node_id, title, content, html, updated_at) 
+		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+		ON CONFLICT(node_id) DO UPDATE SET title=excluded.title, content=excluded.content, html=excluded.html, updated_at=CURRENT_TIMESTAMP`,
+		nodeID, req.Title, req.Content, req.HTML)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	// 同步节点标题
+	if req.Title != "" {
+		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=? WHERE id=?", req.Title, nodeID)
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleGetConversation(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	nodeID := r.PathValue("nodeId")
+	conv, err := database.GetConvByNodeID(projectDB, nodeID)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	if conv == nil {
+		jsonOK(w, models.Conversation{NodeID: nodeID, Messages: "[]"})
+		return
+	}
+	jsonOK(w, conv)
+}
+
+func (h *RouterHandler) handleUpdateConversation(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	nodeID := r.PathValue("nodeId")
+
+	var req struct {
+		Title        string `json:"title"`
+		ProviderID   string `json:"provider_id"`
+		SystemPrompt string `json:"system_prompt"`
+		Messages     string `json:"messages"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	_, err = database.ExecWrite(projectDB, `INSERT INTO conversations (id, node_id, title, provider_id, system_prompt, messages)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(node_id) DO UPDATE SET title=excluded.title, provider_id=excluded.provider_id, system_prompt=excluded.system_prompt, messages=excluded.messages`,
+		uuid.New().String(), nodeID, req.Title, req.ProviderID, req.SystemPrompt, req.Messages)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+// ── AI 聊天与预览 ──
+
+func (h *RouterHandler) handlePreviewContext(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	var req models.ChatRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	mode := req.ContextMode
+	if mode == "" {
+		mode = "static"
+	}
+	xml, imgs := ai.CollectContextAndImages(projectDB, req.NodeID, mode, req.Message)
+	jsonOK(w, map[string]any{"xml": xml, "image_count": len(imgs)})
+}
+
+func (h *RouterHandler) handleChat(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	var req models.ChatRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	conv, _ := database.GetConvByNodeID(projectDB, req.NodeID)
+	var prov *models.APIProvider
+	if conv != nil && conv.ProviderID != "" {
+		prov, _ = database.GetProviderByID(conv.ProviderID)
+	}
+	if prov == nil {
+		prov, _ = database.GetDefaultProvider()
+	}
+	if prov == nil || prov.Model == "" {
+		jsonErr(w, "未配置可用的 AI 模型，请前往设置配置 Provider", 500)
+		return
+	}
+
+	mode := req.ContextMode
+	if mode == "" {
+		mode = "static"
+	}
+	xmlContext, imageMsgs := ai.CollectContextAndImages(projectDB, req.NodeID, mode, req.Message)
+
+	systemPrompt := ""
+	if conv != nil {
+		systemPrompt = conv.SystemPrompt
+	}
+	if systemPrompt == "" {
+		systemPrompt = "你是一个高水准的文学创作与戏剧编剧助手。请基于上游背景上下文提供精准、充满张力的回答。"
+	}
+
+	var payloadMessages []ai.LLMMessage
+	// 桶 1：System 设定 + XML 上下文
+	fullSys := systemPrompt
+	if xmlContext != "" {
+		fullSys += "\n\n以下是剧本的前序上下文设定：\n" + xmlContext
+	}
+	payloadMessages = append(payloadMessages, ai.LLMMessage{Role: "system", Content: fullSys})
+
+	// 桶 2：多模态视觉参考
+	payloadMessages = append(payloadMessages, imageMsgs...)
+
+	// 桶 3：纯净历史对话
+	var history []ai.LLMMessage
+	if conv != nil && conv.Messages != "" && conv.Messages != "[]" {
+		_ = json.Unmarshal([]byte(conv.Messages), &history)
+		payloadMessages = append(payloadMessages, history...)
+	}
+
+	// 桶 4：本次用户发问
+	payloadMessages = append(payloadMessages, ai.LLMMessage{Role: "user", Content: req.Message})
+
+	// 执行 SSE 流式生成
+	fullResponse, err := ai.StreamChatCompletion(w, r, prov, payloadMessages)
+	if err != nil {
+		return
+	}
+
+	// 纯净历史持久化：仅追加本次 user 和 assistant
+	history = append(history, ai.LLMMessage{Role: "user", Content: req.Message})
+	history = append(history, ai.LLMMessage{Role: "assistant", Content: fullResponse})
+
+	historyJSON, _ := json.Marshal(history)
+	_, _ = database.ExecWrite(projectDB, `UPDATE conversations SET messages=? WHERE node_id=?`, string(historyJSON), req.NodeID)
+}
+
+func (h *RouterHandler) handleAISummary(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	nodeID := r.PathValue("id")
+	doc, _ := database.GetDocByNodeID(projectDB, nodeID)
+	if doc == nil || strings.TrimSpace(doc.Content) == "" {
+		jsonErr(w, "文档没有正文内容", 400)
+		return
+	}
+
+	prov, _ := database.GetDefaultProvider()
+	if prov == nil || prov.Model == "" {
+		jsonErr(w, "未配置 AI 模型", 500)
+		return
+	}
+
+	prompt := "请为以下剧本文档提炼一个不超过 20 字的精准一句话摘要：\n\n" + doc.Content
+	summary, err := ai.CallLLM(prov, []ai.LLMMessage{{Role: "user", Content: prompt}})
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"summary": strings.TrimSpace(summary)})
+}
+
+func (h *RouterHandler) handleAIExtractRoles(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	nodeID := r.PathValue("id")
+
+	var req models.EntityExtractRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	content := ""
+	doc, _ := database.GetDocByNodeID(projectDB, nodeID)
+	if doc != nil && doc.Content != "" {
+		content = doc.Content
+	}
+	if content == "" {
+		conv, _ := database.GetConvByNodeID(projectDB, nodeID)
+		if conv != nil && conv.Messages != "" && conv.Messages != "[]" {
+			content = conv.Messages
+		}
+	}
+	if content == "" {
+		jsonErr(w, "当前节点没有可提炼的文本内容", 400)
+		return
+	}
+
+	prov, _ := database.GetDefaultProvider()
+	if prov == nil || prov.Model == "" {
+		jsonErr(w, "未配置 AI 模型", 500)
+		return
+	}
+
+	res, err := ai.ExtractRolesAndScenes(content, req.CustomRule, prov)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, res)
+}
+
+// ── Provider 配置 ──
+
+func (h *RouterHandler) handleGetProviders(w http.ResponseWriter, r *http.Request) {
+	rows, err := database.GlobalDB.Query("SELECT id, name, type, base_url, api_key, model, is_default FROM api_providers")
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+
+	var list []models.APIProvider
+	for rows.Next() {
+		var p models.APIProvider
+		var def int
+		if err := rows.Scan(&p.ID, &p.Name, &p.Type, &p.BaseURL, &p.APIKey, &p.Model, &def); err == nil {
+			p.IsDefault = def == 1
+			list = append(list, p)
+		}
+	}
+	jsonOK(w, list)
+}
+
+func (h *RouterHandler) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
+	var p models.APIProvider
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	p.ID = uuid.New().String()
+	_, err := database.ExecWrite(database.GlobalDB, "INSERT INTO api_providers (id, name, type, base_url, api_key, model, is_default) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		p.ID, p.Name, p.Type, p.BaseURL, p.APIKey, p.Model, p.IsDefault)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, p)
+}
+
+func (h *RouterHandler) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var p models.APIProvider
+	_ = json.NewDecoder(r.Body).Decode(&p)
+	_, err := database.ExecWrite(database.GlobalDB, "UPDATE api_providers SET name=?, type=?, base_url=?, api_key=?, model=?, is_default=? WHERE id=?",
+		p.Name, p.Type, p.BaseURL, p.APIKey, p.Model, p.IsDefault, id)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_, err := database.ExecWrite(database.GlobalDB, "DELETE FROM api_providers WHERE id=?", id)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleTestProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	prov, err := database.GetProviderByID(id)
+	if err != nil {
+		jsonErr(w, "未找到 Provider", 404)
+		return
+	}
+	testMsg := []ai.LLMMessage{{Role: "user", Content: "hi"}}
+	_, err = ai.CallLLM(prov, testMsg)
+	if err != nil {
+		jsonErr(w, "连接测试失败: "+err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok", "message": "连接成功"})
+}
+
+func (h *RouterHandler) handleGetModels(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	prov, err := database.GetProviderByID(id)
+	if err != nil {
+		jsonErr(w, "未找到 Provider", 404)
+		return
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	req, _ := http.NewRequest("GET", strings.TrimRight(prov.BaseURL, "/")+"/models", nil)
+	if prov.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+prov.APIKey)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	defer resp.Body.Close()
+
+	var result struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+
+	var list []string
+	for _, m := range result.Data {
+		list = append(list, m.ID)
+	}
+	jsonOK(w, list)
+}
+
+// ── 设置与搜索 ──
+
+func (h *RouterHandler) handleGetMaxNodes(w http.ResponseWriter, r *http.Request) {
+	jsonOK(w, map[string]int{"max_upstream_nodes": ai.MaxUpstreamNodes})
+}
+
+func (h *RouterHandler) handleUpdateMaxNodes(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		MaxNodes int `json:"max_upstream_nodes"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.MaxNodes < 3 {
+		req.MaxNodes = 3
+	}
+	if req.MaxNodes > 50 {
+		req.MaxNodes = 50
+	}
+	ai.MaxUpstreamNodes = req.MaxNodes
+	_, _ = database.ExecWrite(database.GlobalDB, "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('max_upstream_nodes', ?)", fmt.Sprintf("%d", req.MaxNodes))
+	jsonOK(w, map[string]int{"max_upstream_nodes": ai.MaxUpstreamNodes})
+}
+
+func (h *RouterHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		jsonOK(w, []models.SearchResult{})
+		return
+	}
+
+	var results []models.SearchResult
+	likeQ := "%" + q + "%"
+
+	// 搜索节点标题
+	rows, err := projectDB.Query("SELECT id, type, title FROM canvas_nodes WHERE title LIKE ?", likeQ)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var r models.SearchResult
+			if err := rows.Scan(&r.NodeID, &r.Type, &r.Title); err == nil {
+				r.Preview = "节点标题匹配"
+				results = append(results, r)
+			}
+		}
+	}
+
+	// 搜索文档正文
+	dRows, err := projectDB.Query("SELECT node_id, title, content FROM docs WHERE content LIKE ? LIMIT 10", likeQ)
+	if err == nil {
+		defer dRows.Close()
+		for dRows.Next() {
+			var nodeID, title, content string
+			if err := dRows.Scan(&nodeID, &title, &content); err == nil {
+				results = append(results, models.SearchResult{
+					Type:    "document",
+					NodeID:  nodeID,
+					Title:   title,
+					Preview: extractMatchPreview(content, q),
+				})
+			}
+		}
+	}
+
+	jsonOK(w, results)
+}
+
+func extractMatchPreview(text string, query string) string {
+	idx := strings.Index(strings.ToLower(text), strings.ToLower(query))
+	if idx == -1 {
+		return text
+	}
+	start := idx - 20
+	if start < 0 {
+		start = 0
+	}
+	end := idx + len(query) + 30
+	if end > len(text) {
+		end = len(text)
+	}
+	return "..." + text[start:end] + "..."
+}
+
+// ── 导入导出 ──
+
+func (h *RouterHandler) handleExportCanvas(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	nodes, _ := database.GetAllNodes(projectDB)
+	edges, _ := database.GetAllEdges(projectDB)
+
+	var fullDocs []models.Doc
+	var fullConvs []models.Conversation
+	for _, n := range nodes {
+		if doc, _ := database.GetDocByNodeID(projectDB, n.ID); doc != nil {
+			fullDocs = append(fullDocs, *doc)
+		}
+		if conv, _ := database.GetConvByNodeID(projectDB, n.ID); conv != nil {
+			fullConvs = append(fullConvs, *conv)
+		}
+	}
+
+	payload := map[string]any{
+		"version":       2,
+		"exported_at":   time.Now().Format(time.RFC3339),
+		"nodes":         nodes,
+		"edges":         edges,
+		"docs":          fullDocs,
+		"conversations": fullConvs,
+	}
+	jsonOK(w, payload)
+}
+
+func (h *RouterHandler) handleImportCanvas(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	var payload struct {
+		Nodes         []models.CanvasNode    `json:"nodes"`
+		Edges         []models.CanvasEdge    `json:"edges"`
+		Docs          []models.Doc           `json:"docs"`
+		Conversations []models.Conversation  `json:"conversations"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	// ID 重映射字典（防止与其他节点主键冲突）
+	idMap := make(map[string]string)
+	for i := range payload.Nodes {
+		oldID := payload.Nodes[i].ID
+		newID := uuid.New().String()
+		idMap[oldID] = newID
+		payload.Nodes[i].ID = newID
+	}
+
+	err = database.WithWriteTx(projectDB, func(tx *sql.Tx) error {
+		for _, n := range payload.Nodes {
+			newGroupID := idMap[n.GroupID]
+			_, err := tx.Exec("INSERT INTO canvas_nodes (id, type, x, y, width, height, title, data, collapsed, group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				n.ID, n.Type, n.X, n.Y, n.Width, n.Height, n.Title, n.Data, n.Collapsed, newGroupID)
+			if err != nil {
+				return err
+			}
+		}
+		for _, e := range payload.Edges {
+			newSrc := idMap[e.Source]
+			newTgt := idMap[e.Target]
+			if newSrc != "" && newTgt != "" {
+				_, err := tx.Exec("INSERT INTO canvas_edges (id, source, target, type, note) VALUES (?, ?, ?, ?, ?)",
+					uuid.New().String(), newSrc, newTgt, e.Type, e.Note)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		for _, d := range payload.Docs {
+			if newID := idMap[d.NodeID]; newID != "" {
+				_, err := tx.Exec("INSERT INTO docs (node_id, title, content, html) VALUES (?, ?, ?, ?)", newID, d.Title, d.Content, d.HTML)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		for _, c := range payload.Conversations {
+			if newID := idMap[c.NodeID]; newID != "" {
+				_, err := tx.Exec("INSERT INTO conversations (id, node_id, title, provider_id, system_prompt, messages) VALUES (?, ?, ?, ?, ?, ?)",
+					uuid.New().String(), newID, c.Title, c.ProviderID, c.SystemPrompt, c.Messages)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]string{"status": "ok"})
+}
