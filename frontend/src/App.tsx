@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import React, { useEffect } from 'react'
 import { ReactFlowProvider } from 'reactflow'
 import Canvas from './components/Canvas'
 import Toolbar from './components/Toolbar'
@@ -11,6 +11,65 @@ import EdgeContextMenu from './components/EdgeContextMenu'
 import NodeModal from './components/NodeModal'
 import LoginPage from './components/LoginPage'
 import ProjectList from './components/ProjectList'
+
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props)
+    this.state = { hasError: false, error: null }
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error }
+  }
+
+  componentDidCatch(error: Error, info: any) {
+    console.error('[Story Canvas ErrorBoundary]', error, info)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: '#0c0b09',
+          color: '#e4ddd0',
+          padding: '24px',
+          textAlign: 'center',
+        }}>
+          <h2 style={{ fontSize: '20px', marginBottom: '12px', color: '#c89b5e' }}>界面渲染遇到异常</h2>
+          <p style={{ color: '#7a7468', marginBottom: '24px', maxWidth: '500px', fontSize: '13px' }}>
+            {this.state.error?.message || '未知错误'}
+          </p>
+          <button
+            onClick={() => {
+              this.setState({ hasError: false, error: null })
+              window.location.reload()
+            }}
+            style={{
+              padding: '8px 20px',
+              backgroundColor: '#c89b5e',
+              border: 'none',
+              borderRadius: '6px',
+              color: '#ffffff',
+              cursor: 'pointer',
+              fontWeight: 600,
+            }}
+          >
+            重新加载
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 function MainApp() {
   const theme = useStore((s) => s.theme)
@@ -47,7 +106,17 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
 
-  if (!token) return <LoginPage />
-  if (!currentProjectId) return <ReactFlowProvider><ProjectList /></ReactFlowProvider>
-  return <MainApp />
+  return (
+    <ErrorBoundary>
+      {!token ? (
+        <LoginPage />
+      ) : !currentProjectId ? (
+        <ReactFlowProvider>
+          <ProjectList />
+        </ReactFlowProvider>
+      ) : (
+        <MainApp />
+      )}
+    </ErrorBoundary>
+  )
 }

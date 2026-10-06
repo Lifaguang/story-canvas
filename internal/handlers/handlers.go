@@ -212,13 +212,31 @@ func (h *RouterHandler) handleListProjects(w http.ResponseWriter, r *http.Reques
 	}
 	defer rows.Close()
 
-	var list []models.Project
+	list := make([]models.Project, 0)
 	for rows.Next() {
 		var p models.Project
 		if err := rows.Scan(&p.ID, &p.Name, &p.X, &p.Y, &p.CreatedAt); err == nil {
 			list = append(list, p)
 		}
 	}
+
+	// 🛡️ 如果是新安装无任何项目，自动初始化一个默认故事项目，确保新用户立刻能进入创作
+	if len(list) == 0 {
+		defaultID := uuid.New().String()
+		defaultName := "我的创作项目"
+		_, err := database.GlobalDB.Exec("INSERT INTO projects (id, name, x, y) VALUES (?, ?, ?, ?)", defaultID, defaultName, 100, 100)
+		if err == nil {
+			database.EnsureProjectExists(defaultID)
+			list = append(list, models.Project{
+				ID:        defaultID,
+				Name:      defaultName,
+				X:         100,
+				Y:         100,
+				CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
+			})
+		}
+	}
+
 	jsonOK(w, list)
 }
 
@@ -230,7 +248,7 @@ func (h *RouterHandler) handleCreateProject(w http.ResponseWriter, r *http.Reque
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	if strings.TrimSpace(req.Name) == "" {
-		req.Name = "未命名剧本"
+		req.Name = "新项目"
 	}
 	p := models.Project{
 		ID:        uuid.New().String(),
@@ -1032,7 +1050,7 @@ func (h *RouterHandler) handleGetProviders(w http.ResponseWriter, r *http.Reques
 	}
 	defer rows.Close()
 
-	var list []models.APIProvider
+	list := make([]models.APIProvider, 0)
 	for rows.Next() {
 		var p models.APIProvider
 		var def int
@@ -1130,7 +1148,7 @@ func (h *RouterHandler) handleGetModels(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var list []string
+	list := make([]string, 0)
 	for _, m := range result.Data {
 		list = append(list, m.ID)
 	}
@@ -1171,7 +1189,7 @@ func (h *RouterHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var results []models.SearchResult
+	results := make([]models.SearchResult, 0)
 	likeQ := "%" + q + "%"
 
 	// 搜索节点标题

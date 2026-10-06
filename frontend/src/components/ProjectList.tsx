@@ -476,9 +476,10 @@ export default function ProjectList() {
 
   // 搜索过滤
   const filteredProjects = useMemo(() => {
-    if (!searchText.trim()) return allProjects
+    const list = Array.isArray(allProjects) ? allProjects : []
+    if (!searchText.trim()) return list
     const q = searchText.trim().toLowerCase()
-    return allProjects.filter((p) =>
+    return list.filter((p) =>
       (p.name || '').toLowerCase().includes(q)
     )
   }, [allProjects, searchText])
@@ -487,9 +488,10 @@ export default function ProjectList() {
     try {
       setLoading(true)
       const projects = await api.getProjects()
-      setAllProjects(projects)
+      setAllProjects(Array.isArray(projects) ? projects : [])
     } catch (err) {
       console.error('[ProjectList] load error:', err)
+      setAllProjects([])
     } finally {
       setLoading(false)
     }
@@ -507,11 +509,12 @@ export default function ProjectList() {
 
   // 从 allProjects + searchText 生成 ReactFlow nodes（网格布局）
   useEffect(() => {
+    const validAll = Array.isArray(allProjects) ? allProjects : []
     const displayProjects = searchText.trim()
       ? filteredProjects
-      : allProjects
+      : validAll
 
-    const rfNodes: Node[] = displayProjects.map((p: ProjectData, i: number) => ({
+    const rfNodes: Node[] = (displayProjects || []).map((p: ProjectData, i: number) => ({
       id: p.id,
       type: 'project',
       position: computeGridPosition(i),
@@ -830,28 +833,71 @@ export default function ProjectList() {
             加载中...
           </div>
         ) : (
-          <ReactFlow
-            nodes={nodes}
-            onNodesChange={onNodesChange}
-            nodeTypes={projectListNodeTypes}
-            onNodeDoubleClick={handleNodeDoubleClick}
-            onNodeClick={handleProjectClick}
-            onNodeContextMenu={handleNodeContextMenu}
-            onPaneContextMenu={handlePaneContextMenu}
-            onPaneClick={closeContextMenu}
-            panOnDrag={[1, 2]}
-            selectionOnDrag={false}
-            deleteKeyCode={null}
-            zoomOnDoubleClick={false}
-            minZoom={0.1}
-            maxZoom={3}
-            proOptions={{ hideAttribution: true }}
-            fitView
-            fitViewOptions={{ padding: 0.3, duration: 300 }}
-            style={{ position: 'absolute', inset: 0 }}
-          >
-            <Background gap={24} size={1} color="var(--bg-pattern)" />
-          </ReactFlow>
+          <>
+            {nodes.length === 0 && (
+              <div style={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                textAlign: 'center',
+                zIndex: 10,
+                pointerEvents: 'auto',
+                backgroundColor: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+                borderRadius: '16px',
+                padding: '36px 44px',
+                boxShadow: '0 8px 32px var(--shadow)',
+                maxWidth: '420px',
+              }}>
+                <div style={{ fontSize: '40px', marginBottom: '16px' }}>📖</div>
+                <div style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text)', marginBottom: '8px' }}>
+                  欢迎使用 Story Canvas 创作白板
+                </div>
+                <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '24px', lineHeight: 1.6 }}>
+                  当前暂无故事项目，点击下方按钮立即创建，开启你的文学与故事创作之旅：
+                </div>
+                <button
+                  onClick={handleCreateProject}
+                  style={{
+                    padding: '10px 24px',
+                    backgroundColor: 'var(--accent)',
+                    border: 'none',
+                    borderRadius: '8px',
+                    color: 'var(--text-on-accent)',
+                    cursor: 'pointer',
+                    fontSize: '14px',
+                    fontWeight: 600,
+                    boxShadow: '0 4px 16px var(--shadow)',
+                  }}
+                >
+                  + 新建第一个项目
+                </button>
+              </div>
+            )}
+            <ReactFlow
+              nodes={nodes}
+              onNodesChange={onNodesChange}
+              nodeTypes={projectListNodeTypes}
+              onNodeDoubleClick={handleNodeDoubleClick}
+              onNodeClick={handleProjectClick}
+              onNodeContextMenu={handleNodeContextMenu}
+              onPaneContextMenu={handlePaneContextMenu}
+              onPaneClick={closeContextMenu}
+              panOnDrag={[1, 2]}
+              selectionOnDrag={false}
+              deleteKeyCode={null}
+              zoomOnDoubleClick={false}
+              minZoom={0.1}
+              maxZoom={3}
+              proOptions={{ hideAttribution: true }}
+              fitView
+              fitViewOptions={{ padding: 0.3, duration: 300 }}
+              style={{ position: 'absolute', inset: 0 }}
+            >
+              <Background gap={24} size={1} color="var(--bg-pattern)" />
+            </ReactFlow>
+          </>
         )}
       </div>
     </div>
