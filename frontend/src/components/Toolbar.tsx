@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import {
   Download,
   Upload,
@@ -19,6 +19,9 @@ import {
   Sun,
   Moon,
   Coffee,
+  Pin,
+  PinOff,
+  ChevronDown,
 } from 'lucide-react'
 import { useStore, Theme } from '../store'
 import { useReactFlow } from 'reactflow'
@@ -31,6 +34,8 @@ export default function Toolbar() {
   const {
     toggleSettings,
     toggleSearch,
+    settingsOpen,
+    searchOpen,
     refresh,
     theme,
     setTheme,
@@ -38,6 +43,8 @@ export default function Toolbar() {
     setMode,
     isWindowMode,
     toggleWindowMode,
+    toolbarAutoHide,
+    toggleToolbarAutoHide,
     fontSize,
     setFontSize,
     user,
@@ -50,6 +57,78 @@ export default function Toolbar() {
   const fileRef = useRef<HTMLInputElement>(null)
   const imageFileRef = useRef<HTMLInputElement>(null)
   const [importOpen, setImportOpen] = useState(false)
+
+  // ── 菜单栏自动隐藏与展开控制 ──
+  const [isRevealed, setIsRevealed] = useState(!toolbarAutoHide)
+  const hideTimerRef = useRef<any>(null)
+  const isHoveredRef = useRef(false)
+
+  // 当外部弹窗打开（设置/搜索/导入）或非自动隐藏模式时，锁定保持展开
+  const isLockedOpen = !toolbarAutoHide || settingsOpen || searchOpen || importOpen
+
+  const showToolbar = () => {
+    isHoveredRef.current = true
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
+    setIsRevealed(true)
+  }
+
+  const hideToolbar = (delay = 280) => {
+    isHoveredRef.current = false
+    if (isLockedOpen) return
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
+    hideTimerRef.current = setTimeout(() => {
+      if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen) {
+        setIsRevealed(false)
+      }
+    }, delay)
+  }
+
+  useEffect(() => {
+    if (!toolbarAutoHide) {
+      setIsRevealed(true)
+      return
+    }
+
+    // 开启自动隐藏时，初始给用户短暂展示 1.2 秒后平滑收起
+    const initTimer = setTimeout(() => {
+      if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen) {
+        setIsRevealed(false)
+      }
+    }, 1200)
+
+    const handleGlobalMouseMove = (e: MouseEvent) => {
+      // 鼠标光标触碰屏幕最顶端（<= 16px）立即唤出菜单栏
+      if (e.clientY <= 16) {
+        if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
+        setIsRevealed(true)
+      } else if (e.clientY > 64 && !isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen) {
+        if (!hideTimerRef.current) {
+          hideTimerRef.current = setTimeout(() => {
+            if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen) {
+              setIsRevealed(false)
+            }
+          }, 280)
+        }
+      }
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // 快捷键 Ctrl+H 快速切换菜单栏自动隐藏/固定锁定
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h' && !e.shiftKey) {
+        e.preventDefault()
+        toggleToolbarAutoHide()
+      }
+    }
+
+    window.addEventListener('mousemove', handleGlobalMouseMove)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      clearTimeout(initTimer)
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
+      window.removeEventListener('mousemove', handleGlobalMouseMove)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [toolbarAutoHide, settingsOpen, searchOpen, importOpen, toggleToolbarAutoHide])
 
   // ── 创建节点 ──
   const createAtCenter = async (type: string) => {
@@ -166,8 +245,33 @@ export default function Toolbar() {
   return (
     <>
       <ImportDialog isOpen={importOpen} onClose={() => setImportOpen(false)} />
+
+      {/* 顶部感应触发区（当自动隐藏生效且已收起时） */}
+      {toolbarAutoHide && (
+        <div
+          className="toolbar-hover-sensor"
+          onMouseEnter={showToolbar}
+        />
+      )}
+
+      {/* 极简折叠微型指示器（悬停或点击即刻唤出） */}
+      {toolbarAutoHide && !isRevealed && !isLockedOpen && (
+        <div
+          className="toolbar-peek-pill"
+          onMouseEnter={showToolbar}
+          onClick={showToolbar}
+          title="菜单栏已自动折叠，悬停或点击展开 (快捷键 Ctrl+H)"
+        >
+          <ChevronDown size={13} strokeWidth={2.4} />
+        </div>
+      )}
+
       <header
-        className="toolbar-topbar"
+        className={`toolbar-topbar ${toolbarAutoHide ? 'auto-hide-mode' : ''} ${
+          isRevealed || isLockedOpen ? 'revealed' : 'collapsed'
+        }`}
+        onMouseEnter={showToolbar}
+        onMouseLeave={() => hideToolbar(280)}
         onDoubleClick={(e) => {
           if (e.target === e.currentTarget) toggleMaximizeWindow()
         }}
@@ -368,6 +472,31 @@ export default function Toolbar() {
               +
             </button>
           </div>
+
+          {/* 菜单栏自动隐藏 / 锁定固定切换 */}
+          <button
+            className={`icon-tool-btn ${toolbarAutoHide ? 'active' : ''}`}
+            onClick={() => {
+              toggleToolbarAutoHide()
+              showToolbar()
+            }}
+            title={
+              toolbarAutoHide
+                ? '菜单栏当前为【自动隐藏】模式，点击锁定固定 (快捷键 Ctrl+H)'
+                : '菜单栏当前为【固定】模式，点击开启自动隐藏 (快捷键 Ctrl+H)'
+            }
+            style={
+              toolbarAutoHide
+                ? {
+                    color: 'var(--accent)',
+                    backgroundColor: 'rgba(200, 155, 94, 0.16)',
+                    borderColor: 'var(--accent)',
+                  }
+                : undefined
+            }
+          >
+            {toolbarAutoHide ? <PinOff size={15} /> : <Pin size={15} />}
+          </button>
 
           {/* 用户与登出 */}
           {user && (

@@ -73,6 +73,7 @@ class ErrorBoundary extends React.Component<
 
 function MainApp() {
   const theme = useStore((s) => s.theme)
+  const toolbarAutoHide = useStore((s) => s.toolbarAutoHide)
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -80,7 +81,10 @@ function MainApp() {
 
   return (
     <ReactFlowProvider>
-      <div className="app" onContextMenu={(e) => e.preventDefault()}>
+      <div
+        className={`app ${toolbarAutoHide ? 'toolbar-auto-hide' : ''}`}
+        onContextMenu={(e) => e.preventDefault()}
+      >
         <Toolbar />
         <div className="main-area">
           <Canvas />

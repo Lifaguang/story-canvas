@@ -25,6 +25,10 @@ interface AppState {
   isWindowMode: boolean
   toggleWindowMode: () => void
 
+  toolbarAutoHide: boolean
+  toggleToolbarAutoHide: () => void
+  setToolbarAutoHide: (v: boolean) => void
+
   modalNode: { type: 'doc' | 'chat' | null; nodeId: string | null; title: string }
   openModal: (type: 'doc' | 'chat', nodeId: string, title?: string) => void
   closeModal: () => void
@@ -133,6 +137,17 @@ export const useStore = create<AppState>((set) => ({
       };
     }
   }),
+
+  toolbarAutoHide: localStorage.getItem('sc-toolbar-autohide') === 'true',
+  toggleToolbarAutoHide: () => set((s) => {
+    const newVal = !s.toolbarAutoHide;
+    localStorage.setItem('sc-toolbar-autohide', String(newVal));
+    return { toolbarAutoHide: newVal };
+  }),
+  setToolbarAutoHide: (v: boolean) => {
+    localStorage.setItem('sc-toolbar-autohide', String(v));
+    set({ toolbarAutoHide: v });
+  },
 
   modalNode: { type: null, nodeId: null, title: '' },
   openModal: (type, nodeId, title = '') => set((s) => {

@@ -233,10 +233,98 @@ a,
 .user-pill-btn,
 .window-controls-bar,
 .window-controls-bar *,
+.toolbar-peek-pill,
+.toolbar-peek-pill *,
 .no-drag,
 .no-drag * {
   --wails-draggable: no-drag;
   -webkit-app-region: no-drag;
+}
+
+/* ═══════ Toolbar Auto-Hide & Floating Styles ═══════ */
+.app.toolbar-auto-hide {
+  position: relative;
+}
+
+.toolbar-hover-sensor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 14px;
+  z-index: 999;
+  cursor: pointer;
+  background: transparent;
+}
+
+.toolbar-peek-pill {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 18px;
+  padding: 0 18px;
+  background: var(--surface-2);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-top: none;
+  border-bottom-left-radius: 9px;
+  border-bottom-right-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  cursor: pointer;
+  z-index: 998;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: peekPulse 3s infinite ease-in-out;
+}
+
+.toolbar-peek-pill:hover {
+  height: 24px;
+  color: var(--accent);
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  animation: none;
+}
+
+@keyframes peekPulse {
+  0%, 100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+    border-color: var(--accent);
+  }
+}
+
+.toolbar-topbar.auto-hide-mode {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+              opacity 0.2s ease,
+              box-shadow 0.25s ease;
+  will-change: transform, opacity;
+  z-index: 1000;
+}
+
+.toolbar-topbar.auto-hide-mode.collapsed {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: none;
+}
+
+.toolbar-topbar.auto-hide-mode.revealed {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.4);
 }
 
 .toolbar-topbar {
