@@ -28,31 +28,30 @@ func main() {
 
 	// 3. 构建 API 路由与鉴权拦截器
 	router := handlers.NewRouterHandler(storageMgr)
-	handler := auth.AuthMiddleware(router)
+	handler := corsMiddleware(auth.AuthMiddleware(router))
 
-	// 4. 后台监听本地 127.0.0.1:8088（作为开发模式与外部调试备用通道）
+	// 4. 同步先完成 127.0.0.1:8088 监听，确保窗口打开前网络服务 100% 准备就绪
+	ln, err := net.Listen("tcp", "127.0.0.1:8088")
+	if err != nil {
+		log.Fatalf("[API] 无法监听 127.0.0.1:8088: %v", err)
+	}
+	log.Println("[API] 本地网络服务已成功监听 http://127.0.0.1:8088")
 	go func() {
-		ln, err := net.Listen("tcp", "127.0.0.1:8088")
-		if err != nil {
-			log.Printf("[API] 8088 端口已被占用或无法监听: %v", err)
-			return
-		}
-		log.Println("[API] 本地网络服务备用端口已就绪: http://127.0.0.1:8088")
 		if err := http.Serve(ln, handler); err != nil && err != http.ErrServerClosed {
 			log.Printf("[API] HTTP 服务退出: %v", err)
 		}
 	}()
 
-	// 5. 启动 Wails 桌面窗口（核心加速：AssetServer.Handler 进程内零网络直通）
+	// 5. 启动 Wails 桌面窗口
 	app := NewApp()
-	err := wails.Run(&options.App{
+	err = wails.Run(&options.App{
 		Title:      "Story Canvas — 故事创作白板",
 		Width:      1600,
 		Height:     960,
 		Fullscreen: false,
 		AssetServer: &assetserver.Options{
 			Assets:  embeddedFrontend,
-			Handler: handler, // 进程内调用，无 Loopback TCP 与 CORS 开销
+			Handler: handler,
 		},
 		OnStartup:  app.startup,
 		OnShutdown: app.shutdown,
@@ -64,4 +63,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+func corsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Project-ID")
+
+		// 适配 WebKit / Chromium 对访问环回地址 127.0.0.1 发送的 Private Network 预检
+		if r.Header.Get("Access-Control-Request-Private-Network") == "true" {
+			w.Header().Set("Access-Control-Allow-Private-Network", "true")
+		}
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }

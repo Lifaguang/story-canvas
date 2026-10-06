@@ -10,9 +10,8 @@ import type {
   EntityExtractionData,
 } from '../types'
 
-// 在 Wails 桌面模式下，相对路径直接被 AssetServer 内存接管拦截，0ms 进程内直通；
-// 在 Web 开发模式下，Vite proxy 将 /api 转发至 127.0.0.1:8088。
-const API_BASE = '/api'
+// 统一使用本地环回 HTTP 端口，彻底避免 WebKit/WebView 对自定义 scheme 发起 POST 产生的 Load failed 拦截
+export const API_BASE = 'http://127.0.0.1:8088/api'
 
 type RequestInitWithJSON = Omit<RequestInit, 'body'> & { body?: unknown }
 

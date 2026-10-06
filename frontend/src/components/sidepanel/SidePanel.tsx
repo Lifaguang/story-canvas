@@ -15,7 +15,7 @@ import {
   FileText,
 } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
-import { api } from '../../api'
+import { api, API_BASE } from '../../api'
 import type { ChatMessage } from '../../types'
 
 export default function SidePanel() {
@@ -98,7 +98,7 @@ export default function SidePanel() {
     setStreamingText('')
 
     try {
-      const response = await fetch('/api/chat', {
+      const response = await fetch(`${API_BASE}/chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

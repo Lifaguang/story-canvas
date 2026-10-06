@@ -103,6 +103,12 @@ func ParseToken(tokenStr string) string {
 // AuthMiddleware 校验 Authorization: Bearer <token>
 func AuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 允许所有 CORS 预检请求直接通过
+		if r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		path := r.URL.Path
 		// 公开路由白名单
 		if path == "/api/auth/login" ||
