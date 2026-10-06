@@ -7,59 +7,116 @@ import ReactFlow, {
   NodeProps,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
-import { Plus, Search, X, Pencil, Trash2, AlertTriangle } from 'lucide-react'
+import {
+  Plus,
+  Search,
+  X,
+  Pencil,
+  Trash2,
+  AlertTriangle,
+  BookOpen,
+  LayoutGrid,
+  Network,
+  ArrowRight,
+  Clock,
+  Database,
+  Moon,
+  Sun,
+  Coffee,
+} from 'lucide-react'
 import { api } from '../api'
-import { useStore } from '../store'
+import { useStore, Theme } from '../store'
 import type { ProjectData } from '../types'
 
-// ── 项目节点（纯文字，无图标） ──
+// ── 封面渐变色板 ──
+const COVER_GRADIENTS = [
+  'linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%)',
+  'linear-gradient(135deg, #581c87 0%, #8b5cf6 100%)',
+  'linear-gradient(135deg, #064e3b 0%, #10b981 100%)',
+  'linear-gradient(135deg, #78350f 0%, #d97706 100%)',
+  'linear-gradient(135deg, #831843 0%, #ec4899 100%)',
+  'linear-gradient(135deg, #134e4a 0%, #06b6d4 100%)',
+]
 
+function getProjectGradient(id: string, index: number) {
+  let hash = 0
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash << 5) - hash + id.charCodeAt(i)
+  }
+  const idx = Math.abs(hash + index) % COVER_GRADIENTS.length
+  return COVER_GRADIENTS[idx]
+}
+
+// ── 空间画布节点组件 ──
 function ProjectNodeComponent({ id, data }: NodeProps) {
   return (
     <div
       style={{
-        backgroundColor: 'var(--surface-2)',
-        border: '2px solid var(--border)',
-        borderRadius: '12px',
-        padding: '20px 28px',
+        backgroundColor: 'var(--surface)',
+        border: '1px solid var(--border)',
+        borderRadius: '14px',
+        overflow: 'hidden',
         cursor: 'pointer',
-        textAlign: 'center',
-        minWidth: '140px',
-        transition: 'border-color 0.2s, box-shadow 0.2s',
-        boxShadow: '0 4px 16px var(--shadow)',
+        minWidth: '220px',
+        maxWidth: '260px',
+        boxShadow: 'var(--shadow-md)',
+        transition: 'transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease',
       }}
       onMouseEnter={(e) => {
         e.currentTarget.style.borderColor = 'var(--accent)'
-        e.currentTarget.style.boxShadow = '0 6px 24px var(--shadow)'
+        e.currentTarget.style.transform = 'translateY(-3px)'
+        e.currentTarget.style.boxShadow = 'var(--shadow-lg)'
       }}
       onMouseLeave={(e) => {
         e.currentTarget.style.borderColor = 'var(--border)'
-        e.currentTarget.style.boxShadow = '0 4px 16px var(--shadow)'
+        e.currentTarget.style.transform = 'none'
+        e.currentTarget.style.boxShadow = 'var(--shadow-md)'
       }}
     >
-      <div style={{
-        fontSize: '15px',
-        fontWeight: 600,
-        color: 'var(--text)',
-        wordBreak: 'break-word',
-        maxWidth: '160px',
-      }}>
-        {data?.title || '未命名项目'}
+      <div
+        style={{
+          height: '42px',
+          background: getProjectGradient(id, 0),
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 12px',
+          color: '#ffffff',
+        }}
+      >
+        <BookOpen size={16} />
+        <span style={{ fontSize: '11px', opacity: 0.9 }}>故事空间</span>
       </div>
-      {data?.created_at && (
-        <div style={{
-          fontSize: '11px',
-          color: 'var(--text-muted)',
-          marginTop: '6px',
-        }}>
-          {new Date(data.created_at).toLocaleDateString('zh-CN')}
+      <div style={{ padding: '12px 14px' }}>
+        <div
+          style={{
+            fontSize: '14px',
+            fontWeight: 600,
+            color: 'var(--text)',
+            wordBreak: 'break-word',
+            marginBottom: '6px',
+          }}
+        >
+          {data?.title || '未命名项目'}
         </div>
-      )}
+        {data?.created_at && (
+          <div
+            style={{
+              fontSize: '11px',
+              color: 'var(--text-muted)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+            }}
+          >
+            <Clock size={11} />
+            {new Date(data.created_at).toLocaleDateString('zh-CN')}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
-
-// ── ReactFlow 自定义节点类型 ──
 
 const projectListNodeTypes = {
   project: ProjectNodeComponent,
@@ -67,13 +124,12 @@ const projectListNodeTypes = {
 
 // 网格布局参数
 const GRID_COLS = 4
-const CELL_W = 220
-const CELL_H = 160
-const PAD_X = 40
-const PAD_Y = 40
+const CELL_W = 260
+const CELL_H = 180
+const PAD_X = 60
+const PAD_Y = 60
 
-// ── 模态弹窗遮罩通用组件 ──
-
+// ── 模态遮罩 ──
 function ModalOverlay({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   return (
     <div
@@ -84,32 +140,40 @@ function ModalOverlay({ onClose, children }: { onClose: () => void; children: Re
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(0,0,0,0.5)',
-        backdropFilter: 'blur(4px)',
+        backgroundColor: 'rgba(0,0,0,0.6)',
+        backdropFilter: 'blur(8px)',
       }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
     >
       {children}
     </div>
   )
 }
 
-// ── 自定义新建项目弹窗 ──
-
-function CreateDialog({ open, onClose, onCreated }: {
+// ── 新建项目弹窗 ──
+function CreateDialog({
+  open,
+  onClose,
+  onCreated,
+}: {
   open: boolean
   onClose: () => void
-  onCreated: (id: string) => void
+  onCreated: (id: string, name: string) => void
 }) {
-  const [name, setName] = useState('新项目')
+  const [name, setName] = useState('新故事创作项目')
   const [creating, setCreating] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (open) {
-      setName('新项目')
+      setName('新故事创作项目')
       setCreating(false)
-      setTimeout(() => inputRef.current?.focus(), 50)
+      setTimeout(() => {
+        inputRef.current?.focus()
+        inputRef.current?.select()
+      }, 50)
     }
   }, [open])
 
@@ -121,7 +185,7 @@ function CreateDialog({ open, onClose, onCreated }: {
     setCreating(true)
     try {
       const project = await api.createProject(trimmed)
-      onCreated(project.id)
+      onCreated(project.id, trimmed)
     } catch (err: any) {
       alert('创建项目失败: ' + (err?.message || '未知错误'))
     } finally {
@@ -131,38 +195,63 @@ function CreateDialog({ open, onClose, onCreated }: {
 
   return (
     <ModalOverlay onClose={onClose}>
-      <div style={{
-        width: '360px',
-        backgroundColor: 'var(--surface-2)',
-        border: '1px solid var(--border)',
-        borderRadius: '12px',
-        padding: '24px',
-        boxShadow: '0 8px 32px var(--shadow)',
-        color: 'var(--text)',
-      }}>
-        <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 600 }}>
-          新建项目
-        </h3>
+      <div
+        style={{
+          width: '380px',
+          backgroundColor: 'var(--surface-2)',
+          border: '1px solid var(--border)',
+          borderRadius: '14px',
+          padding: '24px',
+          boxShadow: '0 12px 40px var(--shadow)',
+          color: 'var(--text)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+          <div
+            style={{
+              width: '34px',
+              height: '34px',
+              borderRadius: '8px',
+              background: 'linear-gradient(135deg, var(--accent), var(--accent-dim))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#fff',
+            }}
+          >
+            <BookOpen size={18} />
+          </div>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600 }}>新建故事创作项目</h3>
+            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              支持章节写作、灵感讨论、人物设定网络
+            </span>
+          </div>
+        </div>
+
         <input
           ref={inputRef}
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') handleCreate() }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleCreate()
+          }}
           style={{
             width: '100%',
-            padding: '8px 12px',
-            borderRadius: '6px',
+            padding: '10px 14px',
+            borderRadius: '8px',
             border: '1px solid var(--accent)',
             backgroundColor: 'var(--surface-3)',
             color: 'var(--text)',
             fontSize: '14px',
             outline: 'none',
             boxSizing: 'border-box',
-            marginBottom: '16px',
+            marginBottom: '20px',
           }}
-          placeholder="输入项目名称"
+          placeholder="例如：银河纪元录、悬疑短篇辑、世界观设定集"
         />
+
         <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
           <button
             onClick={onClose}
@@ -171,7 +260,7 @@ function CreateDialog({ open, onClose, onCreated }: {
               padding: '8px 18px',
               backgroundColor: 'var(--surface-3)',
               border: '1px solid var(--border)',
-              borderRadius: '6px',
+              borderRadius: '7px',
               color: 'var(--text)',
               cursor: creating ? 'not-allowed' : 'pointer',
               fontSize: '13px',
@@ -183,11 +272,11 @@ function CreateDialog({ open, onClose, onCreated }: {
             onClick={handleCreate}
             disabled={creating}
             style={{
-              padding: '8px 18px',
-              backgroundColor: creating ? 'var(--surface-3)' : 'var(--accent)',
+              padding: '8px 20px',
+              backgroundColor: 'var(--accent)',
               border: 'none',
-              borderRadius: '6px',
-              color: creating ? 'var(--text-muted)' : 'var(--text-on-accent)',
+              borderRadius: '7px',
+              color: 'var(--text-on-accent)',
               cursor: creating ? 'not-allowed' : 'pointer',
               fontSize: '13px',
               fontWeight: 600,
@@ -202,8 +291,13 @@ function CreateDialog({ open, onClose, onCreated }: {
 }
 
 // ── 重命名弹窗 ──
-
-function RenameDialog({ open, projectId, currentName, onClose, onRenamed }: {
+function RenameDialog({
+  open,
+  projectId,
+  currentName,
+  onClose,
+  onRenamed,
+}: {
   open: boolean
   projectId: string
   currentName: string
@@ -250,47 +344,54 @@ function RenameDialog({ open, projectId, currentName, onClose, onRenamed }: {
 
   return (
     <ModalOverlay onClose={onClose}>
-      <div style={{
-        width: '360px',
-        backgroundColor: 'var(--surface-2)',
-        border: '1px solid var(--border)',
-        borderRadius: '12px',
-        padding: '24px',
-        boxShadow: '0 8px 32px var(--shadow)',
-        color: 'var(--text)',
-      }}>
-        <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 600 }}>
-          重命名项目
-        </h3>
+      <div
+        style={{
+          width: '360px',
+          backgroundColor: 'var(--surface-2)',
+          border: '1px solid var(--border)',
+          borderRadius: '14px',
+          padding: '24px',
+          boxShadow: '0 12px 40px var(--shadow)',
+          color: 'var(--text)',
+        }}
+      >
+        <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 600 }}>重命名项目</h3>
         <input
           ref={inputRef}
           type="text"
           value={name}
-          onChange={(e) => { setName(e.target.value); setError('') }}
-          onKeyDown={(e) => { if (e.key === 'Enter') handleSave() }}
+          onChange={(e) => {
+            setName(e.target.value)
+            setError('')
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleSave()
+          }}
           style={{
             width: '100%',
-            padding: '8px 12px',
-            borderRadius: '6px',
+            padding: '10px 14px',
+            borderRadius: '8px',
             border: `1px solid ${error ? 'var(--danger-light)' : 'var(--accent)'}`,
             backgroundColor: 'var(--surface-3)',
             color: 'var(--text)',
             fontSize: '14px',
             outline: 'none',
             boxSizing: 'border-box',
-            marginBottom: error ? '6px' : '16px',
+            marginBottom: error ? '6px' : '18px',
           }}
-          placeholder="输入新名称"
+          placeholder="输入新项目名称"
         />
         {error && (
-          <div style={{
-            color: 'var(--danger-light)',
-            fontSize: '12px',
-            marginBottom: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px',
-          }}>
+          <div
+            style={{
+              color: 'var(--danger-light)',
+              fontSize: '12px',
+              marginBottom: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+            }}
+          >
             <AlertTriangle size={12} />
             {error}
           </div>
@@ -303,7 +404,7 @@ function RenameDialog({ open, projectId, currentName, onClose, onRenamed }: {
               padding: '8px 18px',
               backgroundColor: 'var(--surface-3)',
               border: '1px solid var(--border)',
-              borderRadius: '6px',
+              borderRadius: '7px',
               color: 'var(--text)',
               cursor: saving ? 'not-allowed' : 'pointer',
               fontSize: '13px',
@@ -316,10 +417,10 @@ function RenameDialog({ open, projectId, currentName, onClose, onRenamed }: {
             disabled={saving}
             style={{
               padding: '8px 18px',
-              backgroundColor: saving ? 'var(--surface-3)' : 'var(--accent)',
+              backgroundColor: 'var(--accent)',
               border: 'none',
-              borderRadius: '6px',
-              color: saving ? 'var(--text-muted)' : 'var(--text-on-accent)',
+              borderRadius: '7px',
+              color: 'var(--text-on-accent)',
               cursor: saving ? 'not-allowed' : 'pointer',
               fontSize: '13px',
               fontWeight: 600,
@@ -334,8 +435,12 @@ function RenameDialog({ open, projectId, currentName, onClose, onRenamed }: {
 }
 
 // ── 确认删除弹窗 ──
-
-function ConfirmDialog({ open, projectName, onClose, onConfirm }: {
+function ConfirmDialog({
+  open,
+  projectName,
+  onClose,
+  onConfirm,
+}: {
   open: boolean
   projectName: string
   onClose: () => void
@@ -368,46 +473,50 @@ function ConfirmDialog({ open, projectName, onClose, onConfirm }: {
 
   return (
     <ModalOverlay onClose={onClose}>
-      <div style={{
-        width: '380px',
-        backgroundColor: 'var(--surface-2)',
-        border: '1px solid var(--border)',
-        borderRadius: '12px',
-        padding: '24px',
-        boxShadow: '0 8px 32px var(--shadow)',
-        color: 'var(--text)',
-      }}>
+      <div
+        style={{
+          width: '380px',
+          backgroundColor: 'var(--surface-2)',
+          border: '1px solid var(--border)',
+          borderRadius: '14px',
+          padding: '24px',
+          boxShadow: '0 12px 40px var(--shadow)',
+          color: 'var(--text)',
+        }}
+      >
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', marginBottom: '20px' }}>
-          <div style={{
-            width: '36px',
-            height: '36px',
-            borderRadius: '50%',
-            backgroundColor: 'rgba(248,113,113,0.15)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-          }}>
-            <AlertTriangle size={18} color="var(--danger-light)" />
+          <div
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '50%',
+              backgroundColor: 'rgba(248,113,113,0.15)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <AlertTriangle size={20} color="var(--danger-light)" />
           </div>
           <div>
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: 600 }}>
-              删除项目
-            </h3>
+            <h3 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: 600 }}>删除创作项目</h3>
             <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-              确定要删除项目「<strong style={{ color: 'var(--text)' }}>{projectName}</strong>」吗？此操作不可恢复。
+              确定要删除「<strong style={{ color: 'var(--text)' }}>{projectName}</strong>」吗？项目内所有节点、文档和对话都将被清除，此操作不可恢复。
             </p>
           </div>
         </div>
         {error && (
-          <div style={{
-            color: 'var(--danger-light)',
-            fontSize: '12px',
-            marginBottom: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px',
-          }}>
+          <div
+            style={{
+              color: 'var(--danger-light)',
+              fontSize: '12px',
+              marginBottom: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+            }}
+          >
             <AlertTriangle size={12} />
             {error}
           </div>
@@ -420,7 +529,7 @@ function ConfirmDialog({ open, projectName, onClose, onConfirm }: {
               padding: '8px 18px',
               backgroundColor: 'var(--surface-3)',
               border: '1px solid var(--border)',
-              borderRadius: '6px',
+              borderRadius: '7px',
               color: 'var(--text)',
               cursor: deleting ? 'not-allowed' : 'pointer',
               fontSize: '13px',
@@ -433,9 +542,9 @@ function ConfirmDialog({ open, projectName, onClose, onConfirm }: {
             disabled={deleting}
             style={{
               padding: '8px 18px',
-              backgroundColor: deleting ? 'var(--danger)' : 'var(--danger)',
+              backgroundColor: 'var(--danger)',
               border: 'none',
-              borderRadius: '6px',
+              borderRadius: '7px',
               color: 'var(--text-on-accent)',
               cursor: deleting ? 'not-allowed' : 'pointer',
               fontSize: '13px',
@@ -451,27 +560,49 @@ function ConfirmDialog({ open, projectName, onClose, onConfirm }: {
 }
 
 // ── 主组件 ──
-
 export default function ProjectList() {
-  const { setCurrentProject, logout } = useStore()
+  const { setCurrentProject, logout, theme, setTheme } = useStore()
   const [nodes, setNodes, onNodesChange] = useNodesState([])
-  const { fitView } = useReactFlow()
   const [loading, setLoading] = useState(true)
   const [searchText, setSearchText] = useState('')
   const [allProjects, setAllProjects] = useState<ProjectData[]>([])
   const [createOpen, setCreateOpen] = useState(false)
+  const [viewMode, setViewMode] = useState<'grid' | 'canvas'>('grid')
+
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  // 快捷键 Ctrl+K 或 / 快速聚焦搜索
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
+  // 右键菜单状态
   const [contextMenu, setContextMenu] = useState<{
-    x: number; y: number; projectId: string; projectName: string
+    x: number
+    y: number
+    projectId: string
+    projectName: string
   } | null>(null)
 
   // 重命名弹窗状态
   const [renameDialog, setRenameDialog] = useState<{
-    open: boolean; projectId: string; currentName: string
+    open: boolean
+    projectId: string
+    currentName: string
   }>({ open: false, projectId: '', currentName: '' })
 
   // 确认删除弹窗状态
   const [confirmDialog, setConfirmDialog] = useState<{
-    open: boolean; projectId: string; projectName: string
+    open: boolean
+    projectId: string
+    projectName: string
   }>({ open: false, projectId: '', projectName: '' })
 
   // 搜索过滤
@@ -479,9 +610,7 @@ export default function ProjectList() {
     const list = Array.isArray(allProjects) ? allProjects : []
     if (!searchText.trim()) return list
     const q = searchText.trim().toLowerCase()
-    return list.filter((p) =>
-      (p.name || '').toLowerCase().includes(q)
-    )
+    return list.filter((p) => (p.name || '').toLowerCase().includes(q))
   }, [allProjects, searchText])
 
   const loadProjects = useCallback(async () => {
@@ -507,43 +636,41 @@ export default function ProjectList() {
     }
   }, [])
 
-  // 从 allProjects + searchText 生成 ReactFlow nodes（网格布局）
+  // 生成 ReactFlow 节点
   useEffect(() => {
-    const validAll = Array.isArray(allProjects) ? allProjects : []
-    const displayProjects = searchText.trim()
-      ? filteredProjects
-      : validAll
-
-    const rfNodes: Node[] = (displayProjects || []).map((p: ProjectData, i: number) => ({
+    const displayProjects = filteredProjects || []
+    const rfNodes: Node[] = displayProjects.map((p: ProjectData, i: number) => ({
       id: p.id,
       type: 'project',
       position: computeGridPosition(i),
       data: { title: p.name || '未命名项目', created_at: p.created_at },
-      style: { width: 180, height: 100 },
+      style: { width: 220, height: 110 },
     }))
-
     setNodes(rfNodes)
-  }, [allProjects, filteredProjects, searchText, computeGridPosition, setNodes])
+  }, [filteredProjects, computeGridPosition, setNodes])
 
   useEffect(() => {
     loadProjects()
   }, [loadProjects])
 
-  // 双击项目节点 → 进入画布
-  const handleNodeDoubleClick = useCallback((_: any, node: Node) => {
-    if (node.type === 'project') {
-      setCurrentProject(node.id)
-    }
-  }, [setCurrentProject])
+  // 进入项目
+  const handleOpenProject = useCallback(
+    (projectId: string, projectName: string) => {
+      setCurrentProject(projectId, projectName)
+    },
+    [setCurrentProject]
+  )
 
-  // 单击项目节点也可进入
-  const handleProjectClick = useCallback((_: any, node: Node) => {
-    if (node.type === 'project') {
-      setCurrentProject(node.id)
-    }
-  }, [setCurrentProject])
+  const handleNodeClick = useCallback(
+    (_: any, node: Node) => {
+      if (node.type === 'project') {
+        handleOpenProject(node.id, node.data?.title || '未命名项目')
+      }
+    },
+    [handleOpenProject]
+  )
 
-  // 右键菜单：禁用浏览器默认菜单，弹出自定义菜单
+  // 右键菜单
   const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
     event.preventDefault()
     if (node.type !== 'project') return
@@ -555,18 +682,15 @@ export default function ProjectList() {
     })
   }, [])
 
-  // 画布空白区域也禁用浏览器右键
   const handlePaneContextMenu = useCallback((event: React.MouseEvent) => {
     event.preventDefault()
     setContextMenu(null)
   }, [])
 
-  // 关闭右键菜单
   const closeContextMenu = useCallback(() => {
     setContextMenu(null)
   }, [])
 
-  // 点击画布其他地方关闭菜单
   useEffect(() => {
     if (!contextMenu) return
     const handler = () => setContextMenu(null)
@@ -574,7 +698,6 @@ export default function ProjectList() {
     return () => window.removeEventListener('click', handler)
   }, [contextMenu])
 
-  // 重命名 → 打开自定义弹窗
   const handleRename = useCallback(() => {
     if (!contextMenu) return
     setRenameDialog({
@@ -585,12 +708,6 @@ export default function ProjectList() {
     setContextMenu(null)
   }, [contextMenu])
 
-  // 重命名成功后的回调
-  const handleRenamed = useCallback(() => {
-    loadProjects()
-  }, [loadProjects])
-
-  // 删除 → 打开自定义确认弹窗
   const handleDelete = useCallback(() => {
     if (!contextMenu) return
     setConfirmDialog({
@@ -601,38 +718,34 @@ export default function ProjectList() {
     setContextMenu(null)
   }, [contextMenu])
 
-  // 确认删除
   const handleConfirmDelete = useCallback(async () => {
     await api.deleteProject(confirmDialog.projectId)
     loadProjects()
   }, [confirmDialog.projectId, loadProjects])
 
-  // 新建项目
   const handleCreateProject = useCallback(() => {
     setCreateOpen(true)
   }, [])
 
-  const handleCreated = useCallback((id: string) => {
-    setCreateOpen(false)
-    setCurrentProject(id)
-  }, [setCurrentProject])
+  const handleCreated = useCallback(
+    (id: string, name: string) => {
+      setCreateOpen(false)
+      setCurrentProject(id, name)
+    },
+    [setCurrentProject]
+  )
 
   return (
-    <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg)', overflow: 'hidden' }}>
-      
-      {/* 自定义新建项目弹窗 */}
+    <div className="project-dashboard-wrap">
+      {/* 弹窗 */}
       <CreateDialog open={createOpen} onClose={() => setCreateOpen(false)} onCreated={handleCreated} />
-
-      {/* 重命名弹窗 */}
       <RenameDialog
         open={renameDialog.open}
         projectId={renameDialog.projectId}
         currentName={renameDialog.currentName}
         onClose={() => setRenameDialog({ open: false, projectId: '', currentName: '' })}
-        onRenamed={handleRenamed}
+        onRenamed={loadProjects}
       />
-
-      {/* 确认删除弹窗 */}
       <ConfirmDialog
         open={confirmDialog.open}
         projectName={confirmDialog.projectName}
@@ -650,10 +763,10 @@ export default function ProjectList() {
             top: contextMenu.y,
             backgroundColor: 'var(--surface-2)',
             border: '1px solid var(--border)',
-            borderRadius: '8px',
-            boxShadow: '0 4px 20px var(--shadow)',
+            borderRadius: '10px',
+            boxShadow: 'var(--shadow-lg)',
             minWidth: '160px',
-            padding: '6px 0',
+            padding: '6px',
           }}
           onClick={(e) => e.stopPropagation()}
         >
@@ -664,16 +777,17 @@ export default function ProjectList() {
               alignItems: 'center',
               gap: '8px',
               width: '100%',
-              padding: '8px 16px',
+              padding: '8px 12px',
               border: 'none',
+              borderRadius: '6px',
               background: 'none',
               color: 'var(--text)',
               cursor: 'pointer',
               fontSize: '13px',
               textAlign: 'left',
             }}
-            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--surface-3)'}
-            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-3)')}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
           >
             <Pencil size={14} color="var(--text-muted)" />
             重命名
@@ -685,16 +799,17 @@ export default function ProjectList() {
               alignItems: 'center',
               gap: '8px',
               width: '100%',
-              padding: '8px 16px',
+              padding: '8px 12px',
               border: 'none',
+              borderRadius: '6px',
               background: 'none',
               color: 'var(--danger-light)',
               cursor: 'pointer',
               fontSize: '13px',
               textAlign: 'left',
             }}
-            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--surface-3)'}
-            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-3)')}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
           >
             <Trash2 size={14} color="var(--danger-light)" />
             删除项目
@@ -702,32 +817,20 @@ export default function ProjectList() {
         </div>
       )}
 
-      {/* 顶部栏 */}
-      <div style={{
-        flex: '0 0 64px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '0 24px',
-        backgroundColor: 'var(--surface-2)',
-        borderBottom: '1px solid var(--border)',
-        gap: '16px',
-      }}>
-        <div style={{
-          fontSize: '18px',
-          fontWeight: 700,
-          color: 'var(--text)',
-          whiteSpace: 'nowrap',
-        }}>
-          Story Canvas — 项目列表
+      {/* ── 顶部导航栏 ── */}
+      <header className="project-dashboard-header">
+        <div className="dashboard-brand">
+          <div className="brand-icon-box">
+            <BookOpen size={18} />
+          </div>
+          <div className="brand-title-area">
+            <span className="brand-text">Story Canvas</span>
+            <span className="brand-subtext">故事与文字创作空间</span>
+          </div>
         </div>
 
-        {/* 搜索框 */}
-        <div style={{
-          flex: 1,
-          maxWidth: '360px',
-          position: 'relative',
-        }}>
+        {/* 快速检索框 */}
+        <div className="dashboard-search-box">
           <Search
             size={14}
             color="var(--text-muted)"
@@ -740,30 +843,19 @@ export default function ProjectList() {
             }}
           />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            placeholder="搜索项目…"
-            style={{
-              width: '100%',
-              padding: '7px 32px 7px 32px',
-              borderRadius: '6px',
-              border: '1px solid var(--border)',
-              backgroundColor: 'var(--surface-3)',
-              color: 'var(--text)',
-              fontSize: '13px',
-              outline: 'none',
-              boxSizing: 'border-box',
-            }}
-            onFocus={(e) => e.currentTarget.style.borderColor = 'var(--accent)'}
-            onBlur={(e) => e.currentTarget.style.borderColor = 'var(--border)'}
+            placeholder="搜索故事项目… (Ctrl+K)"
+            className="dashboard-search-input"
           />
           {searchText && (
             <button
               onClick={() => setSearchText('')}
               style={{
                 position: 'absolute',
-                right: '6px',
+                right: '8px',
                 top: '50%',
                 transform: 'translateY(-50%)',
                 background: 'none',
@@ -774,132 +866,233 @@ export default function ProjectList() {
                 alignItems: 'center',
               }}
             >
-              <X size={14} color="var(--text-muted)" />
+              <X size={13} color="var(--text-muted)" />
             </button>
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <button
-            onClick={handleCreateProject}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 16px',
-              backgroundColor: 'var(--accent)',
-              border: 'none',
-              borderRadius: '6px',
-              color: 'var(--text-on-accent)',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: 600,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <Plus size={16} />
-            新建项目
+        {/* 右侧控制组 */}
+        <div className="dashboard-header-right">
+          {/* 视图切换 */}
+          <div className="segmented-control" title="切换视图展示模式">
+            <button
+              className={`segmented-item ${viewMode === 'grid' ? 'active' : ''}`}
+              onClick={() => setViewMode('grid')}
+            >
+              <LayoutGrid size={13} />
+              <span>网格</span>
+            </button>
+            <button
+              className={`segmented-item ${viewMode === 'canvas' ? 'active' : ''}`}
+              onClick={() => setViewMode('canvas')}
+            >
+              <Network size={13} />
+              <span>画布</span>
+            </button>
+          </div>
+
+          {/* 主题切换 */}
+          <div className="segmented-control theme-switcher">
+            <button
+              className={`segmented-item ${theme === 'dark' ? 'active' : ''}`}
+              onClick={() => setTheme('dark' as Theme)}
+              title="暗黑模式"
+            >
+              <Moon size={13} />
+            </button>
+            <button
+              className={`segmented-item ${theme === 'light' ? 'active' : ''}`}
+              onClick={() => setTheme('light' as Theme)}
+              title="纯白模式"
+            >
+              <Sun size={13} />
+            </button>
+            <button
+              className={`segmented-item ${theme === 'warm' ? 'active' : ''}`}
+              onClick={() => setTheme('warm' as Theme)}
+              title="暖色模式"
+            >
+              <Coffee size={13} />
+            </button>
+          </div>
+
+          <button onClick={handleCreateProject} className="btn-primary-gradient">
+            <Plus size={15} />
+            <span>新建项目</span>
           </button>
+
           <button
             onClick={logout}
-            style={{
-              padding: '8px 16px',
-              backgroundColor: 'var(--surface-3)',
-              border: '1px solid var(--border)',
-              borderRadius: '6px',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: 600,
-              whiteSpace: 'nowrap',
-            }}
+            className="tool-btn-pill"
+            style={{ padding: '6px 12px', color: 'var(--text-muted)' }}
           >
             退出登录
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* 画布 */}
-      <div style={{ flex: 1, position: 'relative' }}>
-        {loading ? (
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            height: '100%',
-            color: 'var(--text-muted)',
-            fontSize: '15px',
-          }}>
-            加载中...
+      {/* ── 主体内容区域 ── */}
+      {viewMode === 'grid' ? (
+        <div className="dashboard-content-scroll">
+          <div className="dashboard-subbar">
+            <div className="dashboard-subbar-title">
+              <span>所有创作项目</span>
+              <span className="dashboard-count-badge">
+                {filteredProjects.length}
+              </span>
+            </div>
+            <div className="dashboard-tips">
+              💡 提示：适用于小说、章节大纲、世界观与人物关系网等各类文字创作
+            </div>
           </div>
-        ) : (
-          <>
-            {nodes.length === 0 && (
-              <div style={{
-                position: 'absolute',
-                top: '50%',
-                left: '50%',
-                transform: 'translate(-50%, -50%)',
-                textAlign: 'center',
-                zIndex: 10,
-                pointerEvents: 'auto',
-                backgroundColor: 'var(--surface-2)',
-                border: '1px solid var(--border)',
-                borderRadius: '16px',
-                padding: '36px 44px',
-                boxShadow: '0 8px 32px var(--shadow)',
-                maxWidth: '420px',
-              }}>
-                <div style={{ fontSize: '40px', marginBottom: '16px' }}>📖</div>
-                <div style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text)', marginBottom: '8px' }}>
-                  欢迎使用 Story Canvas 创作白板
-                </div>
-                <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '24px', lineHeight: 1.6 }}>
-                  当前暂无故事项目，点击下方按钮立即创建，开启你的文学与故事创作之旅：
-                </div>
-                <button
-                  onClick={handleCreateProject}
-                  style={{
-                    padding: '10px 24px',
-                    backgroundColor: 'var(--accent)',
-                    border: 'none',
-                    borderRadius: '8px',
-                    color: 'var(--text-on-accent)',
-                    cursor: 'pointer',
-                    fontSize: '14px',
-                    fontWeight: 600,
-                    boxShadow: '0 4px 16px var(--shadow)',
-                  }}
-                >
-                  + 新建第一个项目
-                </button>
-              </div>
-            )}
-            <ReactFlow
-              nodes={nodes}
-              onNodesChange={onNodesChange}
-              nodeTypes={projectListNodeTypes}
-              onNodeDoubleClick={handleNodeDoubleClick}
-              onNodeClick={handleProjectClick}
-              onNodeContextMenu={handleNodeContextMenu}
-              onPaneContextMenu={handlePaneContextMenu}
-              onPaneClick={closeContextMenu}
-              panOnDrag={[1, 2]}
-              selectionOnDrag={false}
-              deleteKeyCode={null}
-              zoomOnDoubleClick={false}
-              minZoom={0.1}
-              maxZoom={3}
-              proOptions={{ hideAttribution: true }}
-              fitView
-              fitViewOptions={{ padding: 0.3, duration: 300 }}
-              style={{ position: 'absolute', inset: 0 }}
+
+          {loading ? (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                height: '300px',
+                color: 'var(--text-muted)',
+                fontSize: '14px',
+              }}
             >
-              <Background gap={24} size={1} color="var(--bg-pattern)" />
-            </ReactFlow>
-          </>
-        )}
-      </div>
+              正在读取项目数据...
+            </div>
+          ) : (
+            <div className="project-grid">
+              {/* 快速新建卡片 */}
+              <div
+                className="project-card-create"
+                onClick={handleCreateProject}
+                title="点击快速新建故事项目"
+              >
+                <div className="create-icon-ring">
+                  <Plus size={22} />
+                </div>
+                <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '6px' }}>
+                  新建创作项目
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  开启新的故事、小说或设定大纲
+                </div>
+              </div>
+
+              {/* 项目列表卡片 */}
+              {filteredProjects.map((p, idx) => {
+                const gradient = getProjectGradient(p.id, idx)
+                return (
+                  <div
+                    key={p.id}
+                    className="project-card"
+                    onClick={() => handleOpenProject(p.id, p.name || '未命名项目')}
+                  >
+                    <div className="project-card-cover" style={{ background: gradient }}>
+                      <BookOpen size={48} className="project-card-cover-watermark" />
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          color: '#ffffff',
+                          backgroundColor: 'rgba(0,0,0,0.25)',
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          backdropFilter: 'blur(4px)',
+                        }}
+                      >
+                        本地独立 SQLite
+                      </span>
+                    </div>
+
+                    <div className="project-card-body">
+                      <div className="project-card-title">{p.name || '未命名项目'}</div>
+                      <div className="project-card-meta">
+                        <Clock size={12} />
+                        <span>
+                          {p.created_at
+                            ? new Date(p.created_at).toLocaleDateString('zh-CN', {
+                                year: 'numeric',
+                                month: '2-digit',
+                                day: '2-digit',
+                              })
+                            : '刚刚创建'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div
+                      className="project-card-footer"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        className="btn-open-project"
+                        onClick={() => handleOpenProject(p.id, p.name || '未命名项目')}
+                      >
+                        <span>进入空间</span>
+                        <ArrowRight size={13} />
+                      </button>
+
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          className="icon-tool-btn"
+                          style={{ width: '28px', height: '28px' }}
+                          title="重命名项目"
+                          onClick={() =>
+                            setRenameDialog({
+                              open: true,
+                              projectId: p.id,
+                              currentName: p.name || '',
+                            })
+                          }
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          className="icon-tool-btn"
+                          style={{ width: '28px', height: '28px' }}
+                          title="删除项目"
+                          onClick={() =>
+                            setConfirmDialog({
+                              open: true,
+                              projectId: p.id,
+                              projectName: p.name || '',
+                            })
+                          }
+                        >
+                          <Trash2 size={13} color="var(--danger-light)" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={{ flex: 1, position: 'relative' }}>
+          <ReactFlow
+            nodes={nodes}
+            onNodesChange={onNodesChange}
+            nodeTypes={projectListNodeTypes}
+            onNodeClick={handleNodeClick}
+            onNodeContextMenu={handleNodeContextMenu}
+            onPaneContextMenu={handlePaneContextMenu}
+            onPaneClick={closeContextMenu}
+            panOnDrag={[1, 2]}
+            selectionOnDrag={false}
+            deleteKeyCode={null}
+            zoomOnDoubleClick={false}
+            minZoom={0.2}
+            maxZoom={2.5}
+            proOptions={{ hideAttribution: true }}
+            fitView
+            fitViewOptions={{ padding: 0.3, duration: 300 }}
+            style={{ position: 'absolute', inset: 0 }}
+          >
+            <Background gap={24} size={1} color="var(--bg-pattern)" />
+          </ReactFlow>
+        </div>
+      )}
     </div>
   )
 }

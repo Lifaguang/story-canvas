@@ -9,7 +9,8 @@ interface AppState {
   logout: () => void
 
   currentProjectId: string | null
-  setCurrentProject: (id: string | null) => void
+  currentProjectTitle: string | null
+  setCurrentProject: (id: string | null, title?: string | null) => void
 
   mode: 'select' | 'pan'
   setMode: (m: 'select' | 'pan') => void
@@ -85,13 +86,14 @@ export const useStore = create<AppState>((set) => ({
     set({ token, user })
   },
   logout: () => {
-    set({ token: null, user: null, currentProjectId: null })
+    set({ token: null, user: null, currentProjectId: null, currentProjectTitle: null })
   },
 
-  // 项目 ID 也仅在当前会话内存中
+  // 项目 ID 与标题仅在当前会话内存中
   currentProjectId: null,
-  setCurrentProject: (id) => {
-    set({ currentProjectId: id })
+  currentProjectTitle: null,
+  setCurrentProject: (id, title = null) => {
+    set({ currentProjectId: id, currentProjectTitle: title })
   },
 
   mode: 'pan',
