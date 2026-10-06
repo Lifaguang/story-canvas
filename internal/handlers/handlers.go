@@ -119,7 +119,9 @@ func (h *RouterHandler) registerRoutes() {
 
 	// 文档与对话详情
 	m.HandleFunc("GET /api/docs", h.handleGetDoc)
+	m.HandleFunc("POST /api/docs", h.handleCreateDoc)
 	m.HandleFunc("PUT /api/docs/{id}", h.handleUpdateDoc)
+	m.HandleFunc("DELETE /api/docs/{id}", h.handleDeleteDoc)
 	m.HandleFunc("GET /api/chat/{nodeId}", h.handleGetConversation)
 	m.HandleFunc("PUT /api/chat/{nodeId}", h.handleUpdateConversation)
 	m.HandleFunc("POST /api/chat", h.handleChat)
@@ -672,7 +674,10 @@ func (h *RouterHandler) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err.Error(), 400)
 		return
 	}
-	nodeID := r.URL.Query().Get("node_id")
+	nodeID := r.URL.Query().Get("nodeId")
+	if nodeID == "" {
+		nodeID = r.URL.Query().Get("node_id")
+	}
 	doc, err := database.GetDocByNodeID(projectDB, nodeID)
 	if err != nil {
 		jsonErr(w, err.Error(), 500)
@@ -685,37 +690,96 @@ func (h *RouterHandler) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, doc)
 }
 
+func (h *RouterHandler) handleCreateDoc(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	var doc models.Doc
+	if err := json.NewDecoder(r.Body).Decode(&doc); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	_, err = database.ExecWrite(projectDB, `INSERT INTO docs (node_id, title, content, html, updated_at) 
+		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+		ON CONFLICT(node_id) DO UPDATE SET title=excluded.title, content=excluded.content, html=excluded.html, updated_at=CURRENT_TIMESTAMP`,
+		doc.NodeID, doc.Title, doc.Content, doc.HTML)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	if doc.Title != "" {
+		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=? WHERE id=?", doc.Title, doc.NodeID)
+	}
+	jsonOK(w, doc)
+}
+
 func (h *RouterHandler) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	projectDB, err := getProjectDBFromRequest(r)
 	if err != nil {
 		jsonErr(w, err.Error(), 400)
 		return
 	}
-	nodeID := r.PathValue("id")
+	idParam := r.PathValue("id")
 
-	var req struct {
-		Title   string `json:"title"`
-		Content string `json:"content"`
-		HTML    string `json:"html"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var up map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&up); err != nil {
 		jsonErr(w, err.Error(), 400)
 		return
 	}
 
-	_, err = database.ExecWrite(projectDB, `INSERT INTO docs (node_id, title, content, html, updated_at) 
-		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(node_id) DO UPDATE SET title=excluded.title, content=excluded.content, html=excluded.html, updated_at=CURRENT_TIMESTAMP`,
-		nodeID, req.Title, req.Content, req.HTML)
+	allowed := map[string]bool{"title": true, "content": true, "html": true}
+	var setClauses []string
+	var args []any
+	for k, v := range up {
+		if allowed[k] {
+			setClauses = append(setClauses, k+"=?")
+			args = append(args, v)
+		}
+	}
+	setClauses = append(setClauses, "updated_at=CURRENT_TIMESTAMP")
+
+	args = append(args, idParam, idParam)
+	q := fmt.Sprintf("UPDATE docs SET %s WHERE id=? OR node_id=?", strings.Join(setClauses, ", "))
+	res, err := database.ExecWrite(projectDB, q, args...)
 	if err != nil {
 		jsonErr(w, err.Error(), 500)
 		return
 	}
-	// 同步节点标题
-	if req.Title != "" {
-		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=? WHERE id=?", req.Title, nodeID)
+	rowsAff, _ := res.RowsAffected()
+	if rowsAff == 0 {
+		title, _ := up["title"].(string)
+		content, _ := up["content"].(string)
+		html, _ := up["html"].(string)
+		_, err = database.ExecWrite(projectDB,
+			"INSERT INTO docs (node_id, title, content, html, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
+			idParam, title, content, html)
+		if err != nil {
+			jsonErr(w, err.Error(), 500)
+			return
+		}
+	}
+
+	if t, ok := up["title"].(string); ok && t != "" {
+		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=? WHERE id=? OR id=(SELECT node_id FROM docs WHERE id=?)", t, idParam, idParam)
 	}
 	jsonOK(w, map[string]string{"status": "ok"})
+}
+
+func (h *RouterHandler) handleDeleteDoc(w http.ResponseWriter, r *http.Request) {
+	projectDB, err := getProjectDBFromRequest(r)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+	id := r.PathValue("id")
+	_, err = database.ExecWrite(projectDB, "DELETE FROM docs WHERE id=? OR node_id=?", id, id)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	jsonOK(w, map[string]bool{"ok": true})
 }
 
 func (h *RouterHandler) handleGetConversation(w http.ResponseWriter, r *http.Request) {
@@ -745,25 +809,53 @@ func (h *RouterHandler) handleUpdateConversation(w http.ResponseWriter, r *http.
 	}
 	nodeID := r.PathValue("nodeId")
 
-	var req struct {
-		Title        string `json:"title"`
-		ProviderID   string `json:"provider_id"`
-		SystemPrompt string `json:"system_prompt"`
-		Messages     string `json:"messages"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		jsonErr(w, err.Error(), 400)
+	var up map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&up); err != nil {
+		jsonErr(w, "解析请求体失败", 400)
 		return
 	}
 
-	_, err = database.ExecWrite(projectDB, `INSERT INTO conversations (id, node_id, title, provider_id, system_prompt, messages)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(node_id) DO UPDATE SET title=excluded.title, provider_id=excluded.provider_id, system_prompt=excluded.system_prompt, messages=excluded.messages`,
-		uuid.New().String(), nodeID, req.Title, req.ProviderID, req.SystemPrompt, req.Messages)
-	if err != nil {
-		jsonErr(w, err.Error(), 500)
-		return
+	allowed := map[string]bool{"title": true, "provider_id": true, "system_prompt": true, "messages": true}
+	var setClauses []string
+	var args []any
+	for k, v := range up {
+		if allowed[k] {
+			setClauses = append(setClauses, k+"=?")
+			args = append(args, v)
+		}
 	}
+
+	if len(setClauses) > 0 {
+		args = append(args, nodeID)
+		q := fmt.Sprintf("UPDATE conversations SET %s WHERE node_id=?", strings.Join(setClauses, ", "))
+		res, err := database.ExecWrite(projectDB, q, args...)
+		if err != nil {
+			jsonErr(w, err.Error(), 500)
+			return
+		}
+		rowsAff, _ := res.RowsAffected()
+		if rowsAff == 0 {
+			title, _ := up["title"].(string)
+			providerID, _ := up["provider_id"].(string)
+			systemPrompt, _ := up["system_prompt"].(string)
+			messages, _ := up["messages"].(string)
+			if messages == "" {
+				messages = "[]"
+			}
+			_, err = database.ExecWrite(projectDB,
+				"INSERT INTO conversations (id, node_id, title, provider_id, system_prompt, messages) VALUES (?, ?, ?, ?, ?, ?)",
+				uuid.New().String(), nodeID, title, providerID, systemPrompt, messages)
+			if err != nil {
+				jsonErr(w, err.Error(), 500)
+				return
+			}
+		}
+	}
+
+	if t, ok := up["title"].(string); ok && t != "" {
+		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=? WHERE id=?", t, nodeID)
+	}
+
 	jsonOK(w, map[string]string{"status": "ok"})
 }
 

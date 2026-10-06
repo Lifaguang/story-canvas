@@ -1,0 +1,1672 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import ReactFlow, {
+  Node,
+  Edge,
+  addEdge,
+  useNodesState,
+  useEdgesState,
+  Connection,
+  Background,
+  MiniMap,
+  useReactFlow,
+  MarkerType,
+  Viewport,
+} from 'reactflow'
+import 'reactflow/dist/style.css'
+import { FileText, Upload, MessageSquare } from 'lucide-react'
+import { api } from '../api'
+import { useStore } from '../store'
+import DocumentNode from './nodes/DocumentNode'
+import ChatNode from './nodes/ChatNode'
+import GroupNode from './nodes/GroupNode'
+import ImageNode from './nodes/ImageNode'
+import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
+import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
+import { getNodeAbsolutePosition, getNodeBounds, buildNodePersistPayload } from '../utils/position'
+import type { NodeUpdatePayload } from '../utils/position'
+
+const edgeStyles: Record<string, React.CSSProperties> = {
+  inherit:   { stroke: 'var(--edge-inherit)', strokeWidth: 2 },
+  reference: { stroke: 'var(--edge-reference)', strokeWidth: 2 },
+  conflict:  { stroke: 'var(--edge-conflict)', strokeWidth: 2 },
+  weak:      { stroke: 'var(--edge-weak)',    strokeWidth: 1, strokeDasharray: '6 4' },
+}
+
+// 🛡️ 模块级共享历史 API：向 ContextMenu 等外部组件暴露
+export const canvasHistoryApi: {
+  pushHistory: () => void
+  pushHistoryWithContent: (ids: string[]) => Promise<void>
+} = {
+  pushHistory: () => {},
+  pushHistoryWithContent: async () => {},
+}
+
+export default function Canvas() {
+  const {
+    mode, setContextMenu, openPanel, closePanel,
+    refreshKey, highlightedNodeId, setHighlighted,
+    boxSelection, setBoxSelection,
+    groupEditMode, setGroupEditMode,
+    pendingSelectNodeIds, setPendingSelectNodeIds,
+    refresh,
+  } = useStore()
+
+  const [scissorsPopup, setScissorsPopup] = useState<{ id: string, x: number, y: number } | null>(null)
+  const [nodes, setNodes, onNodesChange] = useNodesState([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState([])
+  const { setViewport, fitView, getNode, getNodes, getViewport, setCenter, screenToFlowPosition } = useReactFlow()
+
+  const groupMembersMapRef = useRef<Record<string, string[]>>({})
+
+  const restoringRef = useRef(false)
+  const firstLoadRef = useRef(true)
+  const nodesRef = useRef<Node[]>([])
+  const edgesRef = useRef<Edge[]>([])
+
+  const [boxRender, setBoxRender] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const [previewLines, setPreviewLines] = useState<{ x1: number; y1: number }[]>([])
+  const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null)
+  const outputDragging = useRef(false)
+  const connectingNodeId = useRef<string | null>(null)
+  const connectingHandleType = useRef<string | null>(null)
+  const didConnectRef = useRef(false)
+  const [edgeDropMenu, setEdgeDropMenu] = useState<{ x: number; y: number; targetNodeId: string } | null>(null)
+  const edgeDropFileRef = useRef<HTMLInputElement>(null)
+  const [currentViewport, setCurrentViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
+
+  const historyStack = useRef<{ nodes: Node[], edges: Edge[], contentSnapshots?: Record<string, { type: string; docContent?: string; docHtml?: string; convMessages?: string; convSystemPrompt?: string; convProviderId?: string; base64?: string }> }[]>([])
+  const preDragState = useRef<{ nodes: Node[], edges: Edge[] } | null>(null)
+
+  const pushCanvasHistory = useCallback(() => {
+    const { maxUndoSteps } = useStore.getState()
+    const currentNodes = nodesRef.current.map(n => ({ ...n, selected: false, position: { ...n.position } }))
+    const currentEdges = edgesRef.current.map(e => ({ ...e, selected: false }))
+    
+    historyStack.current.push({ nodes: currentNodes, edges: currentEdges })
+    if (historyStack.current.length > maxUndoSteps) {
+      historyStack.current.shift()
+    }
+  }, [])
+
+  // 🛡️ 带内容快照的历史压栈：删除节点前先抓取其文档/对话完整内容
+  const pushCanvasHistoryWithContent = useCallback(async (nodeIds: string[]) => {
+    const { maxUndoSteps } = useStore.getState()
+    const currentNodes = nodesRef.current.map(n => ({ ...n, selected: false, position: { ...n.position } }))
+    const currentEdges = edgesRef.current.map(e => ({ ...e, selected: false }))
+    
+    const contentSnapshots: Record<string, any> = {}
+    for (const nid of nodeIds) {
+      const node = nodesRef.current.find(n => n.id === nid)
+      if (!node) continue
+      if (node.type === 'document') {
+        try {
+          const doc = await api.getDoc(nid)
+          if (doc) {
+            contentSnapshots[nid] = { type: 'document', docContent: doc.content, docHtml: doc.html }
+          }
+        } catch {}
+      } else if (node.type === 'chat') {
+        try {
+          const conv = await api.getConversation(nid)
+          if (conv) {
+            contentSnapshots[nid] = { type: 'chat', convMessages: conv.messages, convSystemPrompt: conv.system_prompt, convProviderId: conv.provider_id }
+          }
+        } catch {}
+      } else if (node.type === 'image') {
+        // 🛡️ 图片节点：从节点 data 中直接提取 base64（已在前端状态中）
+        const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : (node.data || {})
+        if (parsedData.base64) {
+          contentSnapshots[nid] = { type: 'image', base64: parsedData.base64 }
+        }
+      }
+    }
+    
+    historyStack.current.push({ nodes: currentNodes, edges: currentEdges, contentSnapshots })
+    if (historyStack.current.length > maxUndoSteps) {
+      historyStack.current.shift()
+    }
+  }, [])
+
+  // 把真函数挂到模块级共享对象上，供 ContextMenu 等外部组件调用
+  canvasHistoryApi.pushHistory = pushCanvasHistory
+  canvasHistoryApi.pushHistoryWithContent = pushCanvasHistoryWithContent
+
+  const handleUndo = useCallback(async () => {
+    if (historyStack.current.length === 0) return
+    const targetState = historyStack.current.pop()!
+    
+    const prevNodes = targetState.nodes
+    const prevEdges = targetState.edges
+    const currNodes = nodesRef.current
+    const currEdges = edgesRef.current
+
+    useStore.getState().setBoxSelection(null)
+    useStore.getState().setGroupEditMode(null)
+
+    const newPosMap: Record<string, {x: number, y: number}> = {}
+    prevNodes.forEach(n => { newPosMap[n.id] = { ...n.position } })
+    latestPositionsRef.current = newPosMap
+
+    setNodes(prevNodes)
+    setEdges(prevEdges)
+
+    const nodesToDelete = currNodes.filter(cn => !prevNodes.find(pn => pn.id === cn.id))
+    const nodesToAdd = prevNodes.filter(pn => !currNodes.find(cn => cn.id === pn.id))
+    const nodesToUpdate = prevNodes.filter(pn => {
+      const cn = currNodes.find(n => n.id === pn.id)
+      return cn && (cn.position.x !== pn.position.x || cn.position.y !== pn.position.y)
+    })
+    
+    const edgesToDelete = currEdges.filter(ce => !prevEdges.find(pe => pe.id === ce.id))
+    const edgesToAdd = prevEdges.filter(pe => !currEdges.find(ce => ce.id === pe.id))
+
+    for (const n of nodesToDelete) { await api.deleteNode(n.id).catch(()=>{}) }
+    
+    // 🛡️ 从历史快照中取出完整内容快照，撤销恢复时一并还原文档/对话数据
+    const snapshots = targetState.contentSnapshots || {}
+    for (const n of nodesToAdd) {
+       const title = n.data?.title || '恢复的节点'
+       // ✅ handleCreateNode 后端已自动为 document/chat 类型创建 docs/conversations 记录
+       await retryWrite(() => api.createNode({
+         id: n.id, type: n.type as string, x: n.position.x, y: n.position.y,
+         width: n.style?.width || 250, height: n.style?.height || 100,
+         title, data: JSON.stringify(n.data || {}),
+         group_id: n.data?.group_id || ''
+       } as any), 3).catch(()=>{})
+       const snap = snapshots[n.id]
+       if (n.type === 'document' && snap?.docContent !== undefined) {
+         // 后端 createNode 会创建空 Doc，这里用快照内容覆写
+         await retryWrite(() => api.createDoc({ node_id: n.id, title, content: snap.docContent ?? '', html: snap.docHtml ?? '' } as any), 3).catch(()=>{})
+       } else if (n.type === 'chat') {
+         const convMessages = snap?.convMessages ?? '[]'
+         const convSystemPrompt = snap?.convSystemPrompt ?? ''
+         const convProviderId = snap?.convProviderId ?? ''
+         // 后端 createNode 已自动创建 Conversation 记录，这里回填消息内容
+         if (convMessages !== '[]' || convSystemPrompt || convProviderId) {
+           const convUp: Record<string, any> = {}
+           if (convMessages !== '[]') convUp.messages = convMessages
+           if (convSystemPrompt) convUp.system_prompt = convSystemPrompt
+           if (convProviderId) convUp.provider_id = convProviderId
+           if (Object.keys(convUp).length > 0) {
+             await retryWrite(() => api.updateConversation(n.id, convUp as any), 3).catch(()=>{})
+           }
+         }
+       } else if (n.type === 'image' && snap?.base64 !== undefined) {
+         // 🛡️ 图片节点：用快照中的 base64 还原图片内容
+         const parsedData = typeof n.data === 'string' ? JSON.parse(n.data || '{}') : (n.data || {})
+         parsedData.base64 = snap.base64
+         await retryWrite(() => api.updateNode(n.id, { data: JSON.stringify(parsedData) } as any), 3).catch(()=>{})
+       }
+   }
+
+    if (nodesToUpdate.length > 0) {
+       const updates = nodesToUpdate.map(n => ({
+          id: n.id, x: n.position.x, y: n.position.y,
+          width: n.style?.width as number, height: n.style?.height as number,
+          group_id: n.data?.group_id || ''
+       }))
+       await persistNodeUpdates(updates).catch(()=>{})
+    }
+
+    for (const e of edgesToDelete) { await api.deleteEdge(e.id).catch(()=>{}) }
+    
+    if (edgesToAdd.length > 0) {
+       const edgePayloads = edgesToAdd.map(e => ({
+          id: e.id, source: e.source, target: e.target,
+          type: (e.data as any)?.edgeType || 'inherit', note: (e.data as any)?.note || ''
+       }))
+       await persistEdgesSequentially(edgePayloads).catch(()=>{})
+    }
+
+  }, [setNodes, setEdges]) // persistNodeUpdates removed from dependencies here as it causes scope issues, it's defined below
+
+  const onEdgeClick = useCallback((event: React.MouseEvent, edge: Edge) => {
+    event.stopPropagation();
+    event.preventDefault();
+    setScissorsPopup({
+      id: edge.id,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }, []);
+
+  const closeScissors = useCallback(() => {
+    if (scissorsPopup) setScissorsPopup(null);
+  }, [scissorsPopup]);
+
+  const handleDeleteEdge = useCallback((id: string) => {
+    pushCanvasHistory() 
+    setEdges((eds) => eds.filter((e) => e.id !== id));
+    api.deleteEdge(id).catch(err => console.error('Delete edge failed:', err));
+    setScissorsPopup(null); 
+  }, [setEdges, pushCanvasHistory]);
+
+  const latestPositionsRef = useRef<Record<string, { x: number; y: number }>>({})
+
+  const [previewImg, setPreviewImg] = useState<{
+    src: string;
+    title: string;
+    scale: number;
+    offsetX: number; 
+    offsetY: number; 
+  } | null>(null);
+
+  const isDragging = useRef(false);
+  const startX = useRef(0);
+  const startY = useRef(0);
+  const currentViewX = useRef(0);
+  const currentViewY = useRef(0);
+
+  const rightClickStart = useRef<{ x: number; y: number } | null>(null)
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--vp-zoom', currentViewport.zoom.toString())
+  }, [currentViewport.zoom])
+
+  useLayoutEffect(() => { nodesRef.current = nodes }, [nodes])
+  useLayoutEffect(() => { edgesRef.current = edges }, [edges])
+
+  const nodeTypes = useMemo(() => ({
+    document: DocumentNode,
+    chat:     ChatNode,
+    group:    GroupNode,
+    image:    ImageNode, 
+  }), [])
+
+  const displayNodes = useMemo(() => {
+    return nodes.map(n => {
+      const memberGroupId = (n.data as any)?.group_id
+      const isInEditGroup = groupEditMode && (
+        n.id === groupEditMode || memberGroupId === groupEditMode
+      )
+
+      let className = ''
+
+      if (groupEditMode) {
+        if (isInEditGroup) {
+          if (n.type === 'group') className = 'group-bg-locked'
+        } else {
+          className = 'group-inactive'
+        }
+      } else if (memberGroupId) {
+        className = 'group-member-locked'
+      }
+
+      if (className === (n.className || '')) return n
+      return { ...n, className }
+    })
+  }, [nodes, groupEditMode])
+
+  const wrappedOnNodesChange = useCallback((changes: any[]) => {
+    const gm = useStore.getState().groupEditMode
+
+    if (gm) {
+      changes.forEach(c => {
+        if (c.type === 'position' && c.position) {
+          latestPositionsRef.current[c.id] = { x: c.position.x, y: c.position.y }
+        }
+      })
+      onNodesChange(changes)
+      return
+    }
+
+    const finalChanges: any[] = []
+    const selectMap = new Map<string, boolean>()
+    let hasGroupSelectOp = false
+
+    for (const c of changes) {
+      if (c.type === 'select') {
+        selectMap.set(c.id, c.selected)
+        continue
+      }
+
+      if (c.type === 'position' && c.position) {
+        const oldPos = latestPositionsRef.current[c.id] || { x: c.position.x, y: c.position.y }
+        const dx = c.position.x - oldPos.x
+        const dy = c.position.y - oldPos.y
+        
+        latestPositionsRef.current[c.id] = { x: c.position.x, y: c.position.y }
+        finalChanges.push(c)
+
+        const node = nodesRef.current.find(n => n.id === c.id)
+        if (node?.type === 'group') {
+          if (dx !== 0 || dy !== 0) {
+            if (!groupMembersMapRef.current[node.id]) {
+              groupMembersMapRef.current[node.id] = nodesRef.current
+                .filter(n => (n.data as any)?.group_id === node.id)
+                .map(n => n.id)
+            }
+            const memberIds = groupMembersMapRef.current[node.id] || []
+            const members = nodesRef.current.filter(n => memberIds.includes(n.id))
+            
+            members.forEach(member => {
+              const isNativelyMoving = changes.some(ch => ch.id === member.id && ch.type === 'position')
+
+              if (!isNativelyMoving) {
+                const mOldPos = latestPositionsRef.current[member.id] || { x: member.position.x, y: member.position.y }
+                const newX = mOldPos.x + dx
+                const newY = mOldPos.y + dy
+                
+                latestPositionsRef.current[member.id] = { x: newX, y: newY }
+
+                finalChanges.push({
+                  id: member.id,
+                  type: 'position',
+                  position: { x: newX, y: newY },
+                  dragging: c.dragging,
+                })
+              }
+            })
+          }
+          continue
+        }
+      }
+
+      finalChanges.push(c)
+    }
+
+    const groupOps = new Map<string, boolean>()
+    for (const [id, selected] of selectMap) {
+      const node = nodesRef.current.find(n => n.id === id)
+      if (!node) continue
+      let groupId: string | null = null
+      if (node.type === 'group') groupId = node.id
+      else if ((node.data as any)?.group_id) groupId = (node.data as any).group_id
+      if (groupId) {
+        groupOps.set(groupId, selected)
+        hasGroupSelectOp = true
+      }
+    }
+
+    if (hasGroupSelectOp) {
+      const toSelect = new Set<string>()
+      for (const [groupId, selected] of groupOps) {
+        if (selected) {
+          const allIds = nodesRef.current
+            .filter(n => n.id === groupId || (n.data as any)?.group_id === groupId)
+            .map(n => n.id)
+          allIds.forEach(id => toSelect.add(id))
+          setBoxSelection({ rect: { x: 0, y: 0, w: 0, h: 0 }, nodeIds: allIds })
+        } else {
+          setBoxSelection(null)
+        }
+      }
+      for (const n of nodesRef.current) {
+        finalChanges.push({ id: n.id, type: 'select', selected: toSelect.has(n.id) })
+      }
+    } else {
+      if (selectMap.size > 0) {
+        setBoxSelection(null)
+      }
+      for (const [id, selected] of selectMap) {
+        finalChanges.push({ id, type: 'select', selected })
+      }
+    }
+
+    onNodesChange(finalChanges)
+  }, [onNodesChange, setBoxSelection])
+
+  const loadCanvas = useCallback(() => {
+    return api.getCanvas().then((data) => {
+      const rawNodes = data.nodes || []
+
+      const rfNodes: Node[] = rawNodes.map((n: any) => {
+        const parsed = parseNodeData(n.data)
+        const width = toNum(n.width, n.type === 'group' ? 360 : 250)
+        const height = toNum(n.height, n.type === 'group' ? 240 : 100)
+        const groupId = n.type === 'group' ? '' : String(n.group_id || parsed.group_id || '')
+        const title =
+          typeof parsed.title === 'string' && parsed.title.trim()
+            ? parsed.title
+            : n.title
+        const collapsed =
+          n.collapsed === undefined || n.collapsed === null
+            ? toBool(parsed.collapsed, false)
+            : toBool(n.collapsed, false)
+
+        return {
+          id: n.id,
+          type: n.type,
+          position: {
+            x: toNum(n.x),
+            y: toNum(n.y),
+          },
+          data: {
+            ...parsed,
+            title,
+            collapsed,
+            group_id: groupId,
+          },
+          style: { width, height },
+          zIndex: n.type === 'group' ? -10 : undefined,
+        }
+      })
+
+      const sortedNodes = sortGroupsFirst(rfNodes)
+
+      const rfEdges: Edge[] = data.edges.map((e: any) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        data: { edgeType: e.type, note: e.note },
+        style: edgeStyles[e.type] || edgeStyles.inherit,
+        animated: e.type === 'weak',
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 16, height: 16,
+          color: (edgeStyles[e.type] || edgeStyles.inherit).stroke as string,
+        },
+        label: e.note || undefined,
+        labelStyle: { fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'DM Mono' },
+        labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
+        labelBgPadding: [6, 3] as [number, number],
+        labelBgBorderRadius: 3,
+      }))
+
+      setNodes(sortedNodes)
+      setEdges(rfEdges)
+
+      const posMap: Record<string, { x: number; y: number }> = {}
+      sortedNodes.forEach(n => {
+        posMap[n.id] = { x: n.position.x, y: n.position.y }
+      })
+      latestPositionsRef.current = posMap
+      groupMembersMapRef.current = {}
+
+    }).catch(err => {
+      console.error('[Canvas] load error:', err)
+    })
+  }, [setNodes, setEdges])
+
+  useEffect(() => {
+    loadCanvas().then(() => {
+      setTimeout(() => {
+        const saved = localStorage.getItem('sc-viewport')
+        if (saved) {
+          try {
+            restoringRef.current = true
+            const vp = JSON.parse(saved)
+            setViewport(vp)
+            setCurrentViewport(vp)
+            setTimeout(() => { restoringRef.current = false }, 200)
+          } catch {
+            restoringRef.current = false
+          }
+        } else if (firstLoadRef.current) {
+          firstLoadRef.current = false
+          try { fitView({ padding: 0.1, duration: 0 }) } catch {}
+        }
+      }, 50)
+    })
+  }, [loadCanvas, refreshKey, setViewport, fitView])
+
+  useEffect(() => {
+    if (!highlightedNodeId) return
+    const focusTimer = setTimeout(() => {
+      const node = getNode(highlightedNodeId)
+      if (!node) return
+      const bounds = getNodeBounds(node, nodesRef.current)
+      const cx = bounds.x + bounds.width / 2
+      const cy = bounds.y + bounds.height / 2
+      setCenter(cx, cy, { zoom: 1.2, duration: 400 })
+      setNodes(nds => nds.map(n => ({ ...n, selected: n.id === highlightedNodeId })))
+    }, 150)
+    const clearTimer = setTimeout(() => setHighlighted(null), 3000)
+    return () => { clearTimeout(focusTimer); clearTimeout(clearTimer) }
+  }, [highlightedNodeId, getNode, setCenter, setNodes, setHighlighted])
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      document.querySelectorAll('.react-flow__handle').forEach(h => {
+        const handle = h as HTMLElement
+        const r = handle.getBoundingClientRect()
+        const dist = Math.hypot(
+          e.clientX - (r.left + r.width / 2),
+          e.clientY - (r.top + r.height / 2),
+        )
+        handle.classList.toggle('handle-grow', dist <= 120)
+      })
+    }
+    const onLeave = () => {
+      document.querySelectorAll('.handle-grow').forEach(h => h.classList.remove('handle-grow'))
+    }
+    document.addEventListener('mousemove', onMove)
+    document.documentElement.addEventListener('mouseleave', onLeave)
+    return () => {
+      document.removeEventListener('mousemove', onMove)
+      document.documentElement.removeEventListener('mouseleave', onLeave)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!pendingSelectNodeIds) return
+    setNodes(nds => nds.map(n => ({ ...n, selected: pendingSelectNodeIds.includes(n.id) })))
+    setPendingSelectNodeIds(null)
+  }, [pendingSelectNodeIds, setNodes, setPendingSelectNodeIds])
+
+  const onMove = useCallback((_: any, vp: Viewport) => {
+    if (!restoringRef.current) {
+      localStorage.setItem('sc-viewport', JSON.stringify(vp))
+    }
+    setCurrentViewport(vp)
+  }, [])
+
+  const persistNodeUpdates = useCallback(async (updates: NodeUpdatePayload[]) => {
+    const cleanUpdates = updates
+      .filter(update => update && update.id)
+      .map(update => ({ ...update }))
+
+    if (cleanUpdates.length === 0) return
+
+    const batchUpdateNodes = (api as any).batchUpdateNodes
+    if (typeof batchUpdateNodes === 'function') {
+      await retryWrite(() => batchUpdateNodes(cleanUpdates))
+      return
+    }
+
+    for (const update of cleanUpdates) {
+      const { id, ...body } = update
+      await retryWrite(() => api.updateNode(id, body as any))
+      await sleep(15)
+    }
+  }, [])
+
+  const persistEdgesSequentially = useCallback(async (edgePayloads: Array<{ id: string; source: string; target: string; type: string; note: string }>) => {
+    for (const edge of edgePayloads) {
+      await retryWrite(() => api.createEdge(edge as any), 4)
+      await sleep(10)
+    }
+  }, [])
+
+  useEffect(() => {
+    const dragState = { startX: 0, startY: 0, active: false, isPaneLeftDrag: false }
+
+    const onDown = (e: MouseEvent) => {
+      if (e.button === 2) {
+        rightClickStart.current = { x: e.clientX, y: e.clientY }
+        return
+      }
+
+      if (e.button === 0) { 
+        const target = e.target as HTMLElement
+        if (!target.closest('.canvas-wrap')) return
+        
+        if (
+          target.closest('.react-flow__node') ||    
+          target.closest('.react-flow__handle') ||  
+          target.closest('.react-flow__edge') ||    
+          target.closest('.react-flow__minimap') || 
+          target.closest('.box-output-dot')         
+        ) {
+          dragState.isPaneLeftDrag = false
+          return
+        }
+
+        dragState.startX = e.clientX
+        dragState.startY = e.clientY
+        dragState.isPaneLeftDrag = true
+        dragState.active = false
+      }
+    }
+
+    const onMoveHandler = (e: MouseEvent) => {
+      if ((e.buttons & 1) && dragState.isPaneLeftDrag) {
+        const dx = e.clientX - dragState.startX
+        const dy = e.clientY - dragState.startY
+        if (!dragState.active && Math.hypot(dx, dy) > 5) {
+          dragState.active = true 
+        }
+        if (dragState.active) {
+          setBoxRender({
+            x: Math.min(dragState.startX, e.clientX),
+            y: Math.min(dragState.startY, e.clientY),
+            w: Math.abs(e.clientX - dragState.startX),
+            h: Math.abs(e.clientY - dragState.startY),
+          })
+        }
+      }
+    }
+
+    const onUp = (e: MouseEvent) => {
+      if (e.button === 0 && dragState.isPaneLeftDrag) {
+        if (dragState.active) {
+          const flowStart = screenToFlowPosition({
+            x: Math.min(dragState.startX, e.clientX),
+            y: Math.min(dragState.startY, e.clientY),
+          })
+          const flowEnd = screenToFlowPosition({
+            x: Math.max(dragState.startX, e.clientX),
+            y: Math.max(dragState.startY, e.clientY),
+          })
+
+          const selectedIds: string[] = []
+          nodesRef.current.forEach(n => {
+            const b = getNodeBounds(n, nodesRef.current, latestPositionsRef.current)
+            if (b.x + b.width > flowStart.x && b.x < flowEnd.x &&
+                b.y + b.height > flowStart.y && b.y < flowEnd.y) {
+              selectedIds.push(n.id)
+            }
+          })
+
+          if (selectedIds.length > 0) {
+            setTimeout(() => {
+              setNodes(nds => nds.map(n => ({ ...n, selected: selectedIds.includes(n.id) })))
+              
+              if (selectedIds.length > 1) {
+                setBoxSelection({
+                  rect: { x: 0, y: 0, w: 0, h: 0 },
+                  nodeIds: selectedIds,
+                })
+              } else {
+                setBoxSelection(null)
+              }
+              
+            }, 10)
+          }
+          setBoxRender(null)
+        }
+        dragState.isPaneLeftDrag = false
+        dragState.active = false
+      }
+    }
+
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('mousemove', onMoveHandler)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('mousemove', onMoveHandler)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [screenToFlowPosition, setBoxSelection, setNodes])
+
+  const onPaneContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    
+    if (rightClickStart.current) {
+      const dx = e.clientX - rightClickStart.current.x
+      const dy = e.clientY - rightClickStart.current.y
+      // 🌟 修复：放宽容差至 35，防止稍微手抖就导致空白处右键菜单出不来
+      if (Math.hypot(dx, dy) > 35) {
+        rightClickStart.current = null
+        return 
+      }
+    }
+    rightClickStart.current = null
+
+    const bs = useStore.getState().boxSelection
+    const gm = useStore.getState().groupEditMode
+    
+    if (bs && !gm) {
+      const selectedNodes = nodesRef.current.filter(n => bs.nodeIds.includes(n.id))
+      const hasGroup = selectedNodes.some(n => n.type === 'group' || (n.data as any)?.group_id)
+
+      if (!hasGroup) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+        selectedNodes.forEach(n => {
+          const b = getNodeBounds(n, nodesRef.current, latestPositionsRef.current)
+          minX = Math.min(minX, b.x)
+          minY = Math.min(minY, b.y)
+          maxX = Math.max(maxX, b.x + b.width)
+          maxY = Math.max(maxY, b.y + b.height)
+        })
+
+        if (minX !== Infinity) {
+          const flowClickPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+          const pad = 16 
+          if (
+            flowClickPos.x >= minX - pad && flowClickPos.x <= maxX + pad &&
+            flowClickPos.y >= minY - pad && flowClickPos.y <= maxY + pad
+          ) {
+            setContextMenu({ x: e.clientX, y: e.clientY, type: 'boxSelect', boxNodeIds: bs.nodeIds })
+            return
+          }
+        }
+      } else {
+        const groupId = bs.nodeIds.find(id => id.startsWith('group-')) || 
+                        selectedNodes.find(n => (n.data as any)?.group_id)?.data?.group_id || ''
+        if (groupId) {
+          setContextMenu({ x: e.clientX, y: e.clientY, type: 'groupSelect', groupId })
+          return
+        }
+      }
+    }
+
+    setContextMenu({ x: e.clientX, y: e.clientY, type: 'pane' })
+  }, [setContextMenu, screenToFlowPosition])
+
+  const onNodeContextMenu = useCallback((e: React.MouseEvent, node: Node) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const gm = useStore.getState().groupEditMode
+    const bs = useStore.getState().boxSelection
+
+    if (bs && bs.nodeIds.includes(node.id) && !gm) {
+      const selectedNodes = nodesRef.current.filter(n => bs.nodeIds.includes(n.id))
+      const hasGroup = selectedNodes.some(n => n.type === 'group' || (n.data as any)?.group_id)
+      if (!hasGroup) {
+        setContextMenu({ x: e.clientX, y: e.clientY, type: 'boxSelect', boxNodeIds: bs.nodeIds })
+        return
+      }
+    }
+
+    const groupId = node.type === 'group' ? node.id : (node.data as any)?.group_id
+
+    if (groupId && !gm) {
+      setContextMenu({ x: e.clientX, y: e.clientY, type: 'groupSelect', groupId })
+    } else {
+      setContextMenu({ x: e.clientX, y: e.clientY, type: 'node', nodeId: node.id, nodeType: node.type })
+    }
+  }, [setContextMenu])
+
+  const onOutputDotMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    outputDragging.current = true
+
+    const sel = useStore.getState().boxSelection
+    if (!sel) return
+
+    const vp = getViewport()
+    const lines: { x1: number; y1: number }[] = []
+    nodesRef.current.forEach(n => {
+      if (!sel.nodeIds.includes(n.id) || n.type === 'group') return
+      const b = getNodeBounds(n, nodesRef.current, latestPositionsRef.current)
+      const sx = b.x * vp.zoom + vp.x + b.width * vp.zoom
+      const sy = b.y * vp.zoom + vp.y + (b.height / 2) * vp.zoom
+      lines.push({ x1: sx, y1: sy })
+    })
+    setPreviewLines(lines)
+    setMousePos({ x: e.clientX, y: e.clientY })
+  }, [getViewport])
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!outputDragging.current) return
+      setMousePos({ x: e.clientX, y: e.clientY })
+    }
+
+    const onUp = async (e: MouseEvent) => {
+      if (!outputDragging.current) return
+      outputDragging.current = false
+
+      const target = e.target as HTMLElement
+      const nodeEl = target.closest('.react-flow__node')
+      let targetNodeId: string | null = null
+
+      if (nodeEl) {
+        const nid = nodeEl.getAttribute('data-id') || ''
+        const n = nodesRef.current.find(nd => nd.id === nid)
+        if (n && (n.type === 'chat' || n.type === 'document')) {
+          targetNodeId = nid
+        }
+      }
+
+      const sel = useStore.getState().boxSelection
+      if (!sel) { setPreviewLines([]); setMousePos(null); return }
+
+      const sourceIds = sel.nodeIds.filter(id => {
+        const n = nodesRef.current.find(nd => nd.id === id)
+        return n && n.type !== 'group'
+      })
+
+      const posUpdates = nodesRef.current
+        .filter(n => sel.nodeIds.includes(n.id))
+        .map(n => buildNodePersistPayload(n, nodesRef.current, latestPositionsRef.current))
+
+      if (targetNodeId) {
+        const newEdges: Edge[] = []
+        const edgePayloads: Array<{ id: string; source: string; target: string; type: string; note: string }> = []
+
+        for (const srcId of sourceIds) {
+          if (srcId === targetNodeId) continue
+          const edgeId = `e-${srcId}-${targetNodeId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+          newEdges.push({
+            id: edgeId, source: srcId, target: targetNodeId,
+            data: { edgeType: 'inherit', note: '' }, style: edgeStyles.inherit,
+            markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--edge-inherit)' }
+          })
+          edgePayloads.push({ id: edgeId, source: srcId, target: targetNodeId, type: 'inherit', note: '' })
+        }
+        
+        if (newEdges.length > 0) setEdges(eds => eds.concat(newEdges))
+        try {
+          await persistNodeUpdates(posUpdates)
+          await persistEdgesSequentially(edgePayloads)
+        } catch (err) {
+          console.error('[Canvas] save selected edge drop failed:', err)
+        }
+
+      } else {
+        const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+        const newId = `chat-${Date.now()}`
+        const edgeSpecs = sourceIds.map(srcId => ({
+          srcId,
+          edgeId: `e-${srcId}-${newId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        }))
+        
+        const newNode: Node = {
+          id: newId, type: 'chat', position: { x: flowPos.x, y: flowPos.y },
+          data: { title: '新对话', collapsed: false, group_id: '' },
+          style: { width: 250, height: 100 }
+        }
+
+        const newEdges: Edge[] = edgeSpecs.map(({ edgeId, srcId }) => ({
+          id: edgeId, source: srcId, target: newId,
+          data: { edgeType: 'inherit', note: '' }, style: edgeStyles.inherit,
+          markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--edge-inherit)' }
+        }))
+
+        setNodes(nds => nds.concat(newNode))
+        if (newEdges.length > 0) setEdges(eds => eds.concat(newEdges))
+
+        const newNodePayload = {
+          id: newId, type: 'chat', x: flowPos.x, y: flowPos.y,
+          width: 250, height: 100, title: '新对话', data: '{}',
+          collapsed: false, group_id: '',
+        }
+        const edgePayloads = edgeSpecs.map(({ edgeId, srcId }) => ({
+          id: edgeId, source: srcId, target: newId, type: 'inherit', note: '',
+        }))
+
+        try {
+          await persistNodeUpdates(posUpdates)
+          await retryWrite(() => api.createNode(newNodePayload as any), 4)
+          await persistEdgesSequentially(edgePayloads)
+        } catch (err) {
+          console.error('[Canvas] create chat from box output failed:', err)
+        }
+      }
+
+      setPreviewLines([])
+      setMousePos(null)
+      setBoxSelection(null)
+    }
+
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [screenToFlowPosition, setBoxSelection, setNodes, setEdges, persistNodeUpdates, persistEdgesSequentially])
+
+  const onConnect = useCallback((conn: Connection) => {
+    if (!conn.source || !conn.target) return
+    didConnectRef.current = true
+
+    pushCanvasHistory();
+
+    const id = `e-${conn.source}-${conn.target}-${Date.now()}`
+    const newEdge: Edge = {
+      id,
+      source: conn.source,
+      target: conn.target,
+      sourceHandle: conn.sourceHandle,
+      targetHandle: conn.targetHandle,
+      data: { edgeType: 'inherit', note: '' },
+      style: edgeStyles.inherit,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 16,
+        height: 16,
+        color: 'var(--edge-inherit)',
+      },
+    }
+
+    setEdges((eds) => addEdge(newEdge, eds))
+
+    retryWrite(() => api.createEdge({
+      id,
+      source: conn.source,
+      target: conn.target,
+      type: 'inherit',
+      note: '',
+    } as any), 4).catch(err => console.error('[Canvas] create edge failed:', err))
+  }, [setEdges, pushCanvasHistory])
+
+  const onConnectStart = useCallback((_event: any, params: any) => {
+    didConnectRef.current = false
+    connectingNodeId.current = params?.nodeId || null
+    connectingHandleType.current = params?.handleType || null
+   }, [])
+
+  const onConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
+     if (didConnectRef.current) {
+      didConnectRef.current = false
+      connectingNodeId.current = null
+      connectingHandleType.current = null
+      return
+    }  
+    
+    const target = e.target as HTMLElement
+    const isPane = target.classList.contains('react-flow__pane') || !!target.closest('.react-flow__pane')
+
+    if (isPane && connectingNodeId.current && connectingHandleType.current) {
+      const clientX = 'clientX' in e ? e.clientX : (e as TouchEvent).changedTouches?.[0]?.clientX
+      const clientY = 'clientY' in e ? e.clientY : (e as TouchEvent).changedTouches?.[0]?.clientY
+      if (clientX === undefined || clientY === undefined) return
+
+      if (connectingHandleType.current === 'source') {
+        const flowPos = screenToFlowPosition({ x: clientX, y: clientY })
+        const newId = `chat-${Date.now()}`
+        const edgeId = `e-${connectingNodeId.current}-${newId}-${Date.now()}`
+        const srcId = connectingNodeId.current
+
+        setNodes(nds => nds.concat({
+          id: newId,
+          type: 'chat',
+          position: { x: flowPos.x, y: flowPos.y - 50 },
+          data: { title: '新对话', collapsed: false, group_id: '' },
+          style: { width: 250, height: 100 },
+        }))
+
+        setEdges(eds => addEdge({
+          id: edgeId,
+          source: srcId,
+          target: newId,
+          data: { edgeType: 'inherit', note: '' },
+          style: edgeStyles.inherit,
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            width: 16,
+            height: 16,
+            color: 'var(--edge-inherit)',
+          },
+        }, eds))
+
+        setTimeout(async () => {
+          try {
+            await retryWrite(() => api.createNode({
+              id: newId,
+              type: 'chat',
+              x: flowPos.x,
+              y: flowPos.y - 50,
+              width: 250,
+              height: 100,
+              title: '新对话',
+              data: '{}',
+              collapsed: false,
+              group_id: '',
+            } as any), 4)
+
+            await retryWrite(() => api.createEdge({
+              id: edgeId,
+              source: srcId,
+              target: newId,
+              type: 'inherit',
+              note: '',
+            } as any), 4)
+          } catch (err) {
+            console.error('[Canvas] create chat from loose edge failed:', err)
+          }
+        }, 10)
+
+      } else if (connectingHandleType.current === 'target') {
+        setEdgeDropMenu({
+          x: clientX,
+          y: clientY,
+          targetNodeId: connectingNodeId.current,
+        })
+      }
+    }
+
+    connectingNodeId.current = null
+    connectingHandleType.current = null
+  }, [screenToFlowPosition, setNodes, setEdges])
+
+  const handleEdgeDropCreate = async (type: string) => {
+    if (!edgeDropMenu) return
+    const flowPos = screenToFlowPosition({ x: edgeDropMenu.x, y: edgeDropMenu.y })
+    const newId = `${type}-${Date.now()}`
+    const edgeId = `e-${newId}-${edgeDropMenu.targetNodeId}-${Date.now()}`
+    const title = type === 'document' ? '新文档' : '新对话'
+    const targetId = edgeDropMenu.targetNodeId
+
+    setNodes(nds => nds.concat({
+      id: newId, type, position: { x: flowPos.x, y: flowPos.y - 50 },
+      data: { title, collapsed: false, group_id: '' },
+      style: { width: 250, height: 100 }
+    }))
+    setEdges(eds => addEdge({
+      id: edgeId, source: newId, target: targetId,
+      data: { edgeType: 'inherit', note: '' }, style: edgeStyles.inherit,
+      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--edge-inherit)' }
+    }, eds))
+    setEdgeDropMenu(null) 
+    
+    await retryWrite(() => api.createNode({
+      id: newId, type, x: flowPos.x, y: flowPos.y - 50,
+      width: 250, height: 100, title, data: '{}',
+      collapsed: false, group_id: '',
+    } as any), 4)
+    if (type === 'document') {
+      await retryWrite(() => api.createDoc({ node_id: newId, title, content: '', html: '' } as any), 4)
+    }
+    await retryWrite(() => api.createEdge({ id: edgeId, source: newId, target: targetId, type: 'inherit', note: '' } as any), 4)
+  }
+
+  const handleEdgeDropUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!edgeDropMenu) return
+    const file = e.target.files?.[0]
+    if (!file) return
+    
+    const text = await file.text()
+    const name = file.name.replace(/\.[^/.]+$/, "")
+    const flowPos = screenToFlowPosition({ x: edgeDropMenu.x, y: edgeDropMenu.y })
+    const newId = `document-${Date.now()}`
+    const edgeId = `e-${newId}-${edgeDropMenu.targetNodeId}-${Date.now()}`
+    const targetId = edgeDropMenu.targetNodeId
+
+    setNodes(nds => nds.concat({
+      id: newId, type: 'document', position: { x: flowPos.x, y: flowPos.y - 50 },
+      data: { title: name, collapsed: false, group_id: '' },
+      style: { width: 250, height: 100 }
+    }))
+    setEdges(eds => addEdge({
+      id: edgeId, source: newId, target: targetId,
+      data: { edgeType: 'inherit', note: '' }, style: edgeStyles.inherit,
+      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--edge-inherit)' }
+    }, eds))
+    setEdgeDropMenu(null)
+    
+    await retryWrite(() => api.createNode({
+      id: newId, type: 'document', x: flowPos.x, y: flowPos.y - 50,
+      width: 250, height: 100, title: name, data: '{}',
+      collapsed: false, group_id: '',
+    } as any), 4)
+    await retryWrite(() => api.createDoc({ node_id: newId, title: name, content: text, html: '' } as any), 4)
+    await retryWrite(() => api.createEdge({ id: edgeId, source: newId, target: targetId, type: 'inherit', note: '' } as any), 4)
+    
+    e.target.value = '' 
+  }
+
+  const onMiniMapClick = useCallback((e: React.MouseEvent, position: { x: number; y: number }) => {
+    const currentZoom = getViewport().zoom
+    setCenter(position.x, position.y, { zoom: currentZoom, duration: 400 })
+  }, [getViewport, setCenter])
+
+  const onMiniMapNodeClick = useCallback((e: React.MouseEvent, node: Node) => {
+    e.preventDefault()
+    const b = getNodeBounds(node, nodesRef.current, latestPositionsRef.current)
+    const cx = b.x + b.width / 2
+    const cy = b.y + b.height / 2
+    setCenter(cx, cy, { zoom: 1.2, duration: 400 })
+    setNodes(nds => nds.map(n => ({ ...n, selected: n.id === node.id })))
+  }, [setCenter, setNodes])
+
+  const onNodeDragStart = useCallback((_: any, node: Node) => {
+    preDragState.current = {
+      nodes: nodesRef.current.map(n => ({ ...n, position: { ...n.position } })),
+      edges: edgesRef.current.map(e => ({ ...e }))
+    }
+    
+    if (node.type === 'group') {
+      groupMembersMapRef.current[node.id] = nodesRef.current
+        .filter(member => (member.data as any)?.group_id === node.id)
+        .map(member => member.id)
+    }
+  }, [])
+
+  const onNodeDragStop = useCallback(async (_: any, node: Node, draggedNodes: Node[]) => {
+    if (preDragState.current) {
+      const changed = nodesRef.current.some(n => {
+        const pre = preDragState.current!.nodes.find(p => p.id === n.id)
+        return pre && (pre.position.x !== n.position.x || pre.position.y !== n.position.y)
+      })
+      if (changed) {
+         const { maxUndoSteps } = useStore.getState()
+         historyStack.current.push(preDragState.current)
+         if (historyStack.current.length > maxUndoSteps) historyStack.current.shift()
+      }
+      preDragState.current = null 
+    }
+
+    const allNodes = getNodes()
+    const savedIds = new Set<string>()
+    const finalNodesToSave: Node[] = []
+
+    const nativeDragged = (draggedNodes && draggedNodes.length > 0) ? draggedNodes : [node]
+    nativeDragged.forEach(n => {
+      const latest = allNodes.find(item => item.id === n.id) || n
+      if (!savedIds.has(latest.id)) {
+        savedIds.add(latest.id)
+        finalNodesToSave.push(latest)
+      }
+    })
+
+    nativeDragged.forEach(n => {
+      const latestGroup = allNodes.find(item => item.id === n.id) || n
+      if (latestGroup.type === 'group') {
+        const memberIds = groupMembersMapRef.current[latestGroup.id] || []
+        const members = allNodes.filter(member =>
+          memberIds.includes(member.id) ||
+          member.parentNode === latestGroup.id ||
+          (member.data as any)?.group_id === latestGroup.id
+        )
+        
+        members.forEach(member => {
+          if (!savedIds.has(member.id)) {
+            savedIds.add(member.id)
+            finalNodesToSave.push(member)
+          }
+        })
+      }
+    })
+
+    const updates = finalNodesToSave.map(n =>
+      buildNodePersistPayload(n, allNodes, latestPositionsRef.current)
+    )
+
+    try {
+      await persistNodeUpdates(updates)
+    } catch (err) {
+      console.error('[Canvas] save node positions failed:', err)
+    } finally {
+      groupMembersMapRef.current = {}
+    }
+  }, [getNodes, persistNodeUpdates])
+
+  const onNodeDoubleClick = useCallback((_: any, node: Node) => {
+    const gm = useStore.getState().groupEditMode
+
+    if (gm) {
+      if (node.type === 'document') openPanel('doc', node.id, node.data?.title || '')
+      else if (node.type === 'chat') openPanel('chat', node.id, node.data?.title || '')
+      return
+    }
+
+  if (node.type === 'image') {
+      const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
+      
+      // 🌟 同样在这里兼容新版 URL 和老版 Base64
+      const imgSrc = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : parsedData.base64;
+      
+      if (imgSrc) {
+        setPreviewImg({ 
+          src: imgSrc, 
+          title: node.data?.title || '未命名图片', 
+          scale: 1, 
+          offsetX: 0, 
+          offsetY: 0 
+        });
+      }
+      return
+    }
+
+    if (!(node.data as any)?.group_id && node.type !== 'group') {
+      if (node.type === 'document') openPanel('doc', node.id, node.data?.title || '')
+      else if (node.type === 'chat') openPanel('chat', node.id, node.data?.title || '')
+    }
+  }, [openPanel])
+
+  const onNodeClick = useCallback((_: any, node: Node) => {
+    const gm = useStore.getState().groupEditMode
+    if (gm) return
+
+    let groupId: string | null = null
+    if (node.type === 'group') groupId = node.id
+    else if ((node.data as any)?.group_id) groupId = (node.data as any).group_id
+
+    if (groupId) {
+      const now = Date.now()
+      const last = (window as any).__groupClickTime || 0
+      const lastId = (window as any).__groupClickId || ''
+
+      if (now - last < 400 && lastId === groupId) {
+        setGroupEditMode(groupId)
+        setBoxSelection(null)
+        setNodes(nds => nds.map(n => ({ ...n, selected: false })))
+        ;(window as any).__groupClickTime = 0
+        ;(window as any).__groupClickId = ''
+      } else {
+        const allIds = nodesRef.current
+          .filter(n => n.id === groupId || (n.data as any)?.group_id === groupId)
+          .map(n => n.id)
+        setBoxSelection({ rect: { x: 0, y: 0, w: 0, h: 0 }, nodeIds: allIds })
+        ;(window as any).__groupClickTime = now
+        ;(window as any).__groupClickId = groupId
+      }
+    }
+  }, [setBoxSelection, setGroupEditMode, setNodes])
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (e.button !== 0) return
+      const target = e.target as HTMLElement
+      if (!target.closest('.canvas-wrap')) return
+      if (target.closest('.react-flow__node')) return
+      if (target.closest('.react-flow__edge')) return
+      if (target.closest('.react-flow__minimap')) return
+      if (target.closest('.edge-menu')) return
+      if (target.closest('.context-menu')) return
+      if (target.closest('.side-panel')) return
+      if (target.closest('.divider')) return
+      if (target.closest('.toolbar-wrap')) return
+      if (target.closest('.box-output-dot')) return
+
+      setContextMenu(null)
+      useStore.getState().closeEdgeMenu()
+      setEdgeDropMenu(null) 
+      if (!useStore.getState().groupEditMode) {
+        useStore.getState().closePanel()
+        setBoxSelection(null)
+      }
+    }
+    document.addEventListener('pointerdown', handleClick)
+    return () => document.removeEventListener('pointerdown', handleClick)
+  }, [setContextMenu, setBoxSelection])
+
+  const onEdgeContextMenu = useCallback((e: React.MouseEvent, edge: Edge) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const { openEdgeMenu } = useStore.getState()
+    openEdgeMenu({
+      x: e.clientX, y: e.clientY,
+      edgeId: edge.id,
+      edgeType: (edge.data as any)?.edgeType || 'inherit',
+      note: (edge.data as any)?.note || '',
+    })
+  }, [])
+
+  useEffect(() => {
+    let lastTime = 0
+
+    const onDown = (e: PointerEvent) => {
+      const gm = useStore.getState().groupEditMode
+      if (!gm) { lastTime = 0; return }
+      if (e.button !== 0) return
+
+      const target = e.target as HTMLElement
+      if (!target.closest('.canvas-wrap')) return
+      if (target.closest('.side-panel')) return
+      if (target.closest('.context-menu')) return
+      if (target.closest('.toolbar-wrap')) return
+
+      const nodeEl = target.closest('.react-flow__node')
+      if (nodeEl) {
+        const nodeId = nodeEl.getAttribute('data-id') || ''
+        const node = nodesRef.current.find(n => n.id === nodeId)
+        if (node) {
+          const memberGroupId = (node.data as any)?.group_id
+          if (node.id === gm || memberGroupId === gm) {
+            lastTime = 0
+            return
+          }
+        }
+      }
+
+      const now = Date.now()
+      if (now - lastTime < 300) {
+        requestAnimationFrame(() => {
+          setNodes(nds => nds.map(n => ({ ...n, selected: false })))
+          setBoxSelection(null)
+          setGroupEditMode(null)
+        })
+        lastTime = 0
+      } else {
+        lastTime = now
+      }
+    }
+
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [setGroupEditMode, setBoxSelection, setNodes])
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement).contentEditable === 'true') return
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        const selNodeIds = nodesRef.current.filter(n => n.selected).map(n => n.id)
+        const selEdgeIds = edgesRef.current.filter(ed => ed.selected).map(ed => ed.id)
+        if (selNodeIds.length === 0 && selEdgeIds.length === 0) return
+
+        // 🛡️ 先异步抓取即将删除节点的完整内容快照，再压入历史栈
+        pushCanvasHistoryWithContent(selNodeIds).then(() => {
+          if (selNodeIds.length > 0) {
+            const s = new Set(selNodeIds)
+            setNodes(prev => prev.filter(n => !s.has(n.id)))
+          }
+          if (selEdgeIds.length > 0) {
+            const s = new Set(selEdgeIds)
+            setEdges(prev => prev.filter(ed => !s.has(ed.id)))
+          }
+          selNodeIds.forEach((id, i) => { setTimeout(() => { api.deleteNode(id).catch(() => {}) }, i * 20) })
+          selEdgeIds.forEach((id, i) => { setTimeout(() => { api.deleteEdge(id).catch(() => {}) }, i * 20) })
+        })
+        return
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        handleUndo()
+        return
+      }
+
+      if (e.key === 'Escape') {
+        const gm = useStore.getState().groupEditMode
+        if (gm) {
+          setGroupEditMode(null)
+          setBoxSelection(null)
+          setNodes(nds => nds.map(n => ({ ...n, selected: false })))
+          return
+        }
+        setContextMenu(null)
+        closePanel()
+        setBoxSelection(null)
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+        e.preventDefault()
+        useStore.getState().toggleSearch()
+      }
+    }
+
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [setNodes, setEdges, setContextMenu, closePanel, setBoxSelection, setGroupEditMode, pushCanvasHistory, handleUndo])
+
+  const boxSelectionScreenRect = useMemo(() => {
+    if (!boxSelection) return null
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    nodes.forEach(n => {
+      if (!boxSelection.nodeIds.includes(n.id)) return
+      const b = getNodeBounds(n, nodes, latestPositionsRef.current)
+      minX = Math.min(minX, b.x)
+      minY = Math.min(minY, b.y)
+      maxX = Math.max(maxX, b.x + b.width)
+      maxY = Math.max(maxY, b.y + b.height)
+    })
+    if (minX === Infinity) return null
+    const pad = 16
+    const vp = currentViewport
+    return {
+      x: minX * vp.zoom + vp.x - pad,
+      y: minY * vp.zoom + vp.y - pad,
+      w: (maxX - minX) * vp.zoom + pad * 2,
+      h: (maxY - minY) * vp.zoom + pad * 2,
+    }
+  }, [boxSelection, nodes, currentViewport])
+
+  return (
+    <div className="canvas-wrap">
+      <ReactFlow
+        nodes={displayNodes}
+        edges={edges}
+        onNodesChange={wrappedOnNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        onEdgeClick={onEdgeClick}
+        onPaneClick={closeScissors}
+        onMoveStart={closeScissors}
+        onConnectStart={onConnectStart}
+        onConnectEnd={onConnectEnd}
+        onNodeDragStop={onNodeDragStop}
+        onNodeDragStart={onNodeDragStart}
+        onNodeDoubleClick={onNodeDoubleClick}
+        onNodeClick={onNodeClick}
+        onMove={onMove}
+        onPaneContextMenu={onPaneContextMenu}
+        onNodeContextMenu={onNodeContextMenu}
+        onEdgeContextMenu={onEdgeContextMenu}
+        nodeTypes={nodeTypes}
+        selectionOnDrag={false} 
+        panOnDrag={[1, 2]} 
+        deleteKeyCode={null}
+        zoomOnDoubleClick={false} 
+        minZoom={0.05} 
+        maxZoom={5}    
+        proOptions={{ hideAttribution: true }}
+        onlyRenderVisibleElements={true}
+
+
+/* 🌟 核心新增：拖拽多文件导入逻辑 */
+        onDragOver={(e) => {
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'copy' // 给鼠标加个表示复制的"+"号小图标
+        }}
+        onDrop={(e) => {
+          e.preventDefault()
+          
+          const files = Array.from(e.dataTransfer.files)
+          if (files.length === 0) return
+
+          // 利用 ReactFlow 自带的顶级函数，将屏幕鼠标坐标转换为画布真实坐标
+          const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+
+          files.forEach(async (file, index) => {
+            // 给 Y 轴加偏移量，防止多个文件叠在一起变成千层饼
+            const dropY = flowPos.y + (index * 120)
+            
+            // 🔍 智能判别节点类型
+            const isImage = file.type.startsWith('image/')
+            const nodeType = isImage ? 'image' : 'document'
+            // 取文件名作为默认标题（去掉后缀名）
+            const defaultTitle = file.name.replace(/\.[^/.]+$/, "")
+
+            try {
+              // 📦 组装混合载荷
+              const formData = new FormData()
+              formData.append('file', file)
+              formData.append('x', flowPos.x.toString())
+              formData.append('y', dropY.toString())
+              formData.append('type', nodeType)
+              formData.append('title', defaultTitle)
+
+              // 🚀 发送给后端落库存盘
+              const newNode = await api.uploadAndCreateNode(formData)
+
+              // ✨ 驱动画布即时渲染
+              if (newNode) {
+                const rfNode: Node = {
+                  id: newNode.id,
+                  type: newNode.type,
+                  position: { x: newNode.x, y: newNode.y },
+                  data: {
+                    ...(typeof newNode.data === 'string' ? JSON.parse(newNode.data || '{}') : (newNode.data || {})),
+                    title: newNode.title,
+                    collapsed: false,
+                    group_id: '',
+                  },
+                  style: { 
+                    width: newNode.width || 250, 
+                    height: newNode.height || (nodeType === 'image' ? 250 : 100) 
+                  }
+                }
+                setNodes((nds) => nds.concat(rfNode))
+              }
+            } catch (err) {
+              console.error(`导入 ${file.name} 失败:`, err)
+            }
+          })
+        }}
+      >
+        <Background gap={20} size={1} color="var(--bg-pattern)" />
+        <MiniMap
+          nodeColor={(n) => {
+            if (n.type === 'document') return 'var(--mini-node-doc)'
+            if (n.type === 'chat') return 'var(--mini-node-chat)'
+            return 'var(--text-dim)'
+          }}
+          maskColor="var(--mini-mask)"
+          style={{ width: 160, height: 100 }}
+          pannable 
+          zoomable 
+          onClick={onMiniMapClick}
+          onNodeClick={onMiniMapNodeClick}
+         />
+      </ReactFlow>
+
+      {scissorsPopup && (
+        <div
+          style={{
+            position: 'fixed',
+            left: scissorsPopup.x,
+            top: scissorsPopup.y,
+            transform: 'translate(-50%, -50%)',
+            zIndex: 10000,
+          }}
+        >
+          <button
+            className="edge-delete-button"
+            style={{ 
+              opacity: 1,
+              transform: 'scale(1.2)',
+              backgroundColor: 'var(--surface)', 
+              boxShadow: '0 4px 12px var(--shadow)',
+              color: 'var(--danger)',
+              borderColor: 'var(--danger)',
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              width: '24px',
+              height: '24px',
+              border: '1px solid var(--danger)',
+              borderRadius: '50%',
+              cursor: 'pointer'
+            }} 
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDeleteEdge(scissorsPopup.id);
+            }}
+          >
+            <svg 
+              xmlns="http://www.w3.org/2000/svg" 
+              viewBox="0 0 24 24" 
+              fill="none" 
+              stroke="currentColor" 
+              strokeWidth="2" 
+              strokeLinecap="round" 
+              strokeLinejoin="round"
+              width="14" height="14"
+            >
+              <circle cx="6" cy="6" r="3"></circle>
+              <circle cx="6" cy="18" r="3"></circle>
+              <line x1="20" y1="4" x2="8.12" y2="15.88"></line>
+              <line x1="14.47" y1="14.48" x2="20" y2="20"></line>
+              <line x1="8.12" y1="8.12" x2="12" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+      )}
+
+      {edgeDropMenu && (
+        <div className="context-menu" style={{ left: edgeDropMenu.x, top: edgeDropMenu.y, zIndex: 100 }}>
+          <button className="context-item" onClick={() => handleEdgeDropCreate('document')}><FileText size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />新建文档</button>
+          <button className="context-item" onClick={() => edgeDropFileRef.current?.click()}><Upload size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />上传文档</button>
+          <button className="context-item" onClick={() => handleEdgeDropCreate('chat')}><MessageSquare size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />新建对话</button>
+        </div>
+      )}
+      <input ref={edgeDropFileRef} type="file" accept=".txt,.md,.text" style={{ display: 'none' }} onChange={handleEdgeDropUpload} />
+
+      {boxRender && (
+        <div className="box-selection-rect" style={{ left: boxRender.x, top: boxRender.y, width: boxRender.w, height: boxRender.h }} />
+      )}
+
+      {boxSelection && boxSelectionScreenRect && (
+        <>
+          <div className="box-selection-rect" style={{ left: boxSelectionScreenRect.x, top: boxSelectionScreenRect.y, width: boxSelectionScreenRect.w, height: boxSelectionScreenRect.h }} />
+          <div
+            className="box-output-dot"
+            style={{ left: boxSelectionScreenRect.x + boxSelectionScreenRect.w - 7, top: boxSelectionScreenRect.y + boxSelectionScreenRect.h / 2 - 7 }}
+            onMouseDown={onOutputDotMouseDown}
+          />
+        </>
+      )}
+
+      {previewLines.length > 0 && mousePos && (
+        <svg className="preview-line">
+          {previewLines.map((l, i) => (
+            <line key={i} x1={l.x1} y1={l.y1} x2={mousePos.x} y2={mousePos.y} stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="6 4" opacity={0.6} />
+          ))}
+        </svg>
+      )}
+
+      {previewImg && (
+        <div 
+          className="modal-backdrop" 
+          onClick={() => {
+            if (!isDragging.current) setPreviewImg(null);
+          }}
+          style={{ zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', cursor: 'grab' }}
+          
+          onMouseDown={(e) => {
+            if (e.button === 2) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            
+            if (e.button === 0) {
+              e.preventDefault(); 
+              e.stopPropagation();
+              isDragging.current = true;
+              startX.current = e.clientX;
+              startY.current = e.clientY;
+              currentViewX.current = previewImg.offsetX;
+              currentViewY.current = previewImg.offsetY;
+            }
+          }}
+          
+          onMouseMove={(e) => {
+            if (!isDragging.current) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const dx = e.clientX - startX.current;
+            const dy = e.clientY - startY.current;
+            
+            setPreviewImg(prev => prev ? ({
+              ...prev,
+              offsetX: currentViewX.current + dx,
+              offsetY: currentViewY.current + dy
+            }) : null);
+          }}
+          
+          onMouseUp={(e) => {
+            if (e.button === 0) isDragging.current = false;
+          }}
+          onMouseLeave={() => isDragging.current = false}
+
+          onWheel={(e) => {
+            e.preventDefault(); 
+            setPreviewImg(prev => {
+              if (!prev) return null;
+              const delta = e.deltaY < 0 ? 1.1 : 0.9;
+              const newScale = Math.max(0.1, Math.min(10, prev.scale * delta));
+              return { ...prev, scale: newScale };
+            });
+          }}
+          
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
+          <img 
+            src={previewImg.src} 
+            alt="preview-big" 
+            onClick={(e) => e.stopPropagation()} 
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            style={{ 
+              maxWidth: '90%', 
+              maxHeight: '90%', 
+              objectFit: 'contain', 
+              transform: `translate(${previewImg.offsetX}px, ${previewImg.offsetY}px) scale(${previewImg.scale})`,
+              transition: 'transform 0.05s linear', 
+              boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
+              borderRadius: '4px',
+              userSelect: 'none',
+              pointerEvents: 'auto', 
+            }} 
+          />
+        </div>
+      )}
+    </div> 
+  )
+}

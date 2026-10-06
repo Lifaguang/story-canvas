@@ -1,0 +1,239 @@
+import type {
+  CanvasNodeData,
+  CanvasEdgeData,
+  DocData,
+  ConversationData,
+  ProviderData,
+  SearchResultData,
+  ProjectData,
+} from './types'
+import { useStore } from './store'
+
+const API_BASE = 'http://127.0.0.1:8088/api'
+
+type RequestInitWithJSON = Omit<RequestInit, 'body'> & { body?: unknown }
+
+async function req<T>(path: string, init: RequestInitWithJSON = {}): Promise<T> {
+  const headers = new Headers(init.headers || {})
+  // 自动附加 JWT token（从内存 store 读取，刷新即失效）
+  const state = useStore.getState()
+  if (state.token) {
+    headers.set('Authorization', `Bearer ${state.token}`)
+  }
+  // 自动附加当前项目 ID
+  if (state.currentProjectId) {
+    headers.set('X-Project-ID', state.currentProjectId)
+  }
+  if (init.body !== undefined && !(init.body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json')
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    body:
+      init.body === undefined
+        ? undefined
+        : init.body instanceof FormData
+          ? init.body
+          : JSON.stringify(init.body),
+  })
+
+  if (!res.ok) {
+    // 401/403 → token 失效，清除登录态并更新 React 状态
+    if (res.status === 401 || res.status === 403) {
+      useStore.getState().logout()
+    }
+    let msg = `${res.status} ${res.statusText}`
+    try {
+      const data = await res.json()
+      msg = data?.error || msg
+    } catch {
+      try {
+        msg = await res.text()
+      } catch {
+        // ignore
+      }
+    }
+    throw new Error(msg)
+  }
+
+  if (res.status === 204) return undefined as T
+  return res.json() as Promise<T>
+}
+
+export interface CanvasPayload {
+  nodes: CanvasNodeData[]
+  edges: CanvasEdgeData[]
+}
+
+export type NodeUpdatePayload = Partial<Omit<CanvasNodeData, 'id' | 'type'>> & {
+  id?: string
+  type?: CanvasNodeData['type']
+}
+
+export type EdgeUpdatePayload = Partial<Pick<CanvasEdgeData, 'type' | 'note'>>
+
+export interface EntityItemData {
+  name: string
+  status: string
+  bio: string
+}
+
+export interface EntityExtractionData {
+  roles: EntityItemData[]
+  scenes: EntityItemData[]
+}
+
+export const api = {
+  getCanvas: () => req<CanvasPayload>('/canvas'),
+
+  createNode: (node: CanvasNodeData) =>
+    req<CanvasNodeData>('/nodes', { method: 'POST', body: node }),
+
+// 🚀 接收拖拽文件流并建点（自动分发图片或文档）
+  uploadAndCreateNode: (formData: FormData) =>
+    req<CanvasNodeData>('/nodes/upload', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  updateNode: (id: string, update: NodeUpdatePayload) =>
+    req<{ ok: true }>(`/nodes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: update,
+    }),
+
+  batchUpdateNodes: (nodes: Array<NodeUpdatePayload & { id: string }>) =>
+    req<{ ok: true; count: number }>('/nodes/batch-update', {
+      method: 'POST',
+      body: { nodes },
+    }),
+
+  deleteNode: (id: string) =>
+    req<{ ok: true }>(`/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  createEdge: (edge: CanvasEdgeData) =>
+    req<CanvasEdgeData>('/edges', { method: 'POST', body: edge }),
+
+  updateEdge: (id: string, update: EdgeUpdatePayload) =>
+    req<{ ok: true }>(`/edges/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: update,
+    }),
+
+  deleteEdge: (id: string) =>
+    req<{ ok: true }>(`/edges/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getDoc: (nodeId: string) =>
+    req<DocData | null>(`/docs?nodeId=${encodeURIComponent(nodeId)}`),
+
+  createDoc: (doc: Partial<DocData>) =>
+    req<DocData>('/docs', { method: 'POST', body: doc }),
+
+  updateDoc: (id: number, update: Partial<Pick<DocData, 'title' | 'content' | 'html'>>) =>
+    req<{ ok: true }>(`/docs/${id}`, { method: 'PUT', body: update }),
+
+  deleteDoc: (id: number) =>
+    req<{ ok: true }>(`/docs/${id}`, { method: 'DELETE' }),
+
+  getConversation: (nodeId: string) =>
+    req<ConversationData>(`/chat/${encodeURIComponent(nodeId)}`),
+
+  updateConversation: (nodeId: string, update: Partial<ConversationData>) =>
+    req<{ ok: true }>(`/chat/${encodeURIComponent(nodeId)}`, {
+      method: 'PUT',
+      body: update,
+    }),
+
+  // 流式聊天保留原始 Response，SidePanel 继续从 response.body 里读 SSE。
+ chat: (nodeId: string, message: string, contextMode: 'static' | 'dynamic', signal?: AbortSignal) => {
+   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+   const state = useStore.getState()
+   if (state.token) headers['Authorization'] = `Bearer ${state.token}`
+   if (state.currentProjectId) headers['X-Project-ID'] = state.currentProjectId
+   return fetch(`${API_BASE}/chat`, {
+     method: 'POST',
+     headers,
+     body: JSON.stringify({ node_id: nodeId, message, context_mode: contextMode }),
+     signal,
+   })
+ },
+
+  getProviders: () => req<ProviderData[]>('/providers'),
+
+  createProvider: (provider: ProviderData) =>
+    req<ProviderData>('/providers', { method: 'POST', body: provider }),
+
+  updateProvider: (id: string, update: Partial<ProviderData>) =>
+    req<{ ok: true }>(`/providers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: update,
+    }),
+
+  deleteProvider: (id: string) =>
+    req<{ ok: true }>(`/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  testProvider: (id: string) =>
+    req<{ ok: boolean; error: string }>(`/providers/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }),
+
+  getModels: (id: string) =>
+    req<string[]>(`/providers/${encodeURIComponent(id)}/models`),
+
+  search: (q: string) =>
+    req<SearchResultData[]>(`/search?q=${encodeURIComponent(q)}`),
+
+  aiSummary: (nodeId: string) =>
+    req<{ summary: string }>(`/nodes/${encodeURIComponent(nodeId)}/ai-summary`, {
+      method: 'POST',
+    }),
+
+  aiExtractRoles: (nodeId: string, customRule = '') =>
+    req<EntityExtractionData>(`/nodes/${encodeURIComponent(nodeId)}/ai-extract-roles`, {
+      method: 'POST',
+      body: { custom_rule: customRule },
+    }),
+
+  getMaxNodes: () => req<{ max_nodes: number }>('/settings/max-nodes'),
+
+  updateMaxNodes: (maxNodes: number) =>
+    req<{ ok: string; msg: string }>('/settings/max-nodes', {
+      method: 'PUT',
+      body: { max_nodes: maxNodes },
+    }),
+
+  // 画布导入导出
+  exportCanvas: () => req<any>('/canvas/export'),
+
+  importCanvas: (payload: any, mode: string) =>
+    req<any>(`/canvas/import?mode=${encodeURIComponent(mode)}`, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  // 项目管理
+  getProjects: () => req<ProjectData[]>('/projects'),
+
+  createProject: (name: string) =>
+    req<ProjectData>('/projects', { method: 'POST', body: { name } }),
+
+  updateProject: (id: string, update: Partial<Pick<ProjectData, 'name' | 'x' | 'y'>>) =>
+    req<{ ok: true }>(`/projects/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: update,
+    }),
+
+  deleteProject: (id: string) =>
+    req<{ ok: true }>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+// 👁️ 透视眼：预览上下文
+  previewContext: (nodeId: string, message: string, contextMode: 'static' | 'dynamic') =>
+    req<{ xml: string }>('/chat/preview', {
+      method: 'POST',
+      body: { node_id: nodeId, message, context_mode: contextMode },
+    }),
+}
+
+export default api

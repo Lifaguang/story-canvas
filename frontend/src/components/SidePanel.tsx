@@ -1,0 +1,1686 @@
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { useStore } from '../store'
+import { api } from '../api'
+import { ChatMessage, ConversationData, DocData } from '../types'
+import { useReactFlow } from 'reactflow'
+import { createPortal } from 'react-dom'
+import { ClipboardList, ClipboardPaste, FileText, Wand2, Brain, Eye, RefreshCw, Zap, StopCircle } from 'lucide-react'
+import PromptModal from './PromptModal' // 🌟 挂载新划分的军火库弹窗
+import ExtractModal from './ExtractModal' // 🌟 挂载独立提炼舱弹窗
+
+// ═══════════════════════════════════════════
+// 简易 Markdown 渲染
+// ═══════════════════════════════════════════
+
+function inlineMarkdown(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/~~(.+?)~~/g, '<del>$1</del>')
+    .replace(/`(.+?)`/g, '<code class="md-inline-code">$1</code>')
+}
+
+function renderMarkdown(text: string): string {
+  if (!text) return ''
+  const lines = text.split('\n')
+  const out: string[] = []
+  let inCode = false
+  let inList = false
+  
+  let currentPara: string[] = []
+
+  const flushPara = () => {
+    if (currentPara.length > 0) {
+      out.push('<p class="md-p">' + currentPara.join('<br />') + '</p>')
+      currentPara = []
+    }
+  }
+
+  for (const line of lines) {
+    if (line.trim().startsWith('```')) {
+      if (inCode) {
+        out.push('</code></pre>')
+        inCode = false
+      } else {
+        if (inList) { out.push('</ul>'); inList = false }
+        flushPara() 
+        out.push('<pre class="md-code-block"><code>')
+        inCode = true
+      }
+      continue
+    }
+    if (inCode) {
+      out.push(line.replace(/&/g, '&amp;').replace(/</g, '&lt;'))
+      continue
+    }
+
+    const t = line.trim()
+
+    if (!t) {
+      if (inList) { out.push('</ul>'); inList = false }
+      flushPara() 
+      continue
+    }
+
+    if (t.startsWith('### ')) {
+      if (inList) { out.push('</ul>'); inList = false }
+      flushPara()
+      out.push('<h3 class="md-h">' + inlineMarkdown(t.slice(4)) + '</h3>')
+      continue
+    }
+    if (t.startsWith('## ')) {
+      if (inList) { out.push('</ul>'); inList = false }
+      flushPara()
+      out.push('<h2 class="md-h">' + inlineMarkdown(t.slice(3)) + '</h2>')
+      continue
+    }
+    if (t.startsWith('# ')) {
+      if (inList) { out.push('</ul>'); inList = false }
+      flushPara()
+      out.push('<h1 class="md-h">' + inlineMarkdown(t.slice(2)) + '</h1>')
+      continue
+    }
+    if (t === '---' || t === '***') {
+      if (inList) { out.push('</ul>'); inList = false }
+      flushPara()
+      out.push('<hr class="md-hr">')
+      continue
+    }
+    if (t.startsWith('> ')) {
+      if (inList) { out.push('</ul>'); inList = false }
+      flushPara()
+      out.push('<blockquote class="md-quote">' + inlineMarkdown(t.slice(2)) + '</blockquote>')
+      continue
+    }
+    if (t.startsWith('- ') || t.startsWith('* ')) {
+      if (!inList) { 
+        flushPara() 
+        out.push('<ul class="md-list">')
+        inList = true 
+      }
+      out.push('<li>' + inlineMarkdown(t.slice(2)) + '</li>')
+      continue
+    }
+
+    if (inList) { out.push('</ul>'); inList = false }
+    
+    currentPara.push(inlineMarkdown(line))
+  }
+
+  if (inList) out.push('</ul>')
+  if (inCode) out.push('</code></pre>')
+  flushPara() 
+  
+  return out.join('\n')
+}
+
+function readNodeData(data: any): any {
+  if (!data) return {}
+  if (typeof data === 'string') {
+    try {
+      return JSON.parse(data || '{}')
+    } catch {
+      return {}
+    }
+  }
+  return data || {}
+}
+
+// ═══════════════════════════════════════════
+// SidePanel 主体
+// ═══════════════════════════════════════════
+
+export default function SidePanel() {
+  const { sidePanel, closePanel, panelWidth, setPanelWidth } = useStore()
+  const open = sidePanel.type !== null
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{ startX: number; startW: number } | null>(null)
+
+  const onMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setDragging(true)
+    dragRef.current = { startX: e.clientX, startW: panelWidth }
+  }, [panelWidth])
+
+  useEffect(() => {
+    if (!dragging) return
+    const onMove = (e: MouseEvent) => {
+      if (!dragRef.current) return
+      const diff = dragRef.current.startX - e.clientX
+      const maxW = Math.floor(window.innerWidth * 0.5)
+      const newW = Math.min(Math.max(dragRef.current.startW + diff, 300), maxW)
+      setPanelWidth(newW)
+    }
+    const onUp = () => {
+      setDragging(false)
+      dragRef.current = null
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'col-resize'
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [dragging, setPanelWidth])
+
+  return (
+    <>
+      {open && (
+        <div className={`divider ${dragging ? 'dragging' : ''}`} onMouseDown={onMouseDown} />
+      )}
+      <div
+        className="side-panel"
+        style={{
+          width: open ? panelWidth : 0,
+          minWidth: open ? panelWidth : 0,
+          maxWidth: open ? panelWidth : 0,
+          borderLeft: open ? '1px solid var(--border)' : 'none',
+        }}
+      >
+        {sidePanel.type === 'doc' && sidePanel.nodeId && (
+          <DocEditor nodeId={sidePanel.nodeId} />
+        )}
+        {sidePanel.type === 'chat' && sidePanel.nodeId && (
+          <ChatPanel nodeId={sidePanel.nodeId} />
+        )}
+      </div>
+    </>
+  )
+}
+
+// ═══════════════════════════════════════════
+// Doc Editor
+// ═══════════════════════════════════════════
+
+type ViewMode = 'edit' | 'preview' | 'split'
+type SaveStatus = 'saved' | 'saving' | 'unsaved'
+
+export function DocEditor({ nodeId }: { nodeId: string }) {
+  const [doc, setDoc] = useState<DocData | null>(null)
+  const { closePanel, refresh } = useStore() 
+  const { setNodes } = useReactFlow()
+  const [title, setTitle] = useState('')
+  const [content, setContent] = useState('')
+  const [viewMode, setViewMode] = useState<ViewMode>('preview')
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved')
+  const [aiLoading, setAiLoading] = useState(false)
+  const [roles, setRoles] = useState<string[]>([])
+  const [summary, setSummary] = useState('')
+  // 🌟 提炼弹窗状态开关
+  const [isExtractOpen, setIsExtractOpen] = useState(false)
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
+  const contentTimer = useRef<any>(null)
+  const latestContentRef = useRef(content)
+  const docRef = useRef(doc)
+
+  const menuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string; source: 'edit' | 'preview' } | null>(null)
+
+  // 清理 menu（含 timer）
+  useEffect(() => {
+    const closeAll = (e: MouseEvent) => {
+      // 左键（button===0）点击非 menu 区域时立即关闭
+      if (e.button === 0) {
+        const target = e.target as HTMLElement
+        if (!target.closest('.context-menu')) {
+          if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+          setMenu(null)
+        }
+        return
+      }
+      // 右键（button===2）关 menu
+      if (e.button === 2) {
+        if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+        setMenu(null)
+      }
+    }
+    window.addEventListener('mousedown', closeAll)
+    return () => {
+      window.removeEventListener('mousedown', closeAll)
+      if (menuTimerRef.current) clearTimeout(menuTimerRef.current)
+    }
+  }, [])
+
+  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+    const source: 'edit' | 'preview' = (e.currentTarget as HTMLElement).classList.contains('doc-textarea') ? 'edit' : 'preview'
+    const selectedText = window.getSelection()?.toString().trim() || undefined
+    setMenu({ x: e.clientX, y: e.clientY, selectedText, source })
+    // 2s 后自动关闭
+    menuTimerRef.current = setTimeout(() => { setMenu(null); menuTimerRef.current = null }, 2000)
+  }, [])
+
+  const handleCustomCopy = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const text = window.getSelection()?.toString()
+    if (text) await navigator.clipboard.writeText(text)
+    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+    setMenu(null)
+  }, [])
+
+  const handleCreateChildFromMenu = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const text = menu?.selectedText || window.getSelection()?.toString().trim()
+    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+    setMenu(null)
+    if (text && text.length >= 2) {
+      window.getSelection()?.removeAllRanges()
+      createChildFromSelection(text)
+    }
+  }, [menu])
+
+  const handleCustomPaste = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    try {
+      const text = await navigator.clipboard.readText()
+      const ta = textareaRef.current
+      if (ta) {
+        const start = ta.selectionStart
+        const end = ta.selectionEnd
+        const newText = content.slice(0, start) + text + content.slice(end)
+        setContent(newText)
+        scheduleSave(newText)
+        requestAnimationFrame(() => {
+          ta.focus()
+          ta.setSelectionRange(start + text.length, start + text.length)
+        })
+      }
+    } catch (err) { console.error('Paste failed', err) }
+    setMenu(null)
+  }, [content])
+
+  // 同步 ref 避免闭包陷阱
+  useEffect(() => { latestContentRef.current = content }, [content])
+  useEffect(() => { docRef.current = doc }, [doc])
+
+  // 🛡️ summary 引用穿透闭包，确保 cleanup 拿到最新摘要值
+  const summaryRef = useRef(summary)
+  useEffect(() => { summaryRef.current = summary }, [summary])
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(contentTimer.current)
+      // 组件卸载时串行 flush 未保存内容（标记摘要拼回正文）
+      const d = docRef.current
+      const c = latestContentRef.current
+      const s = summaryRef.current
+      if (d && c) {
+        const withSummary = prependSummary(c, s)
+        api.updateDoc(d.id, { content: withSummary })
+          .then(() => {
+            const previewText = s.trim() || (c.replace(/\n/g, ' ').slice(0, 60) + (c.length > 60 ? '...' : ''))
+            setNodes((nds) =>
+              nds.map((n) =>
+                n.id === nodeId
+                  ? { ...n, data: { ...n.data, preview: previewText } }
+                  : n
+              )
+            )
+          })
+          .catch(() => {})
+      }
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 🛡️ 从正文提取 <!--ai-summary--> 标记，展示纯净正文
+  const stripSummaryTag = (raw: string): { body: string; summary: string } => {
+    const markerStart = '\x3c!--ai-summary--\x3e'
+    const markerEnd = '\x3c!--/ai-summary--\x3e'
+    const sIdx = raw.indexOf(markerStart)
+    const eIdx = raw.indexOf(markerEnd)
+    if (sIdx >= 0 && eIdx > sIdx) {
+      const s = raw.slice(sIdx + markerStart.length, eIdx).trim()
+      let body = raw.slice(0, sIdx) + raw.slice(eIdx + markerEnd.length)
+      body = body.replace(/^\n\n/, '').replace(/^\n/, '')
+      return { body, summary: s }
+    }
+    return { body: raw, summary: '' }
+  }
+
+  // 🛡️ 保存时将 summary 拼回正文首段
+  const prependSummary = (body: string, sum: string): string => {
+    if (!sum.trim()) return body
+    const tag = '\x3c!--ai-summary--\x3e\n' + sum.trim() + '\n\x3c!--/ai-summary--\x3e\n\n'
+    return tag + body
+  }
+
+  useEffect(() => {
+    api.getDoc(nodeId).then((d) => {
+      if (d) {
+        setDoc(d)
+        setTitle(d.title || '')
+        const { body, summary: s } = stripSummaryTag(d.content || '')
+        setContent(body)
+        if (s) setSummary(s)
+        setSaveStatus('saved')
+      }
+    })
+    setViewMode('preview')
+  }, [nodeId])
+
+  useEffect(() => {
+    api.getCanvas().then((canvas) => {
+      const node = canvas.nodes.find((n: any) => n.id === nodeId)
+      if (node) {
+        try {
+          const data = JSON.parse(node.data || '{}')
+          setRoles(data.roles || [])
+        } catch { setRoles([]) }
+      }
+    })
+  }, [nodeId])
+
+  const scheduleSave = useCallback((newContent: string) => {
+    clearTimeout(contentTimer.current)
+    setSaveStatus('unsaved')
+
+    contentTimer.current = setTimeout(() => {
+      const d = docRef.current
+      if (!d) return
+
+      setSaveStatus('saving')
+      // 🛡️ 标记摘要拼回正文首段后再落库
+      const withSummary = prependSummary(newContent, summary)
+      api.updateDoc(d.id, { content: withSummary })
+        .then(() => {
+          setSaveStatus('saved')
+
+          // 本地优先：有摘要用摘要，无摘要取正文前60字
+          const previewText = summary.trim() || (newContent.replace(/\n/g, ' ').slice(0, 60) + (newContent.length > 60 ? '...' : ''))
+
+          setNodes((nds) =>
+            nds.map((n) =>
+              n.id === nodeId
+                ? { ...n, data: { ...n.data, preview: previewText } }
+                : n
+            )
+          )
+        })
+        .catch(() => setSaveStatus('unsaved'))
+    }, 800)
+  }, [nodeId, setNodes])
+
+  const onContentChange = useCallback((val: string) => {
+    setContent(val)
+    scheduleSave(val)
+  }, [scheduleSave])
+
+  const commitTitle = useCallback((newTitle: string) => {
+    if (!newTitle.trim()) return
+
+    setNodes((nds) =>
+      nds.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              title: newTitle,
+              data: {
+                ...(n.data || {}),
+                title: newTitle,
+              },
+            }
+          : n
+      )
+    )
+
+    api.updateNode(nodeId, { title: newTitle }).catch(() => {})
+    if (doc) api.updateDoc(doc.id, { title: newTitle }).catch(() => {})
+  }, [nodeId, doc, setNodes])
+
+  const switchMode = useCallback((mode: ViewMode) => {
+    setViewMode(mode)
+  }, [])
+
+  const toggleWrap = useCallback((marker: string) => {
+    const ta = textareaRef.current
+    if (!ta) return
+    const start = ta.selectionStart
+    const end = ta.selectionEnd
+    const selected = content.slice(start, end)
+    const mLen = marker.length
+    const beforeStart = Math.max(0, start - mLen)
+    const afterEnd = Math.min(content.length, end + mLen)
+    if (content.slice(beforeStart, start) === marker && content.slice(end, afterEnd) === marker) {
+      const newText = content.slice(0, beforeStart) + selected + content.slice(afterEnd)
+      setContent(newText)
+      scheduleSave(newText)
+      requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(beforeStart, beforeStart + selected.length) })
+    } else {
+      const newText = content.slice(0, start) + marker + selected + marker + content.slice(end)
+      setContent(newText)
+      scheduleSave(newText)
+      requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(start + mLen, start + mLen + selected.length) })
+    }
+  }, [content, scheduleSave])
+
+  const toggleLinePrefix = useCallback((prefix: string) => {
+    const ta = textareaRef.current
+    if (!ta) return
+    const start = ta.selectionStart
+    const lineStart = content.lastIndexOf('\n', start - 1) + 1
+    const lineEnd = content.indexOf('\n', start)
+    const line = content.slice(lineStart, lineEnd === -1 ? content.length : lineEnd)
+    let newText: string
+    let newCursor: number
+    if (line.startsWith(prefix)) {
+      newText = content.slice(0, lineStart) + line.slice(prefix.length) + content.slice(lineEnd === -1 ? content.length : lineEnd)
+      newCursor = start - prefix.length
+    } else {
+      const otherPrefixes = ['## ', '# ']
+      let replaced = false
+      for (const op of otherPrefixes) {
+        if (op !== prefix && line.startsWith(op)) {
+          newText = content.slice(0, lineStart) + prefix + line.slice(op.length) + content.slice(lineEnd === -1 ? content.length : lineEnd)
+          newCursor = start - op.length + prefix.length
+          replaced = true
+          break
+        }
+      }
+      if (!replaced) {
+        newText = content.slice(0, lineStart) + prefix + line + content.slice(lineEnd === -1 ? content.length : lineEnd)
+        newCursor = start + prefix.length
+      }
+    }
+    setContent(newText!)
+    scheduleSave(newText!)
+    requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(Math.max(0, newCursor!), Math.max(0, newCursor!)) })
+  }, [content, scheduleSave])
+
+  const toggleDivider = useCallback(() => {
+    const ta = textareaRef.current
+    if (!ta) return
+    const start = ta.selectionStart
+    const lineStart = content.lastIndexOf('\n', start - 1) + 1
+    const lineEnd = content.indexOf('\n', start)
+    const line = content.slice(lineStart, lineEnd === -1 ? content.length : lineEnd)
+    if (line.trim() === '---') {
+      const newEnd = lineEnd === -1 ? content.length : lineEnd
+      const newText = content.slice(0, lineStart) + content.slice(newEnd + 1)
+      setContent(newText)
+      scheduleSave(newText)
+    } else {
+      const newText = content.slice(0, start) + '\n---\n' + content.slice(start)
+      setContent(newText)
+      scheduleSave(newText)
+    }
+  }, [content, scheduleSave])
+
+  const onKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'b') { e.preventDefault(); toggleWrap('**'); return }
+    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      e.preventDefault()
+      clearTimeout(contentTimer.current)
+      if (doc) {
+        setSaveStatus('saving')
+        api.updateDoc(doc.id, { content }).then(() => setSaveStatus('saved')).catch(() => setSaveStatus('unsaved'))
+      }
+      return
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      const ta = textareaRef.current
+      if (ta) {
+        const start = ta.selectionStart
+        const newText = content.slice(0, start) + '  ' + content.slice(start)
+        setContent(newText)
+        scheduleSave(newText)
+        requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(start + 2, start + 2) })
+      }
+    }
+  }, [content, doc, toggleWrap, scheduleSave])
+
+  const doAISummary = useCallback(async () => {
+    if (!content.trim() || aiLoading) return
+    setAiLoading(true)
+    try {
+      const resp = await api.aiSummary(nodeId)
+      if (resp.summary) {
+        // 🛡️ 摘要存入 summary state，保存时由 prependSummary 自动拼回标记
+        setSummary(resp.summary)
+
+        // 🛡️ 即时本地刷新画布节点 preview → 摘要内容
+        setNodes((nds) =>
+          nds.map((n) =>
+            n.id === nodeId
+              ? { ...n, data: { ...(n.data || {}), preview: resp.summary } }
+              : n
+          )
+        )
+        // 后台触发性落库：用 prependSummary 把摘要标记拼回正文
+        if (docRef.current && docRef.current.id) {
+          const withSummary = prependSummary(content, resp.summary)
+          api.updateDoc(docRef.current.id, { content: withSummary }).catch(() => {})
+          latestContentRef.current = withSummary
+        }
+      }
+    } catch (err: any) {
+      alert('AI 摘要失败：' + err.message)
+    }
+    setAiLoading(false)
+  }, [nodeId, content, aiLoading, setNodes])
+
+  // 🌟 重构提炼功能：由弹窗回调临时触发词传入，保持功能不变，不保存落库
+  const doExtractRoles = useCallback(async (ruleText: string) => {
+    if (!content.trim() || aiLoading) return
+    setAiLoading(true)
+    try {
+      const resp = await api.aiExtractRoles(nodeId, ruleText)
+      
+      const canvas = await api.getCanvas()
+      const parentNode = canvas.nodes.find((n: any) => n.id === nodeId)
+      
+      const parentX = parentNode ? parentNode.x : 400
+      const parentY = parentNode ? parentNode.y : 200
+      const parentW = parentNode ? parentNode.width || 250 : 250
+
+      const gapX = 160
+      const gapY = 140
+      const nodeWidth = 250
+
+      const tasks: Array<{ type: 'role' | 'scene'; name: string; status: string; bio: string; x: number; y: number }> = []
+
+      if (resp.roles && resp.roles.length > 0) {
+        resp.roles.forEach((item: any, index) => {
+          const entityName = typeof item === 'string' ? item : (item?.name || '未知角色');
+          const entityStatus = typeof item === 'string' ? '' : (item?.status || '');
+          const entityBio = typeof item === 'string' ? '暂无小传' : (item?.bio || '暂无详细设定');
+
+          tasks.push({
+            type: 'role',
+            name: entityName,
+            status: entityStatus,
+            bio: entityBio,
+            x: parentX + parentW + gapX,
+            y: parentY + index * gapY,
+          })
+        })
+      }
+
+      if (resp.scenes && resp.scenes.length > 0) {
+        resp.scenes.forEach((item: any, index) => {
+          tasks.push({
+            type: 'scene',
+            name: item?.name || '未知设定',
+            status: '',
+            bio: item?.bio || '暂无详细描述',
+            x: parentX + parentW + gapX + nodeWidth + gapX,
+            y: parentY + index * gapY,
+          })
+        })
+      }
+
+      let counter = 0
+      for (const task of tasks) {
+        counter++
+        const newId = `entity-doc-${Date.now()}-${counter}-${Math.random().toString(36).slice(2, 6)}`
+        
+        let fullTitle = '';
+        if (task.type === 'role') {
+          const statusText = task.status ? task.status.trim() : '角色';
+          fullTitle = `${statusText} · ${task.name}`;
+        } else {
+          fullTitle = `设定 · ${task.name}`;
+        }
+
+        await api.createNode({
+          id: newId,
+          type: 'document',
+          x: task.x,
+          y: task.y,
+          width: nodeWidth,
+          height: 110,
+          title: fullTitle,
+          data: '{}',
+          collapsed: false,
+          group_id: '',
+        })
+
+        await api.createDoc({
+          node_id: newId,
+          title: fullTitle,
+          content: `### ${task.name}\n\n${task.bio}`,
+          html: '',
+        })
+
+        const edgeId = `edge-entity-${Date.now()}-${counter}`
+        await api.createEdge({
+          id: edgeId,
+          source: nodeId,
+          target: newId,
+          type: 'inherit',
+          note: task.type === 'role' ? '提炼角色' : '提炼设定',
+        })
+      }
+
+      if (resp.roles) {
+        setRoles(resp.roles.map(r => r.name))
+      }
+
+      refresh()
+    } catch (err: any) {
+      alert('智能世界观设定生成失败：' + err.message)
+    }
+    setAiLoading(false)
+  }, [nodeId, content, aiLoading, refresh])
+
+  const createChildFromSelection = useCallback(async (text: string) => {
+    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+    setMenu(null)
+    window.getSelection()?.removeAllRanges()
+
+    let parentX = 400
+    let parentY = 200
+    let parentW = 250
+    try {
+      const canvas = await api.getCanvas()
+      const parent = canvas.nodes.find((n: any) => n.id === nodeId)
+      if (parent) {
+        parentX = parent.x
+        parentY = parent.y
+        parentW = parent.width || 250
+      }
+    } catch {}
+
+    const newId = 'doc-' + Date.now()
+    const newX = parentX + parentW + 120
+    const newY = parentY + Math.random() * 80 - 40
+
+    const snippet = text.slice(0, 5).replace(/\n/g, ' ')
+    const nodeTitle = '片段：' + snippet + (text.length > 15 ? '...' : '')
+
+    await api.createNode({
+      id: newId,
+      type: 'document',
+      x: newX,
+      y: newY,
+      width: 250,
+      height: 100,
+      title: nodeTitle,
+      data: '{}',  
+      collapsed: false,
+      group_id: '',
+    })
+
+    await api.createDoc({
+      node_id: newId,
+      title: nodeTitle,
+      content: text,
+      html: '',
+    })
+
+    const edgeId = `e-${nodeId}-${newId}-${Date.now()}`
+    await api.createEdge({
+      id: edgeId,
+      source: nodeId,
+      target: newId,
+      type: 'inherit',
+      note: '从正文片段创建',
+    })
+
+    refresh()
+  }, [nodeId, refresh])
+
+  const charCount = content.length
+  const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0
+  const cjkCount = (content.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g) || []).length
+
+  return (
+    <>
+      <div className="panel-header">
+        <span className="panel-title">文档</span>
+        <div className="panel-header-actions">
+          <span className={`save-status ${saveStatus}`}>
+            {saveStatus === 'saved' && '已保存'}
+            {saveStatus === 'saving' && '保存中...'}
+            {saveStatus === 'unsaved' && '未保存'}
+          </span>
+          <button className="panel-close" onClick={closePanel}>×</button>
+        </div>
+      </div>
+
+      <div className="doc-editor">
+        <input
+          className="doc-title-input"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => commitTitle(title)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitTitle(title) } }}
+          placeholder="标题..."
+        />
+
+        <div className="doc-toolbar">
+          <div className="doc-toolbar-group">
+            <button
+              className={`doc-tool-btn mode ${viewMode === 'preview' ? 'active' : ''}`}
+              onPointerDown={(e) => { e.preventDefault(); switchMode('preview') }}
+            >
+              阅读
+            </button>
+            <button
+              className={`doc-tool-btn mode ${viewMode === 'edit' ? 'active' : ''}`}
+              onPointerDown={(e) => { e.preventDefault(); switchMode('edit') }}
+            >
+              编辑
+            </button>
+            <button
+              className={`doc-tool-btn mode ${viewMode === 'split' ? 'active' : ''}`}
+              onPointerDown={(e) => { e.preventDefault(); switchMode('split') }}
+            >
+              分屏
+            </button>
+          </div>
+
+          {(viewMode === 'edit' || viewMode === 'split') && (
+            <>
+              <span className="doc-tool-sep" />
+              <div className="doc-toolbar-group">
+                <button className="doc-tool-btn" title="加粗" onPointerDown={(e) => { e.preventDefault(); toggleWrap('**') }}>
+                  <strong>B</strong>
+                </button>
+                <button className="doc-tool-btn" title="删除线" onPointerDown={(e) => { e.preventDefault(); toggleWrap('~~') }}>
+                  <del>S</del>
+                </button>
+              </div>
+              <span className="doc-tool-sep" />
+              <div className="doc-toolbar-group">
+                <button className="doc-tool-btn" title="一级标题" onPointerDown={(e) => { e.preventDefault(); toggleLinePrefix('# ') }}>
+                  H1
+                </button>
+                <button className="doc-tool-btn" title="二级标题" onPointerDown={(e) => { e.preventDefault(); toggleLinePrefix('## ') }}>
+                  H2
+                </button>
+              </div>
+              <span className="doc-tool-sep" />
+              <div className="doc-toolbar-group">
+                <button className="doc-tool-btn" title="分隔线" onPointerDown={(e) => { e.preventDefault(); toggleDivider() }}>
+                  —
+                </button>
+              </div>
+            </>
+          )}
+
+          <span className="doc-tool-sep" />
+
+          {/* 🌟 提炼按钮做上来：与摘要按钮并列，干净清爽 */}
+          <div className="doc-toolbar-group">
+            <button
+              className="doc-tool-btn ai"
+              title="AI 生成摘要"
+              disabled={aiLoading || !content.trim()}
+              onPointerDown={(e) => { e.preventDefault(); doAISummary() }}
+            >
+              {aiLoading ? '...' : 'AI摘要'}
+            </button>
+            <button
+              className="doc-tool-btn ai"
+              style={{ color: 'var(--accent)', marginLeft: '4px' }}
+              title="呼出智能世界观设定提炼舱"
+              disabled={aiLoading || !content.trim()}
+              onPointerDown={(e) => { e.preventDefault(); setIsExtractOpen(true) }}
+            >
+              <Wand2 size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} />提取设定
+            </button>
+          </div>
+        </div>
+
+        {roles.length > 0 && (
+          <div className="doc-roles">
+            {roles.map((role, i) => (
+              <span key={i} className="doc-role-tag">{role}</span>
+            ))}
+          </div>
+        )}
+
+        {/* ⚠️ 旧输入框行全量切除，消除臃肿白边 */}
+
+        <div className={`doc-body ${viewMode}`}>
+          {(viewMode === 'edit' || viewMode === 'split') && (
+            <textarea
+              ref={textareaRef}
+              className="doc-textarea"
+              value={content}
+              onChange={(e) => onContentChange(e.target.value)}
+              onKeyDown={onKeyDown}
+              onContextMenu={handleContextMenu}
+              placeholder="开始写作..."
+            />
+          )}
+
+          {(viewMode === 'preview' || viewMode === 'split') && (
+          <div
+            ref={previewRef}
+            className="doc-preview md-content"
+            onContextMenu={handleContextMenu}
+            dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
+          />
+        )}
+        </div>
+
+        <div className="doc-statusbar">
+          <span>
+            {cjkCount > 0
+              ? `${cjkCount} 字 · ${wordCount} 词`
+              : `${wordCount} 词 · ${charCount} 字符`
+            }
+          </span>
+        </div>
+
+        {menu && createPortal(
+          <div
+            className="context-menu"
+            style={{
+              position: 'fixed', top: `${menu.y}px`, left: `${menu.x}px`,
+              backgroundColor: 'var(--surface-2)', border: '1px solid var(--border)',
+              borderRadius: '6px', padding: '4px 0', zIndex: 10000,
+              boxShadow: '0 6px 16px var(--shadow)', width: '130px', userSelect: 'none'
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div onClick={handleCustomCopy} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'pointer', color: 'var(--text)' }}><ClipboardList size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />复制</div>
+            <div onClick={menu.source === 'edit' ? handleCustomPaste : undefined} style={{ padding: '6px 16px', fontSize: '13px', cursor: menu.source === 'edit' ? 'pointer' : 'not-allowed', color: menu.source === 'edit' ? 'var(--text)' : 'var(--text-dim)' }}><ClipboardPaste size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />粘贴</div>
+            {menu.selectedText && menu.selectedText.length >= 2 && (
+              <div onClick={handleCreateChildFromMenu} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'pointer', color: 'var(--accent)' }}><FileText size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />创建子节点</div>
+            )}
+          </div>,
+          document.body
+        )}
+
+      </div>
+
+      {/* 🌟 独立设定提炼 Portal */}
+      <ExtractModal 
+        isOpen={isExtractOpen}
+        onClose={() => setIsExtractOpen(false)}
+        onExtract={doExtractRoles}
+        loading={aiLoading}
+      />
+    </>
+  )
+}
+
+// ═══════════════════════════════════════════
+// Chat Panel — 联动无损对齐版
+// ═══════════════════════════════════════════
+
+export function ChatPanel({ nodeId }: { nodeId: string }) {
+  // 🌟 核心修改 3：默认状态无损锁死为 'dynamic' 动态检索
+  const [contextMode, setContextMode] = useState<'static' | 'dynamic'>('dynamic') 
+  
+  const [autoMode, setAutoMode] = useState(false)
+  const [loopCount, setLoopCount] = useState(3)
+  const [presetPrompt, setPresetPrompt] = useState('继续往下写')
+  
+  const [isCabinOpen, setIsCabinOpen] = useState(false)
+  const [cabinSeedInput, setCabinSeedInput] = useState('')
+
+  const [isPromptOpen, setIsPromptOpen] = useState(false)
+  // 🌟 提炼弹窗状态开关
+  const [isExtractOpen, setIsExtractOpen] = useState(false)
+
+  const [conv, setConv] = useState<ConversationData | null>(null)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [input, setInput] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [providers, setProviders] = useState<any[]>([])
+  const [selectedProvider, setSelectedProvider] = useState('')
+  const [title, setTitle] = useState('')
+  const [systemPrompt, setSystemPrompt] = useState('')
+  const [roles, setRoles] = useState<string[]>([])
+  const [summary, setSummary] = useState('')
+  const [aiLoading, setAiLoading] = useState(false)
+  const [showXRay, setShowXRay] = useState(false) 
+  const [xRayContent, setXRayContent] = useState('') 
+  const msgEndRef = useRef<HTMLDivElement>(null)
+
+  const autoModeRef = useRef(autoMode)
+  const loopCountRef = useRef(loopCount)
+  const presetPromptRef = useRef(presetPrompt)
+
+  const { closePanel, refresh, theme } = useStore()
+  const { setNodes, getNode } = useReactFlow()
+  
+  const isFirstScrollRef = useRef(true)
+  const abortControllerRef = useRef<AbortController | null>(null)
+
+  const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string } | null>(null)
+
+  useEffect(() => { autoModeRef.current = autoMode }, [autoMode])
+  useEffect(() => { loopCountRef.current = loopCount }, [loopCount])
+  useEffect(() => { presetPromptRef.current = presetPrompt }, [presetPrompt])
+
+  useEffect(() => {
+    const closeMenu = () => setMenu(null)
+    window.addEventListener('click', closeMenu)
+    return () => window.removeEventListener('click', closeMenu)
+  }, [])
+
+  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const text = window.getSelection()?.toString().trim() || ''
+    setMenu({ x: e.clientX, y: e.clientY, selectedText: text || undefined })
+  }, [])
+
+  const handleCustomCopy = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const text = window.getSelection()?.toString()
+    if (text) await navigator.clipboard.writeText(text)
+    setMenu(null)
+  }, [])
+
+  const handleCustomPaste = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    try {
+      const text = await navigator.clipboard.readText()
+      const activeEl = document.activeElement as HTMLTextAreaElement
+      if (activeEl && activeEl.tagName === 'TEXTAREA') {
+        const start = activeEl.selectionStart || 0
+        const end = activeEl.selectionEnd || 0
+        const val = activeEl.value
+        
+        if (activeEl.classList.contains('chat-input')) {
+          setInput(val.slice(0, start) + text + val.slice(end))
+        }
+        
+        requestAnimationFrame(() => {
+          activeEl.focus()
+          activeEl.setSelectionRange(start + text.length, start + text.length)
+        })
+      }
+    } catch (err) { console.error('Paste failed', err) }
+    setMenu(null)
+  }, [input])
+
+  const handleCreateChildFromMenu = useCallback(async () => {
+    if (!menu?.selectedText) return
+    const text = menu.selectedText
+    setMenu(null)
+    window.getSelection()?.removeAllRanges()
+
+    let parentX = 400, parentY = 200, parentW = 250
+    try {
+      const canvas = await api.getCanvas()
+      const parent = canvas.nodes.find((n: any) => n.id === nodeId)
+      if (parent) { parentX = parent.x; parentY = parent.y; parentW = parent.width || 250 }
+    } catch {}
+
+    const newId = 'doc-' + Date.now()
+    const newX = parentX + parentW + 120
+    const newY = parentY + Math.random() * 80 - 40
+    const snippet = text.slice(0, 5).replace(/\n/g, ' ')
+    const nodeTitle = '片段：' + snippet + (text.length > 15 ? '...' : '')
+
+    setNodes((nds) => nds.concat({
+      id: newId, type: 'document', position: { x: newX, y: newY },
+      data: { title: nodeTitle, collapsed: false, group_id: '' },
+      style: { width: 250, height: 100 }
+    }))
+
+    api.createNode({
+      id: newId, type: 'document', x: newX, y: newY,
+      width: 250, height: 100, title: nodeTitle, data: '{}',
+      collapsed: false, group_id: '',
+    }).then(() => {
+      api.createDoc({ node_id: newId, title: nodeTitle, content: text, html: '' }).catch(() => {})
+    }).catch(() => {})
+  }, [nodeId, menu?.selectedText, setNodes])
+
+  useEffect(() => {
+    let alive = true
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
+    }
+
+    setLoading(false)
+    isFirstScrollRef.current = true
+
+    const localNode = getNode(nodeId)
+    if (localNode) {
+      const data = (localNode.data || {}) as any
+      setTitle(data.title || (localNode as any).title || '新对话')
+      setRoles(data.roles || [])
+      setSummary(data.summary || '')
+    } else {
+      setTitle('新对话')
+      setRoles([])
+      setSummary('')
+    }
+
+    api.getCanvas().then((canvas) => {
+      if (!alive) return
+
+      const node = canvas.nodes.find((n: any) => n.id === nodeId)
+      if (node) {
+        setTitle(node.title || '新对话')
+
+        try {
+          const data = JSON.parse(node.data || '{}')
+          setRoles(data.roles || [])
+          setSummary(data.summary || '')
+        } catch {
+          setRoles([])
+          setSummary('')
+        }
+      }
+    }).catch(() => {})
+
+    api.getConversation(nodeId).then((c) => {
+      if (!alive) return
+
+      if (c) {
+        setConv(c)
+        try {
+          setMessages(JSON.parse(c.messages || '[]'))
+        } catch {
+          setMessages([])
+        }
+        setSelectedProvider(c.provider_id || '')
+        setContextMode((c.context_mode as 'static' | 'dynamic') || 'dynamic') // 保持数据态一致
+        setSystemPrompt(c.system_prompt || '')
+      } else {
+        setConv(null)
+        setMessages([])
+        setSelectedProvider('')
+        setSystemPrompt('')
+      }
+    }).catch(() => {
+      if (!alive) return
+      setConv(null)
+      setMessages([])
+    })
+
+    api.getProviders()
+      .then((list) => {
+        if (alive) setProviders(list)
+      })
+      .catch(() => {})
+
+    return () => {
+      alive = false
+    }
+  }, [nodeId, getNode])
+
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (messages.length > 0 && msgEndRef.current) {
+      if (isFirstScrollRef.current) {
+        msgEndRef.current.scrollIntoView({ behavior: 'auto' }) 
+        isFirstScrollRef.current = false 
+      } else {
+        msgEndRef.current.scrollIntoView({ behavior: 'smooth' }) 
+      }
+    }
+  }, [messages])
+
+  const commitTitle = useCallback((rawTitle: string) => {
+    const newTitle = rawTitle.trim()
+    if (!newTitle) return
+
+    setTitle(newTitle)
+
+    setNodes((nds) =>
+      nds.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              title: newTitle,
+              data: {
+                ...(n.data || {}),
+                title: newTitle,
+              },
+            }
+          : n
+      )
+    )
+
+    api.getCanvas()
+      .then((canvas) => {
+        const node = canvas.nodes.find((n: any) => n.id === nodeId)
+        const oldData = readNodeData(node?.data)
+
+        return api.updateNode(nodeId, {
+          title: newTitle,
+          data: JSON.stringify({
+            ...oldData,
+            title: newTitle,
+          }),
+        })
+      })
+      .catch(() => {
+        api.updateNode(nodeId, { title: newTitle }).catch(() => {})
+      })
+
+    api.updateConversation(nodeId, { title: newTitle }).catch(() => {})
+  }, [nodeId, setNodes])
+
+  const commitSystemPrompt = useCallback((val: string) => {
+    setSystemPrompt(val)
+    api.updateConversation(nodeId, { system_prompt: val })
+  }, [nodeId])
+
+  const commitProvider = useCallback((pid: string) => {
+    setSelectedProvider(pid)
+    api.updateConversation(nodeId, { provider_id: pid })
+  }, [nodeId])
+
+  const [xRayLoading, setXRayLoading] = useState(false) 
+
+  const handleRefreshXRay = async () => {
+    setXRayLoading(true)
+    setXRayContent('正在读取画布拓扑，现场拼装 XML 数据中...')
+    try {
+      const res = await api.previewContext(nodeId, input, contextMode)
+      setXRayContent(res.xml || '（空）当前连线或检索条件下，没有命中任何文本设定。')
+    } catch (err: any) {
+      setXRayContent(`透视失败: ${err.message}`)
+    }
+    setXRayLoading(false)
+  }
+
+  const toggleXRay = () => {
+    if (showXRay) {
+      setShowXRay(false)
+    } else {
+      setShowXRay(true)
+      setXRayLoading(true)
+      api.previewContext(nodeId, input, contextMode)
+        .then(res => setXRayContent(res.xml || '（空）当前连线或检索条件下，没有命中任何文本设定。'))
+        .catch(err => setXRayContent(`透视失败: ${err.message}`))
+        .finally(() => setXRayLoading(false))
+    }
+  }
+
+  const send = async (overrideMsg?: string) => {
+    const targetMsg = overrideMsg !== undefined ? overrideMsg : input.trim()
+    if (!targetMsg || loading) return
+    if (overrideMsg === undefined) setInput('')
+    
+    const activeNodeId = nodeId 
+    setMessages(prev => [...prev, { role: 'user', content: targetMsg }])
+    setLoading(true)
+
+    if (abortControllerRef.current) abortControllerRef.current.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+
+    try {
+      const resp = await api.chat(nodeId, targetMsg, contextMode, controller.signal) 
+      if (!resp.ok) {
+        if (nodeId === activeNodeId) {
+          setMessages(prev => [...prev, { role: 'system', content: `错误: ${resp.status}` }])
+          setLoading(false)
+        }
+        setAutoMode(false)
+        return
+      }
+      
+      const reader = resp.body!.getReader()
+      const decoder = new TextDecoder()
+      let assistantContent = ''
+      if (nodeId === activeNodeId) setMessages(prev => [...prev, { role: 'assistant', content: '' }])
+
+      let buffer = ''
+      while (true) {
+        if (controller.signal.aborted || nodeId !== activeNodeId) break
+        const { done, value } = await reader.read()
+        if (done) break
+
+        buffer += decoder.decode(value, { stream: true })
+        const events = buffer.split('\n\n')
+        buffer = events.pop() || ''
+
+        for (const evt of events) {
+          const line = evt.split('\n').find((l) => l.startsWith('data: '))
+          if (!line) continue
+          const raw = line.slice(6)
+          try { assistantContent += JSON.parse(raw) } catch { assistantContent += raw }
+        }
+
+        if (nodeId === activeNodeId) {
+          setMessages(prev => {
+            const updated = [...prev]
+            if (updated.length > 0 && updated[updated.length - 1].role === 'assistant') {
+              updated[updated.length - 1] = { role: 'assistant', content: assistantContent }
+            }
+            return updated
+          })
+        }
+      }
+
+      if (!controller.signal.aborted && nodeId === activeNodeId) {
+        const previewText = assistantContent.slice(0, 60) + (assistantContent.length > 60 ? '...' : '')
+        let oldData = {}
+        setNodes((nds) =>
+          nds.map((n) => {
+            if (n.id === activeNodeId) {
+              oldData = n.data || {} 
+              return { ...n, data: { ...n.data, preview: previewText } }
+            }
+            return n
+          })
+        )
+
+        await api.updateNode(activeNodeId, { data: JSON.stringify({ ...oldData, preview: previewText }) }).catch(() => {})
+
+        if (autoModeRef.current) {
+          const realNextCount = loopCountRef.current - 1
+          loopCountRef.current = realNextCount
+          setLoopCount(realNextCount)
+          
+          if (realNextCount <= 0) {
+            autoModeRef.current = false
+            setAutoMode(false)
+            console.log('[挂机舱] 任务完美完成，安全熄火。')
+          } else {
+            setTimeout(() => {
+              if (nodeId === activeNodeId && autoModeRef.current) send(presetPromptRef.current)
+            }, 1200) 
+          }
+        }
+      }
+
+    } catch (err: any) {
+      if (nodeId === activeNodeId) setMessages(prev => [...prev, { role: 'system', content: err.message }])
+      setAutoMode(false) 
+    }
+    if (nodeId === activeNodeId) setLoading(false)
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      send()
+    }
+  }
+
+  const insertMessageAsNode = useCallback(async (msg: ChatMessage, index: number) => {
+    const canvas = await api.getCanvas()
+    const parent = canvas.nodes.find((n: any) => n.id === nodeId)
+    const px = parent?.x || 400
+    const py = parent?.y || 200
+    const pw = parent?.width || 250
+
+    const newId = 'chat-' + Date.now()
+    const newX = px + pw + 120
+    const newY = py + (index * 30)
+
+    const snippet = msg.content.slice(0, 5).replace(/\n/g, ' ')
+    const nodeTitle = (msg.role === 'user' ? '问：' : '答：') + snippet + (msg.content.length > 5 ? '...' : '')
+
+    await api.createNode({
+      id: newId, type: 'document', x: newX, y: newY, width: 250, height: 100, title: nodeTitle, data: '{}', collapsed: false, group_id: '',
+    })
+    await api.createDoc({
+      node_id: newId, title: nodeTitle, content: msg.content, html: '',
+    })
+    await api.createEdge({
+      id: `e-${nodeId}-${newId}-${Date.now()}`, source: nodeId, target: newId, type: 'inherit', note: '从对话提取',
+    })
+    refresh()
+  }, [nodeId, refresh])
+
+  // 🌟 重构提炼功能：接收临时规则，保持功能不变，不保存落库
+  const doExtractRoles = useCallback(async (ruleText: string) => {
+    if (messages.length === 0 || aiLoading) return
+    setAiLoading(true)
+    try {
+      const resp = await api.aiExtractRoles(nodeId, ruleText)
+      
+      const canvas = await api.getCanvas()
+      const parentNode = canvas.nodes.find((n: any) => n.id === nodeId)
+      
+      const parentX = parentNode ? parentNode.x : 400
+      const parentY = parentNode ? parentNode.y : 200
+      const parentX_offset = parentNode ? parentNode.width || 250 : 250
+
+      const gapX = 160
+      const gapY = 140
+      const nodeWidth = 250
+
+      const tasks: Array<{ type: 'role' | 'scene'; name: string; status: string; bio: string; x: number; y: number }> = []
+
+      if (resp.roles && resp.roles.length > 0) {
+        resp.roles.forEach((item: any, index) => {
+          const entityName = typeof item === 'string' ? item : (item?.name || '未知角色');
+          const entityStatus = typeof item === 'string' ? '' : (item?.status || '');
+          const entityBio = typeof item === 'string' ? '暂无详细描述' : (item?.bio || '暂无详细设定');
+
+          tasks.push({
+            type: 'role', name: entityName, status: entityStatus, bio: entityBio,
+            x: parentX + parentX_offset + gapX, y: parentY + index * gapY,
+          })
+        })
+      }
+
+      if (resp.scenes && resp.scenes.length > 0) {
+        resp.scenes.forEach((item: any, index) => {
+          tasks.push({
+            type: 'scene', name: item?.name || '未知设定', status: '', bio: item?.bio || '暂无详细描述',
+            x: parentX + parentX_offset + gapX + nodeWidth + gapX, y: parentY + index * gapY,
+          })
+        })
+      }
+
+      let counter = 0
+      for (const task of tasks) {
+        counter++
+        const newId = `entity-doc-${Date.now()}-${counter}-${Math.random().toString(36).slice(2, 6)}`
+        let fullTitle = task.type === 'role' ? `${task.status || '未知'} · ${task.name}` : `设定 · ${task.name}`
+
+        await api.createNode({
+          id: newId, type: 'document', x: task.x, y: task.y, width: nodeWidth, height: 110, title: fullTitle, data: '{}', collapsed: false, group_id: '',
+        })
+        await api.createDoc({
+          node_id: newId, title: fullTitle, content: `### ${task.name}\n\n${task.bio}`, html: '',
+        })
+        await api.createEdge({
+          id: `edge-entity-${Date.now()}-${counter}`, source: nodeId, target: newId, type: 'inherit', note: task.type === 'role' ? '提炼角色' : '提炼设定',
+        })
+      }
+
+      if (resp.roles) setRoles(resp.roles.map(r => r.name))
+      refresh()
+    } catch (err: any) { alert('智能世界观设定生成失败：' + err.message) }
+    setAiLoading(false)
+  }, [nodeId, messages, aiLoading, refresh])
+
+  const doSummary = useCallback(async () => {
+    if (messages.length === 0 || aiLoading) return
+    setAiLoading(true)
+    try {
+      const resp = await api.aiSummary(nodeId)
+      if (resp.summary) {
+        setSummary(resp.summary)
+        // 🛡️ 即时本地刷新画布节点 preview → 摘要内容
+        setNodes((nds) =>
+          nds.map((n) =>
+            n.id === nodeId
+              ? { ...n, data: { ...(n.data || {}), preview: resp.summary, summary: resp.summary } }
+              : n
+          )
+        )
+        // 后台异步落库（再次点击摘要可覆盖更新）
+        api.getCanvas().then((canvas) => {
+          const node = canvas.nodes.find((n: any) => n.id === nodeId)
+          if (node) {
+            try {
+              const data = JSON.parse(node.data || '{}')
+              data.summary = resp.summary
+              api.updateNode(nodeId, { data: JSON.stringify(data) })
+            } catch {}
+          }
+          refresh()
+        })
+      }
+    } catch (err: any) { alert('摘要失败：' + err.message) }
+    setAiLoading(false)
+  }, [nodeId, messages, aiLoading, refresh, setNodes])
+
+  return (
+    <>
+      <div className="panel-header">
+        <input
+          className="panel-title-input"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => commitTitle(title)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitTitle(title) } }}
+          placeholder="对话标题..."
+        />
+        <button className="panel-close" onClick={closePanel}>×</button>
+      </div>
+
+      <div className="chat-panel">
+        <div className="chat-settings-bar">
+          {/* ── 🌟 修改点 1：下拉框强力合流控制舱 ── */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+            {/* 固死模型选择框宽度，保护其绝对不被拉伸变形 */}
+            <select
+              value={selectedProvider}
+              onChange={(e) => commitProvider(e.target.value)}
+              style={{ width: '135px', flexShrink: 0, margin: 0 }}
+            >
+              <option value="">跟随全局默认</option>
+              {providers.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.model || '未设置'})
+                </option>
+              ))}
+            </select>
+
+            {/* 检索框完美对齐高度，且宽度缩减一半（定死 95px），精简字面 */}
+            <select
+              value={contextMode}
+              onChange={(e) => setContextMode(e.target.value as 'static' | 'dynamic')}
+              style={{ width: '480px', flexShrink: 0, margin: 0 }}
+            >
+              <option value="static">精准推演 (按Y轴全量)</option>
+              <option value="dynamic">动态检索 (基于语义分段)</option>
+            </select>
+          </div>
+
+          {/* 🌟 核心修改 1：弹性间距占位符，把右侧按钮彻底隔离推开 */}
+          <div style={{ flex: 1 }} />
+
+          <button
+            className={`chat-bar-btn ${autoMode ? 'active' : ''}`}
+            onClick={() => {
+              if (autoMode) {
+                autoModeRef.current = false
+                setAutoMode(false)
+              } else {
+                setIsCabinOpen(true)
+              }
+            }}
+            style={{ color: autoMode ? 'var(--danger)' : 'inherit', fontWeight: autoMode ? 'bold' : 'normal' }}
+          >
+            {autoMode ? <><StopCircle size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} />停止 ({loopCount}轮)</> : <><Zap size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} />自动挂机</>}
+          </button>
+
+          <button className={`chat-bar-btn ${isPromptOpen ? 'active' : ''}`} onClick={() => setIsPromptOpen(true)}>
+            提示词
+          </button>
+          
+          <button className="chat-bar-btn" onClick={doSummary} disabled={aiLoading || messages.length === 0}>
+            {aiLoading ? '...' : '摘要'}
+          </button>
+
+          {/* 🌟 核心修改 2：提炼设定并入顶部功能按钮，高对比度高亮突显 */}
+          <button 
+            className="chat-bar-btn" 
+            style={{ color: 'var(--accent)', fontWeight: 500 }} 
+            onClick={() => setIsExtractOpen(true)}
+            disabled={aiLoading || messages.length === 0}
+          >
+            <Wand2 size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} />提取设定
+          </button>
+        </div>
+
+        {roles.length > 0 && (
+          <div className="doc-roles">
+            {roles.map((role, i) => (
+              <span key={i} className="doc-role-tag">{role}</span>
+            ))}
+          </div>
+        )}
+
+        {/* ⚠️ 旧输入框行全量切除，释放大量高度空间 */}
+
+        {summary && (
+          <div className="doc-summary">
+            <div className="doc-summary-label">
+              摘要
+              <button
+                onClick={() => {
+                  setSummary('')
+                  api.getCanvas().then((canvas) => {
+                    const node = canvas.nodes.find((n: any) => n.id === nodeId)
+                    if (node) {
+                      try {
+                        const data = JSON.parse(node.data || '{}')
+                        delete data.summary
+                        api.updateNode(nodeId, { data: JSON.stringify(data) })
+                      } catch {}
+                    }
+                  })
+                }}
+              >
+                ×
+              </button>
+            </div>
+            <div className="doc-summary-text">{summary}</div>
+          </div>
+        )}
+
+        <div className="chat-messages" onContextMenu={handleContextMenu}>
+          {messages.length === 0 && <div className="chat-empty">发送消息开始对话</div>}
+          {messages.map((m, i) => {
+            let displayContent = m.content
+            let thinkText = ""
+            if (m.role === 'assistant') {
+              const thinkMatch = displayContent.match(/<think>([\s\S]*?)(?:<\/think>|$)/)
+              if (thinkMatch) {
+                thinkText = thinkMatch[1].trim()
+                displayContent = displayContent.replace(/<think>[\s\S]*?(?:<\/think>|$)/, '').trim()
+              }
+            }
+
+            return (
+              <div key={i} className={`chat-msg ${m.role}`}>
+                <div className="chat-msg-content" style={m.role === 'user' && (theme === 'light' || theme === 'warm') ? { color: 'var(--text)', fontWeight: 500 } : {}}>
+                  {thinkText && (
+                    <details className="ai-thought-process" open={i === messages.length - 1} style={{ marginBottom: '8px', padding: '6px 10px', background: 'var(--surface-3)', borderLeft: '3px solid var(--primary)', borderRadius: '4px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 'bold', outline: 'none' }}><Brain size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} />AI 战术推演中...</summary>
+                      <div style={{ marginTop: '6px', whiteSpace: 'pre-wrap', opacity: 0.8, fontFamily: 'var(--font-mono)' }}>{thinkText}</div>
+                    </details>
+                  )}
+                  {m.role === 'assistant' ? <div className="md-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(displayContent) }} /> : <>{displayContent}</>}
+                </div>
+                {(m.role === 'user' || m.role === 'assistant') && (
+                  <div className="chat-msg-actions">
+                    <button className="chat-msg-action" title="插入到画布" onClick={() => insertMessageAsNode(m, i)}>↗</button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          <div ref={msgEndRef} />
+        </div>
+
+        {showXRay && (
+          <div className="chat-xray-panel" style={{ margin: '0 12px 8px', padding: '10px', background: 'var(--surface-3)', border: '1px solid var(--border)', borderRadius: '6px', fontSize: '12px', color: 'var(--text-muted)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+              <strong style={{ color: 'var(--text-muted)' }}><Eye size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} />即将发给大模型的 XML 知识库上下文</strong>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button onClick={handleRefreshXRay} disabled={xRayLoading} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', color: xRayLoading ? 'var(--text-muted)' : 'var(--primary)', fontWeight: 'bold' }}>
+                  {xRayLoading ? <><RefreshCw size={12} style={{ marginRight: '3px', verticalAlign: 'middle' }} />拼装中...</> : <><RefreshCw size={12} style={{ marginRight: '3px', verticalAlign: 'middle' }} />刷新语义</>}
+                </button>
+                <button onClick={() => setShowXRay(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '14px' }}>×</button>
+              </div>
+            </div>
+            <textarea readOnly value={xRayContent} style={{ width: '100%', height: '160px', background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', padding: '6px', resize: 'vertical', fontFamily: 'var(--font-mono)', fontSize: '11px', borderRadius: '4px', opacity: xRayLoading ? 0.5 : 1 }} />
+          </div>
+        )}
+
+        <div className="chat-xray-bar" style={{ padding: '0 12px 4px', display: 'flex', justifyContent: 'flex-end' }}>
+           <button onClick={toggleXRay} style={{ background: 'none', border: 'none', fontSize: '12px', cursor: 'pointer', color: showXRay ? 'var(--primary)' : 'var(--text-muted)' }}>
+             {showXRay ? <><Eye size={12} style={{ marginRight: '3px', verticalAlign: 'middle' }} />隐藏透视</> : <><Eye size={12} style={{ marginRight: '3px', verticalAlign: 'middle' }} />预览上下文</>}
+           </button>
+        </div>
+
+        <div className="chat-input-area">
+          <textarea className="chat-input" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={handleKeyDown} onContextMenu={handleContextMenu} placeholder="输入消息... (Enter 发送)" rows={1} />
+          <button className="chat-send" onClick={() => send()} disabled={loading || !input.trim()}>{loading ? '...' : '发送'}</button>
+        </div>
+        
+        {menu && createPortal(
+          <div style={{ position: 'fixed', top: `${menu.y}px`, left: `${menu.x}px`, backgroundColor: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '6px', padding: '4px 0', zIndex: 10000, boxShadow: '0 6px 16px var(--shadow)', width: '130px', userSelect: 'none' }} onPointerDown={(e) => e.stopPropagation()}>
+            <div onClick={handleCustomCopy} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'pointer', color: 'var(--text)' }}><ClipboardList size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />复制</div>
+            <div onClick={undefined} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'not-allowed', color: 'var(--text-dim)' }}><ClipboardPaste size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />粘贴</div>
+            {menu.selectedText && menu.selectedText.length >= 2 && (
+              <div onClick={handleCreateChildFromMenu} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'pointer', color: 'var(--accent)' }}><FileText size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />创建子节点</div>
+            )}
+          </div>,
+          document.body
+        )}
+
+        {isCabinOpen && createPortal(
+          <div 
+            style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: 'rgba(0, 0, 0, 0.45)', backdropFilter: 'blur(5px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100002 }}
+            onPointerDown={(e) => e.stopPropagation()}
+            /* 🛡️ 核心修复：自动挂机配置舱同步换装 onMouseDown 边缘判定 */
+            onMouseDown={(e) => { if (e.target === e.currentTarget) setIsCabinOpen(false); }}
+          >
+            <div style={{ width: '430px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '18px', boxShadow: '0 16px 40px var(--shadow)', color: 'var(--text)', display: 'flex', flexDirection: 'column', gap: '14px' }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '13px', color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '5px' }}><Zap size={14} /> 自动挂机控制舱配置中心</strong>
+                <button onClick={() => setIsCabinOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '20px', lineHeight: 1 }}>×</button>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)', width: '85px' }}>连击轮数:</span>
+                <input type="number" min={1} value={loopCount} onChange={(e) => setLoopCount(Math.max(1, parseInt(e.target.value) || 1))} style={{ width: '65px', background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', padding: '4px 6px', borderRadius: '4px', fontSize: '12px' }} />
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>轮连续追问</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>后续追加触发词（自动化驱动指令）:</span>
+                <textarea value={presetPrompt} onChange={(e) => setPresetPrompt(e.target.value)} placeholder="例如：继续深入推演后续情节与人物走向，保持丰富细节..." rows={2} style={{ width: '100%', background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', padding: '6px', fontSize: '12px', borderRadius: '4px', resize: 'none', lineHeight: '1.4' }} />
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', borderTop: '1px dashed var(--border)', paddingTop: '12px', marginTop: '4px' }}>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 'bold' }}>首发正常信息输入框（启动种子）:</span>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-end' }}>
+                  <textarea value={cabinSeedInput} onChange={(e) => setCabinSeedInput(e.target.value)} placeholder="在此输入第一轮发送的内容，点击发送后系统将进入静默无人值守连击模式..." rows={3} style={{ flex: 1, background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', padding: '8px', fontSize: '12px', borderRadius: '4px', resize: 'none', lineHeight: '1.4' }} />
+                  <button onClick={() => { if (!cabinSeedInput.trim()) return; autoModeRef.current = true; setAutoMode(true); setIsCabinOpen(false); send(cabinSeedInput.trim()); setCabinSeedInput(''); }} disabled={!cabinSeedInput.trim() || loading} style={{ background: 'var(--primary)', color: 'var(--text-on-accent)', border: 'none', padding: '0 18px', borderRadius: '4px', cursor: cabinSeedInput.trim() ? 'pointer' : 'not-allowed', fontSize: '12px', fontWeight: 'bold', height: '38px', whiteSpace: 'nowrap', opacity: cabinSeedInput.trim() ? 1 : 0.6, transition: 'opacity 0.2s' }}>发送</button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+        <PromptModal 
+          isOpen={isPromptOpen}
+          onClose={() => setIsPromptOpen(false)}
+          nodeId={nodeId}
+          currentPrompt={systemPrompt}
+          onSave={commitSystemPrompt}
+        />
+
+        {/* 🌟 对话详情专用独立提炼 Portal */}
+        <ExtractModal 
+          isOpen={isExtractOpen}
+          onClose={() => setIsExtractOpen(false)}
+          onExtract={doExtractRoles}
+          loading={aiLoading}
+        />
+        
+      </div>
+    </>
+  )
+}
