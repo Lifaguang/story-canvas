@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useEffect, useState } from 'react'
 import { Handle, Position, NodeProps, useReactFlow, useNodes } from 'reactflow'
-import { Folder, Ungroup } from 'lucide-react'
+import { Folder, Ungroup, Palette } from 'lucide-react'
 import { api } from '../../api'
 
 const PRESET_COLORS = [
@@ -38,8 +38,10 @@ function GroupNode({ id, data, selected }: NodeProps) {
   const allNodes = useNodes()
   const saveTimer = useRef<any>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const colorInputRef = useRef<HTMLInputElement>(null)
 
   const [localColor, setLocalColor] = useState(() => normalizeColor(data.color))
+  const [localOpacity, setLocalOpacity] = useState(() => typeof data.opacity === 'number' ? data.opacity : 0.08)
   const [isEditingTitle, setIsEditingTitle] = useState(false)
   const [titleInput, setTitleInput] = useState(data.title || '新分组')
 
@@ -48,6 +50,12 @@ function GroupNode({ id, data, selected }: NodeProps) {
   useEffect(() => {
     setLocalColor(normalizeColor(data.color))
   }, [data.color])
+
+  useEffect(() => {
+    if (typeof data.opacity === 'number') {
+      setLocalOpacity(data.opacity)
+    }
+  }, [data.opacity])
 
   useEffect(() => {
     setTitleInput(data.title || '新分组')
@@ -73,6 +81,12 @@ function GroupNode({ id, data, selected }: NodeProps) {
     setLocalColor(val)
     setNodes(nds => nds.map(n => n.id === id ? { ...n, data: { ...n.data, color: val } } : n))
     saveData({ color: val })
+  }, [id, setNodes, saveData])
+
+  const onOpacityChange = useCallback((val: number) => {
+    setLocalOpacity(val)
+    setNodes(nds => nds.map(n => n.id === id ? { ...n, data: { ...n.data, opacity: val } } : n))
+    saveData({ opacity: val })
   }, [id, setNodes, saveData])
 
   const handleTitleSubmit = useCallback(() => {
@@ -161,6 +175,7 @@ function GroupNode({ id, data, selected }: NodeProps) {
   }, [id, setNodes, getNode])
 
   const childCount = allNodes.filter(n => (n.data as any)?.group_id === id).length
+  const isCustomColor = !PRESET_COLORS.some(c => c.value.toLowerCase() === currColor.toLowerCase())
 
   const dots = [
     { c: 'tl', style: { top: -5, left: -5 } },
@@ -170,10 +185,10 @@ function GroupNode({ id, data, selected }: NodeProps) {
   ]
 
   const containerStyle = {
-    background: hexToRgba(currColor, selected ? 0.08 : 0.05),
+    background: hexToRgba(currColor, localOpacity),
     border: selected
       ? `1.5px solid ${hexToRgba(currColor, 0.85)}`
-      : `1.5px dashed ${hexToRgba(currColor, 0.4)}`,
+      : `1.5px dashed ${hexToRgba(currColor, Math.min(localOpacity + 0.25, 0.5))}`,
     boxShadow: selected
       ? `0 0 0 1px ${hexToRgba(currColor, 0.25)}, 0 8px 24px -4px rgba(0, 0, 0, 0.25)`
       : 'none',
@@ -222,13 +237,14 @@ function GroupNode({ id, data, selected }: NodeProps) {
         )}
       </div>
 
-      {/* ── 选中时悬浮工具胶囊岛（极简调色 + 一键解组） ── */}
+      {/* ── 选中时悬浮工具胶囊岛（极简调色 + 自定义颜色 + 透明度 + 一键解组） ── */}
       {selected && (
         <div
           className="group-action-island nodrag"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="group-color-palette" title="切换分组主题色">
+          {/* 预设调色盘 */}
+          <div className="group-color-palette" title="切换分组预设色">
             {PRESET_COLORS.map(c => (
               <button
                 key={c.value}
@@ -241,10 +257,51 @@ function GroupNode({ id, data, selected }: NodeProps) {
                 title={c.name}
               />
             ))}
+
+            {/* 自定义颜色拾色器 */}
+            <label
+              className={`group-color-custom-btn ${isCustomColor ? 'active' : ''}`}
+              title="自定义拾色"
+              style={{
+                borderColor: isCustomColor ? currColor : undefined,
+              }}
+            >
+              <input
+                ref={colorInputRef}
+                type="color"
+                value={currColor}
+                onChange={(e) => onColorChange(e.target.value)}
+                style={{ position: 'absolute', opacity: 0, width: 0, height: 0, pointerEvents: 'none' }}
+              />
+              <Palette
+                size={11}
+                style={{
+                  color: isCustomColor ? currColor : 'var(--text-muted)',
+                }}
+              />
+            </label>
           </div>
 
           <span className="group-island-sep" />
 
+          {/* 背景透明度调节 */}
+          <div className="group-opacity-control" title="调整背景透明度">
+            <span className="group-opacity-label">透明</span>
+            <input
+              type="range"
+              min={4}
+              max={60}
+              value={Math.round(localOpacity * 100)}
+              onChange={(e) => onOpacityChange(Number(e.target.value) / 100)}
+              className="group-opacity-slider"
+              style={{ accentColor: currColor }}
+            />
+            <span className="group-opacity-text">{Math.round(localOpacity * 100)}%</span>
+          </div>
+
+          <span className="group-island-sep" />
+
+          {/* 一键解组 */}
           <button
             className="group-island-btn"
             onClick={handleUngroup}
