@@ -41,7 +41,10 @@ export default function ContextMenu() {
     }
   }, [contextMenu, setContextMenu])
 
-  // 🌟 智能视口边缘避让与气泡居中定位
+  // 🌟 记录每次右键动作的唯一特征，确保每次右键都拥有全新 key 重新触发进场弹出动效
+  const menuKey = contextMenu ? `${contextMenu.x}_${contextMenu.y}_${contextMenu.type}` : 'closed'
+
+  // 🌟 智能视口边缘避让与气泡纵向定位
   useLayoutEffect(() => {
     if (!contextMenu) {
       setCoords(null)
@@ -50,22 +53,25 @@ export default function ContextMenu() {
     if (!ref.current) return
     const rect = ref.current.getBoundingClientRect()
     const padding = 12
-    let x = contextMenu.x - rect.width / 2
-    let y = contextMenu.y - rect.height - 12
+    let x = contextMenu.x + 4
+    let y = contextMenu.y + 4
 
-    // 顶部超界：若上方空间不足，向下翻转
-    if (y < padding) {
-      y = contextMenu.y + 12
-    }
-    // 底部超界
+    // 底部超界：向上翻转弹出
     if (y + rect.height > window.innerHeight - padding) {
-      y = window.innerHeight - rect.height - padding
+      y = contextMenu.y - rect.height - 4
     }
-    // 水平左右超界
+    // 顶部超界兜底
+    if (y < padding) {
+      y = padding
+    }
+
+    // 右侧超界：向左翻转弹出
+    if (x + rect.width > window.innerWidth - padding) {
+      x = contextMenu.x - rect.width - 4
+    }
+    // 左侧超界兜底
     if (x < padding) {
       x = padding
-    } else if (x + rect.width > window.innerWidth - padding) {
-      x = window.innerWidth - rect.width - padding
     }
 
     setCoords({ x, y })
@@ -288,10 +294,11 @@ export default function ContextMenu() {
       />
       <div
         ref={ref}
+        key={menuKey}
         className="context-menu bubble-menu"
         style={{
-          left: coords ? coords.x : contextMenu.x,
-          top: coords ? coords.y : contextMenu.y,
+          left: coords ? coords.x : contextMenu.x + 4,
+          top: coords ? coords.y : contextMenu.y + 4,
           visibility: coords ? 'visible' : 'hidden',
         }}
         onPointerDown={(e) => e.stopPropagation()}

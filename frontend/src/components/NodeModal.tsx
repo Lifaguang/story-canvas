@@ -3,7 +3,7 @@ import { useStore } from '../store'
 import { DocEditor, ChatPanel } from './SidePanel'
 import { api } from '../api'
 import { useReactFlow } from 'reactflow'
-import { FileText, MessageSquare } from 'lucide-react'
+import { FileText, MessageSquare, ClipboardList, ClipboardPaste } from 'lucide-react'
 
 export default function NodeModal() {
   const { modalNode, closeModal } = useStore()
@@ -360,41 +360,40 @@ export default function NodeModal() {
       {/* ── 极简自定义交互右键菜单 ── */}
       {menu && (
         <div
+          key={`${menu.x}_${menu.y}`}
+          className="context-menu bubble-menu"
           style={{
-            position: 'fixed', top: `${menu.y}px`, left: `${menu.x}px`,
-            backgroundColor: 'var(--surface-2)', // 👈 跟随主题
-            border: '1px solid var(--border)',
-            borderRadius: '6px', padding: '4px 0', zIndex: 10000,
-            boxShadow: '0 6px 16px var(--shadow)',
-            width: '150px', userSelect: 'none'
+            position: 'fixed',
+            top: `${Math.min(menu.y + 2, window.innerHeight - 130)}px`,
+            left: `${Math.min(menu.x + 4, window.innerWidth - 130)}px`,
+            zIndex: 10000,
           }}
-          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
         >
-          <div
+          <button
+            className="bubble-capsule-island copy"
             onClick={handleCustomCopy}
-            style={{ padding: '6px 16px', cursor: 'pointer', color: 'var(--text)', fontSize: '13px', transition: 'background 0.15s' }}
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-3)')}
-            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
           >
-            复制
-          </div>
-          <div
+            <ClipboardList size={15} />
+            <span>复制</span>
+          </button>
+          <button
+            className="bubble-capsule-island paste"
             onClick={modalNode.type === 'doc' ? handleCustomPaste : undefined}
-            style={{ padding: '6px 16px', cursor: modalNode.type === 'doc' ? 'pointer' : 'not-allowed', color: modalNode.type === 'doc' ? 'var(--text)' : 'var(--text-dim)', fontSize: '13px', transition: 'background 0.15s' }}
-            onMouseEnter={(e) => { if (modalNode.type === 'doc') e.currentTarget.style.backgroundColor = 'var(--surface-3)' }}
-            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+            disabled={modalNode.type !== 'doc'}
+            style={{ opacity: modalNode.type === 'doc' ? 1 : 0.45, cursor: modalNode.type === 'doc' ? 'pointer' : 'not-allowed' }}
           >
-            粘贴
-          </div>
+            <ClipboardPaste size={15} />
+            <span>粘贴</span>
+          </button>
           {menu.selectedText && menu.selectedText.length >= 2 && (
-            <div
+            <button
+              className="bubble-capsule-island doc"
               onClick={handleCreateChildFromMenu}
-              style={{ padding: '6px 16px', cursor: 'pointer', color: 'var(--accent)', fontSize: '13px', transition: 'background 0.15s' }}
-              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--surface-3)')}
-              onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
             >
-              <FileText size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />创建子节点
-            </div>
+              <FileText size={15} />
+              <span>创建子节点</span>
+            </button>
           )}
         </div>
       )}

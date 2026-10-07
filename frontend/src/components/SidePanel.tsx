@@ -885,19 +885,40 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
 
         {menu && createPortal(
           <div
-            className="context-menu"
+            key={`${menu.x}_${menu.y}`}
+            className="context-menu bubble-menu"
             style={{
-              position: 'fixed', top: `${menu.y}px`, left: `${menu.x}px`,
-              backgroundColor: 'var(--surface-2)', border: '1px solid var(--border)',
-              borderRadius: '6px', padding: '4px 0', zIndex: 10000,
-              boxShadow: '0 6px 16px var(--shadow)', width: '130px', userSelect: 'none'
+              position: 'fixed',
+              top: `${Math.min(menu.y + 2, window.innerHeight - 130)}px`,
+              left: `${Math.min(menu.x + 4, window.innerWidth - 130)}px`,
+              zIndex: 10000,
             }}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <div onClick={handleCustomCopy} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'pointer', color: 'var(--text)' }}><ClipboardList size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />复制</div>
-            <div onClick={menu.source === 'edit' ? handleCustomPaste : undefined} style={{ padding: '6px 16px', fontSize: '13px', cursor: menu.source === 'edit' ? 'pointer' : 'not-allowed', color: menu.source === 'edit' ? 'var(--text)' : 'var(--text-dim)' }}><ClipboardPaste size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />粘贴</div>
+            <button
+              className="bubble-capsule-island copy"
+              onClick={handleCustomCopy}
+            >
+              <ClipboardList size={15} />
+              <span>复制</span>
+            </button>
+            <button
+              className="bubble-capsule-island paste"
+              onClick={menu.source === 'edit' ? handleCustomPaste : undefined}
+              disabled={menu.source !== 'edit'}
+              style={{ opacity: menu.source === 'edit' ? 1 : 0.45, cursor: menu.source === 'edit' ? 'pointer' : 'not-allowed' }}
+            >
+              <ClipboardPaste size={15} />
+              <span>粘贴</span>
+            </button>
             {menu.selectedText && menu.selectedText.length >= 2 && (
-              <div onClick={handleCreateChildFromMenu} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'pointer', color: 'var(--accent)' }}><FileText size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />创建子节点</div>
+              <button
+                className="bubble-capsule-island doc"
+                onClick={handleCreateChildFromMenu}
+              >
+                <FileText size={15} />
+                <span>创建子节点</span>
+              </button>
             )}
           </div>,
           document.body
@@ -1621,11 +1642,39 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
         </div>
         
         {menu && createPortal(
-          <div style={{ position: 'fixed', top: `${menu.y}px`, left: `${menu.x}px`, backgroundColor: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '6px', padding: '4px 0', zIndex: 10000, boxShadow: '0 6px 16px var(--shadow)', width: '130px', userSelect: 'none' }} onPointerDown={(e) => e.stopPropagation()}>
-            <div onClick={handleCustomCopy} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'pointer', color: 'var(--text)' }}><ClipboardList size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />复制</div>
-            <div onClick={undefined} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'not-allowed', color: 'var(--text-dim)' }}><ClipboardPaste size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />粘贴</div>
+          <div
+            key={`${menu.x}_${menu.y}`}
+            className="context-menu bubble-menu"
+            style={{
+              position: 'fixed',
+              top: `${Math.min(menu.y + 2, window.innerHeight - 130)}px`,
+              left: `${Math.min(menu.x + 4, window.innerWidth - 130)}px`,
+              zIndex: 10000,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              className="bubble-capsule-island copy"
+              onClick={handleCustomCopy}
+            >
+              <ClipboardList size={15} />
+              <span>复制</span>
+            </button>
+            <button
+              className="bubble-capsule-island paste"
+              onClick={handleCustomPaste}
+            >
+              <ClipboardPaste size={15} />
+              <span>粘贴</span>
+            </button>
             {menu.selectedText && menu.selectedText.length >= 2 && (
-              <div onClick={handleCreateChildFromMenu} style={{ padding: '6px 16px', fontSize: '13px', cursor: 'pointer', color: 'var(--accent)' }}><FileText size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />创建子节点</div>
+              <button
+                className="bubble-capsule-island doc"
+                onClick={handleCreateChildFromMenu}
+              >
+                <FileText size={15} />
+                <span>创建子节点</span>
+              </button>
             )}
           </div>,
           document.body

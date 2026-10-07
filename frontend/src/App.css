@@ -1218,8 +1218,9 @@ a,
   position: fixed;
   z-index: 1000;
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column; /* 👈 1. 竖着排 */
+  align-items: flex-start;
+  gap: 6px;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -1232,11 +1233,11 @@ a,
 @keyframes islandPop {
   0% {
     opacity: 0;
-    transform: scale(0.8) translateY(8px);
+    transform: scale(0.8) translateY(6px);
   }
   65% {
     opacity: 1;
-    transform: scale(1.06) translateY(-2px);
+    transform: scale(1.05) translateY(-2px);
   }
   100% {
     opacity: 1;
@@ -1248,8 +1249,9 @@ a,
 .bubble-capsule-island {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 36px;
+  gap: 8px;
+  height: 35px;
+  min-width: 112px;
   padding: 0 14px;
   border-radius: 9999px;
   background: rgba(22, 21, 19, 0.90);
@@ -1270,12 +1272,12 @@ a,
   animation: islandPop 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* 顺序微延迟进场弹跳效果 */
+/* 竖向顺序微延迟进场弹跳效果 */
 .bubble-capsule-island:nth-child(1) { animation-delay: 0ms; }
-.bubble-capsule-island:nth-child(2) { animation-delay: 25ms; }
-.bubble-capsule-island:nth-child(3) { animation-delay: 50ms; }
-.bubble-capsule-island:nth-child(4) { animation-delay: 75ms; }
-.bubble-capsule-island:nth-child(5) { animation-delay: 100ms; }
+.bubble-capsule-island:nth-child(2) { animation-delay: 20ms; }
+.bubble-capsule-island:nth-child(3) { animation-delay: 40ms; }
+.bubble-capsule-island:nth-child(4) { animation-delay: 60ms; }
+.bubble-capsule-island:nth-child(5) { animation-delay: 80ms; }
 
 .bubble-capsule-island svg {
   width: 15px !important;
@@ -1286,11 +1288,11 @@ a,
 }
 
 .bubble-capsule-island:hover {
-  transform: translateY(-3px) scale(1.05);
+  transform: translateX(4px) scale(1.02);
 }
 
 .bubble-capsule-island:active {
-  transform: translateY(0) scale(0.96);
+  transform: translateX(1px) scale(0.97);
 }
 
 /* 各类型胶囊岛专属悬停光晕 */
@@ -1340,6 +1342,16 @@ a,
   border-color: rgba(255, 255, 255, 0.25);
   box-shadow: 0 12px 28px -2px rgba(0, 0, 0, 0.5),
               0 0 12px rgba(255, 255, 255, 0.12),
+              inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.bubble-capsule-island.copy:hover,
+.bubble-capsule-island.paste:hover {
+  background: rgba(35, 45, 60, 0.95);
+  color: #93c5fd;
+  border-color: rgba(147, 197, 253, 0.45);
+  box-shadow: 0 12px 28px -2px rgba(59, 130, 246, 0.38),
+              0 0 16px rgba(147, 197, 253, 0.25),
               inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
