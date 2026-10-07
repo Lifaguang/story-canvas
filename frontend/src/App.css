@@ -1173,7 +1173,7 @@ a,
   background: transparent;
 }
 
-/* ═══════ Context Menu ═══════ */
+/* ═══════ Context Menu & Bubble Action Island ═══════ */
 .context-menu {
   position: fixed;
   z-index: 1000;
@@ -1211,6 +1211,200 @@ a,
   background: var(--border);
   margin: 4px 0;
 }
+
+/* ═══════ 现代化独立胶囊岛气泡菜单 (Freestanding Capsule Islands) ═══════ */
+.context-menu.bubble-menu,
+.bubble-menu {
+  position: fixed;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  min-width: 0 !important;
+  user-select: none;
+  pointer-events: auto;
+}
+
+@keyframes islandPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8) translateY(8px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* 独立命令胶囊岛主体 */
+.bubble-capsule-island {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  background: rgba(22, 21, 19, 0.90);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 8px 24px -2px rgba(0, 0, 0, 0.55),
+              0 0 0 1px rgba(255, 255, 255, 0.05),
+              inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  outline: none;
+  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: islandPop 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 顺序微延迟进场弹跳效果 */
+.bubble-capsule-island:nth-child(1) { animation-delay: 0ms; }
+.bubble-capsule-island:nth-child(2) { animation-delay: 25ms; }
+.bubble-capsule-island:nth-child(3) { animation-delay: 50ms; }
+.bubble-capsule-island:nth-child(4) { animation-delay: 75ms; }
+.bubble-capsule-island:nth-child(5) { animation-delay: 100ms; }
+
+.bubble-capsule-island svg {
+  width: 15px !important;
+  height: 15px !important;
+  flex-shrink: 0;
+  stroke-width: 1.75px;
+  vertical-align: middle !important;
+}
+
+.bubble-capsule-island:hover {
+  transform: translateY(-3px) scale(1.05);
+}
+
+.bubble-capsule-island:active {
+  transform: translateY(0) scale(0.96);
+}
+
+/* 各类型胶囊岛专属悬停光晕 */
+.bubble-capsule-island.doc:hover {
+  background: rgba(30, 41, 59, 0.95);
+  color: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.45);
+  box-shadow: 0 12px 28px -2px rgba(37, 99, 235, 0.38),
+              0 0 16px rgba(96, 165, 250, 0.25),
+              inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.bubble-capsule-island.chat:hover {
+  background: rgba(46, 26, 71, 0.95);
+  color: #c084fc;
+  border-color: rgba(192, 132, 252, 0.45);
+  box-shadow: 0 12px 28px -2px rgba(147, 51, 234, 0.38),
+              0 0 16px rgba(192, 132, 252, 0.25),
+              inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.bubble-capsule-island.group:hover {
+  background: rgba(53, 38, 15, 0.95);
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+  box-shadow: 0 12px 28px -2px rgba(217, 119, 6, 0.38),
+              0 0 16px rgba(251, 191, 36, 0.25),
+              inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.bubble-capsule-island.image:hover,
+.bubble-capsule-island.save:hover {
+  background: rgba(16, 44, 34, 0.95);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.45);
+  box-shadow: 0 12px 28px -2px rgba(5, 150, 105, 0.38),
+              0 0 16px rgba(52, 211, 153, 0.25),
+              inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.bubble-capsule-island.upload:hover,
+.bubble-capsule-island.open:hover,
+.bubble-capsule-island.rename:hover,
+.bubble-capsule-island.export:hover {
+  background: rgba(38, 38, 42, 0.95);
+  color: #f3f4f6;
+  border-color: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 12px 28px -2px rgba(0, 0, 0, 0.5),
+              0 0 12px rgba(255, 255, 255, 0.12),
+              inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.bubble-capsule-island.danger {
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.25);
+}
+
+.bubble-capsule-island.danger:hover {
+  background: rgba(69, 26, 26, 0.95);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.55);
+  box-shadow: 0 12px 28px -2px rgba(220, 38, 38, 0.4),
+              0 0 16px rgba(248, 113, 113, 0.3),
+              inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* 亮色模式胶囊岛适配 */
+[data-theme="light"] .bubble-capsule-island {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 6px 20px -2px rgba(0, 0, 0, 0.12),
+              0 0 0 1px rgba(0, 0, 0, 0.03),
+              inset 0 1px 0 rgba(255, 255, 255, 1);
+  color: var(--text);
+}
+
+[data-theme="light"] .bubble-capsule-island:hover {
+  box-shadow: 0 10px 24px -2px rgba(0, 0, 0, 0.18),
+              inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+/* 暖色模式胶囊岛适配 */
+[data-theme="warm"] .bubble-capsule-island {
+  background: rgba(248, 244, 236, 0.94);
+  border: 1px solid rgba(140, 110, 80, 0.18);
+  box-shadow: 0 6px 20px -2px rgba(60, 45, 30, 0.14),
+              0 0 0 1px rgba(140, 110, 80, 0.06),
+              inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  color: var(--text);
+}
+
+/* 兼容保留 */
+.bubble-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  outline: none;
+}
+.bubble-item svg { flex-shrink: 0; stroke-width: 1.75px; }
+.bubble-item:hover { background: var(--hover-bg); transform: translateY(-1px); }
+.bubble-item.danger { color: var(--danger-light); }
+.bubble-item.danger:hover { background: rgba(239, 68, 68, 0.15); color: #f87171; }
 
 /* ═══════ Modal ═══════ */
 .modal-backdrop {

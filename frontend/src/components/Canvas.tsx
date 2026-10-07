@@ -1554,10 +1554,16 @@ export default function Canvas() {
       )}
 
       {edgeDropMenu && (
-        <div className="context-menu" style={{ left: edgeDropMenu.x, top: edgeDropMenu.y, zIndex: 100 }}>
-          <button className="context-item" onClick={() => handleEdgeDropCreate('document')}><FileText size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />新建文档</button>
-          <button className="context-item" onClick={() => edgeDropFileRef.current?.click()}><Upload size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />上传文档</button>
-          <button className="context-item" onClick={() => handleEdgeDropCreate('chat')}><MessageSquare size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />新建对话</button>
+        <div className="context-menu bubble-menu" style={{ left: edgeDropMenu.x, top: edgeDropMenu.y, zIndex: 100 }}>
+          <button className="bubble-capsule-island doc" onClick={() => handleEdgeDropCreate('document')}>
+            <FileText size={15} /><span>新建文档</span>
+          </button>
+          <button className="bubble-capsule-island chat" onClick={() => handleEdgeDropCreate('chat')}>
+            <MessageSquare size={15} /><span>新建对话</span>
+          </button>
+          <button className="bubble-capsule-island upload" onClick={() => edgeDropFileRef.current?.click()}>
+            <Upload size={15} /><span>上传文档</span>
+          </button>
         </div>
       )}
       <input ref={edgeDropFileRef} type="file" accept=".txt,.md,.text" style={{ display: 'none' }} onChange={handleEdgeDropUpload} />

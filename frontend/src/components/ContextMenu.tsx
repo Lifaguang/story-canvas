@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReactFlow } from 'reactflow'
-import { Download, FileText, Upload, MessageSquare, ImageIcon, FolderOpen, Save, Pencil } from 'lucide-react'
+import { Download, FileText, Upload, MessageSquare, ImageIcon, FolderOpen, Save, Pencil, Trash2, ExternalLink } from 'lucide-react'
 import { useStore } from '../store'
 import { api } from '../api'
 import { canvasHistoryApi } from './Canvas'
@@ -13,7 +13,9 @@ export default function ContextMenu() {
   const ref = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const uploadPosRef = useRef<{ x: number; y: number } | null>(null)
+  const [coords, setCoords] = useState<{ x: number; y: number } | null>(null)
 
+  // 点击外部关闭
   useEffect(() => {
     const close = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as HTMLElement)) {
@@ -23,6 +25,51 @@ export default function ContextMenu() {
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
   }, [setContextMenu])
+
+  // Esc 键快速关闭 & 窗口变化自动关闭
+  useEffect(() => {
+    if (!contextMenu) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null)
+    }
+    const handleResize = () => setContextMenu(null)
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('resize', handleResize)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('resize', handleResize)
+    }
+  }, [contextMenu, setContextMenu])
+
+  // 🌟 智能视口边缘避让与气泡居中定位
+  useLayoutEffect(() => {
+    if (!contextMenu) {
+      setCoords(null)
+      return
+    }
+    if (!ref.current) return
+    const rect = ref.current.getBoundingClientRect()
+    const padding = 12
+    let x = contextMenu.x - rect.width / 2
+    let y = contextMenu.y - rect.height - 12
+
+    // 顶部超界：若上方空间不足，向下翻转
+    if (y < padding) {
+      y = contextMenu.y + 12
+    }
+    // 底部超界
+    if (y + rect.height > window.innerHeight - padding) {
+      y = window.innerHeight - rect.height - padding
+    }
+    // 水平左右超界
+    if (x < padding) {
+      x = padding
+    } else if (x + rect.width > window.innerWidth - padding) {
+      x = window.innerWidth - rect.width - padding
+    }
+
+    setCoords({ x, y })
+  }, [contextMenu])
 
   // 🌟 新建节点：0ms UI先行闪现
   const createNode = useCallback((type: string) => {
@@ -241,77 +288,119 @@ export default function ContextMenu() {
       />
       <div
         ref={ref}
-        className="context-menu"
-        style={{ left: contextMenu.x, top: contextMenu.y }}
+        className="context-menu bubble-menu"
+        style={{
+          left: coords ? coords.x : contextMenu.x,
+          top: coords ? coords.y : contextMenu.y,
+          visibility: coords ? 'visible' : 'hidden',
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
       >
         {contextMenu.type === 'pane' && (
           <>
-            <button className="context-item" onClick={() => createNode('document')}><FileText size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />新建文档</button>
-            <button className="context-item" onClick={startUpload}><Upload size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />上传文档</button>
-            <button className="context-item" onClick={() => createNode('chat')}><MessageSquare size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />新建对话</button>
-            <button className="context-item" onClick={() => createNode('image')}><ImageIcon size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />上传图片</button>
-            <button className="context-item" onClick={() => createNode('group')}><FolderOpen size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />新建分组</button>
+            <button className="bubble-capsule-island doc" onClick={() => createNode('document')}>
+              <FileText size={15} />
+              <span>新建文档</span>
+            </button>
+            <button className="bubble-capsule-island chat" onClick={() => createNode('chat')}>
+              <MessageSquare size={15} />
+              <span>新建对话</span>
+            </button>
+            <button className="bubble-capsule-island group" onClick={() => createNode('group')}>
+              <FolderOpen size={15} />
+              <span>新建分组</span>
+            </button>
+            <button className="bubble-capsule-island upload" onClick={startUpload}>
+              <Upload size={15} />
+              <span>上传文档</span>
+            </button>
+            <button className="bubble-capsule-island image" onClick={() => createNode('image')}>
+              <ImageIcon size={15} />
+              <span>上传图片</span>
+            </button>
           </>
         )}
 
         {contextMenu.type === 'node' && (
           <>
             {!isGroup && contextMenu.nodeType !== 'image' && (
-              <button className="context-item" onClick={() => {
+              <button
+                className="bubble-capsule-island open"
+                onClick={() => {
                   setContextMenu(null)
                   openPanel(contextMenu.nodeType === 'chat' ? 'chat' : 'doc', contextMenu.nodeId!)
-            }}>打开</button>
-
+                }}
+              >
+                <ExternalLink size={15} />
+                <span>打开详情</span>
+              </button>
             )}
 
             {contextMenu.nodeType === 'image' && (
               <>
-                {/* 🌟 新增：重命名按钮 */}
-                <button className="context-item" onClick={handleRenameImage}>
-                  <Pencil size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />重命名
+                <button className="bubble-capsule-island rename" onClick={handleRenameImage}>
+                  <Pencil size={15} />
+                  <span>重命名</span>
                 </button>
-
-                <button className="context-item" onClick={async () => {
-                  const nid = contextMenu.nodeId
-                  setContextMenu(null)
-                  const node = getNodes().find(n => n.id === nid)
-                  if (!node) return
-                  const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
-                  if (!parsedData.base64) { alert('请先上传图片'); return }
-                  
-                  const a = document.createElement('a')
-                  a.href = parsedData.base64
-                  a.download = `${parsedData.title || node.data?.title || 'download'}.png`
-                  a.click()
-                }}><Save size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />保存图片</button>
+                <button
+                  className="bubble-capsule-island save"
+                  onClick={async () => {
+                    const nid = contextMenu.nodeId
+                    setContextMenu(null)
+                    const node = getNodes().find(n => n.id === nid)
+                    if (!node) return
+                    const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
+                    if (!parsedData.base64) { alert('请先上传图片'); return }
+                    
+                    const a = document.createElement('a')
+                    a.href = parsedData.base64
+                    a.download = `${parsedData.title || node.data?.title || 'download'}.png`
+                    a.click()
+                  }}
+                >
+                  <Save size={15} />
+                  <span>保存图片</span>
+                </button>
               </>
             )}
 
-            <button className="context-item danger" onClick={deleteNode}>删除</button>
+            <button className="bubble-capsule-island danger" onClick={deleteNode}>
+              <Trash2 size={15} />
+              <span>删除</span>
+            </button>
           </>
         )}
 
         {contextMenu.type === 'boxSelect' && (
           <>
-            <button className="context-item" onClick={handleGroup}><FolderOpen size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />打组</button>
-            <button className="context-item" onClick={async () => {
-              const ids = contextMenu.boxNodeIds || []
-              if (ids.length === 0) return
-              setContextMenu(null)
-              const allNodes = getNodes()
-              const allEdges = (await api.getCanvas()).edges
-              const data = await collectExportData(ids, allNodes, allEdges)
-              downloadExportJSON(data)
-            }}>
-              <Download size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
-              导出选中内容 ({contextMenu.boxNodeIds?.length || 0}个节点)
+            <button className="bubble-capsule-island group" onClick={handleGroup}>
+              <FolderOpen size={15} />
+              <span>组合为组</span>
+            </button>
+            <button
+              className="bubble-capsule-island export"
+              onClick={async () => {
+                const ids = contextMenu.boxNodeIds || []
+                if (ids.length === 0) return
+                setContextMenu(null)
+                const allNodes = getNodes()
+                const allEdges = (await api.getCanvas()).edges
+                const data = await collectExportData(ids, allNodes, allEdges)
+                downloadExportJSON(data)
+              }}
+            >
+              <Download size={15} />
+              <span>导出选中 ({contextMenu.boxNodeIds?.length || 0})</span>
             </button>
           </>
         )}
 
         {contextMenu.type === 'groupSelect' && (
           <>
-            <button className="context-item" onClick={handleUngroup}><FolderOpen size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />解组</button>
+            <button className="bubble-capsule-island group" onClick={handleUngroup}>
+              <FolderOpen size={15} />
+              <span>解除分组</span>
+            </button>
           </>
         )}
       </div>
