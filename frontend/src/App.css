@@ -764,6 +764,15 @@ a,
   position: relative;
   overflow: hidden;
 }
+.canvas-wrap.mode-pan .react-flow__pane {
+  cursor: grab;
+}
+.canvas-wrap.mode-pan .react-flow__pane:active {
+  cursor: grabbing;
+}
+.canvas-wrap.mode-select .react-flow__pane {
+  cursor: default;
+}
 
 /* ═══════ Divider ═══════ */
 .divider {

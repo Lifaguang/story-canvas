@@ -64,6 +64,9 @@ export default function Canvas() {
   const edgesRef = useRef<Edge[]>([])
 
   const [boxRender, setBoxRender] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const rightDragOccurred = useRef(false)
+  const spacePressed = useRef(false)
   const [previewLines, setPreviewLines] = useState<{ x1: number; y1: number }[]>([])
   const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null)
   const outputDragging = useRef(false)
@@ -73,6 +76,26 @@ export default function Canvas() {
   const [edgeDropMenu, setEdgeDropMenu] = useState<{ x: number; y: number; targetNodeId: string } | null>(null)
   const edgeDropFileRef = useRef<HTMLInputElement>(null)
   const [currentViewport, setCurrentViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement
+      if (e.code === 'Space' && target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA' && !target.isContentEditable) {
+        spacePressed.current = true
+      }
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        spacePressed.current = false
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+    }
+  }, [])
 
   const historyStack = useRef<{ nodes: Node[], edges: Edge[], contentSnapshots?: Record<string, { type: string; docContent?: string; docHtml?: string; convMessages?: string; convSystemPrompt?: string; convProviderId?: string; base64?: string }> }[]>([])
   const preDragState = useRef<{ nodes: Node[], edges: Edge[] } | null>(null)
@@ -579,57 +602,136 @@ export default function Canvas() {
   }, [])
 
   useEffect(() => {
-    const dragState = { startX: 0, startY: 0, active: false, isPaneLeftDrag: false }
+    const dragState = {
+      startX: 0,
+      startY: 0,
+      button: 0,
+      active: false,
+      isPaneDrag: false,
+    }
 
     const onDown = (e: MouseEvent) => {
+      const currentMode = useStore.getState().mode
+
       if (e.button === 2) {
         rightClickStart.current = { x: e.clientX, y: e.clientY }
+        rightDragOccurred.current = false
+      }
+
+      // 仅处理鼠标左键 (0) 与鼠标右键 (2)
+      if (e.button !== 0 && e.button !== 2) return
+
+      const target = e.target as HTMLElement
+      if (!target.closest('.canvas-wrap')) return
+
+      // 若点击在节点、连线端点、边线、小地图、连接球、浮动岛、右键菜单等交互元素上，不触发框选
+      if (
+        target.closest('.react-flow__node') ||    
+        target.closest('.react-flow__handle') ||  
+        target.closest('.react-flow__edge') ||    
+        target.closest('.react-flow__minimap') || 
+        target.closest('.box-output-dot') ||
+        target.closest('.selection-popup') ||
+        target.closest('.group-action-island') ||
+        target.closest('.bubble-capsule-island') ||
+        target.closest('.context-menu') ||
+        target.closest('.edge-menu')
+      ) {
+        dragState.isPaneDrag = false
         return
       }
 
-      if (e.button === 0) { 
-        const target = e.target as HTMLElement
-        if (!target.closest('.canvas-wrap')) return
-        
-        if (
-          target.closest('.react-flow__node') ||    
-          target.closest('.react-flow__handle') ||  
-          target.closest('.react-flow__edge') ||    
-          target.closest('.react-flow__minimap') || 
-          target.closest('.box-output-dot')         
-        ) {
-          dragState.isPaneLeftDrag = false
-          return
-        }
-
-        dragState.startX = e.clientX
-        dragState.startY = e.clientY
-        dragState.isPaneLeftDrag = true
-        dragState.active = false
+      // 平移模式或按住空格键时，左键用于画布平移，不触发框选
+      if (e.button === 0 && (currentMode === 'pan' || spacePressed.current)) {
+        dragState.isPaneDrag = false
+        return
       }
+
+      // 如果右键点击已有的框选区域内部，保留给框选右键菜单处理，不重新开始框选
+      if (e.button === 2) {
+        const bs = useStore.getState().boxSelection
+        if (bs && bs.nodeIds.length > 0) {
+          const selectedNodes = nodesRef.current.filter(n => bs.nodeIds.includes(n.id))
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+          selectedNodes.forEach(n => {
+            const b = getNodeBounds(n, nodesRef.current, latestPositionsRef.current)
+            minX = Math.min(minX, b.x)
+            minY = Math.min(minY, b.y)
+            maxX = Math.max(maxX, b.x + b.width)
+            maxY = Math.max(maxY, b.y + b.height)
+          })
+          if (minX !== Infinity) {
+            const flowClickPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+            const pad = 16
+            if (
+              flowClickPos.x >= minX - pad && flowClickPos.x <= maxX + pad &&
+              flowClickPos.y >= minY - pad && flowClickPos.y <= maxY + pad
+            ) {
+              dragState.isPaneDrag = false
+              return
+            }
+          }
+        }
+      }
+
+      dragState.startX = e.clientX
+      dragState.startY = e.clientY
+      dragState.button = e.button
+      dragState.isPaneDrag = true
+      dragState.active = false
     }
 
     const onMoveHandler = (e: MouseEvent) => {
-      if ((e.buttons & 1) && dragState.isPaneLeftDrag) {
-        const dx = e.clientX - dragState.startX
-        const dy = e.clientY - dragState.startY
-        if (!dragState.active && Math.hypot(dx, dy) > 5) {
-          dragState.active = true 
-        }
+      if (!dragState.isPaneDrag) return
+
+      const isButtonHeld = dragState.button === 2 ? ((e.buttons & 2) !== 0) : ((e.buttons & 1) !== 0)
+      if (!isButtonHeld) {
         if (dragState.active) {
-          setBoxRender({
-            x: Math.min(dragState.startX, e.clientX),
-            y: Math.min(dragState.startY, e.clientY),
-            w: Math.abs(e.clientX - dragState.startX),
-            h: Math.abs(e.clientY - dragState.startY),
-          })
+          setBoxRender(null)
         }
+        dragState.isPaneDrag = false
+        dragState.active = false
+        return
+      }
+
+      const dx = e.clientX - dragState.startX
+      const dy = e.clientY - dragState.startY
+
+      if (!dragState.active && Math.hypot(dx, dy) > 5) {
+        dragState.active = true
+        if (dragState.button === 2) {
+          rightDragOccurred.current = true
+        }
+        setContextMenu(null)
+        useStore.getState().closeEdgeMenu()
+      }
+
+      if (dragState.active) {
+        const wrap = containerRef.current || document.querySelector('.canvas-wrap')
+        const rect = wrap?.getBoundingClientRect() || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
+
+        // 精确减去容器视口偏移（顶部导航栏、侧边栏等），保证虚线框起点与鼠标点击点 100% 像素级对齐，彻底消除漂移感
+        const startLocalX = dragState.startX - rect.left
+        const startLocalY = dragState.startY - rect.top
+        const currLocalX = e.clientX - rect.left
+        const currLocalY = e.clientY - rect.top
+
+        setBoxRender({
+          x: Math.min(startLocalX, currLocalX),
+          y: Math.min(startLocalY, currLocalY),
+          w: Math.abs(currLocalX - startLocalX),
+          h: Math.abs(currLocalY - startLocalY),
+        })
       }
     }
 
     const onUp = (e: MouseEvent) => {
-      if (e.button === 0 && dragState.isPaneLeftDrag) {
+      if (dragState.isPaneDrag && e.button === dragState.button) {
         if (dragState.active) {
+          if (dragState.button === 2) {
+            rightDragOccurred.current = true
+          }
+
           const flowStart = screenToFlowPosition({
             x: Math.min(dragState.startX, e.clientX),
             y: Math.min(dragState.startY, e.clientY),
@@ -660,12 +762,14 @@ export default function Canvas() {
               } else {
                 setBoxSelection(null)
               }
-              
             }, 10)
+          } else {
+            setNodes(nds => nds.map(n => ({ ...n, selected: false })))
+            setBoxSelection(null)
           }
           setBoxRender(null)
         }
-        dragState.isPaneLeftDrag = false
+        dragState.isPaneDrag = false
         dragState.active = false
       }
     }
@@ -678,16 +782,22 @@ export default function Canvas() {
       document.removeEventListener('mousemove', onMoveHandler)
       document.removeEventListener('mouseup', onUp)
     }
-  }, [screenToFlowPosition, setBoxSelection, setNodes])
+  }, [screenToFlowPosition, setBoxSelection, setNodes, setContextMenu])
 
   const onPaneContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
     
+    // 如果刚刚发生了右键框选拖拽，阻止弹出右键菜单
+    if (rightDragOccurred.current) {
+      rightDragOccurred.current = false
+      return
+    }
+
     if (rightClickStart.current) {
       const dx = e.clientX - rightClickStart.current.x
       const dy = e.clientY - rightClickStart.current.y
-      // 🌟 修复：放宽容差至 35，防止稍微手抖就导致空白处右键菜单出不来
-      if (Math.hypot(dx, dy) > 35) {
+      // 容差值：移动超过 8px 说明是框选拖拽意图，不弹出菜单
+      if (Math.hypot(dx, dy) > 8) {
         rightClickStart.current = null
         return 
       }
@@ -1395,7 +1505,7 @@ export default function Canvas() {
   }, [boxSelection, nodes, currentViewport])
 
   return (
-    <div className="canvas-wrap">
+    <div className={`canvas-wrap mode-${mode}`} ref={containerRef}>
       <ReactFlow
         nodes={displayNodes}
         edges={edges}
@@ -1423,7 +1533,7 @@ export default function Canvas() {
         onEdgeContextMenu={onEdgeContextMenu}
         nodeTypes={nodeTypes}
         selectionOnDrag={false} 
-        panOnDrag={[1, 2]} 
+        panOnDrag={mode === 'pan' ? [0, 1] : [1]} 
         deleteKeyCode={null}
         zoomOnDoubleClick={false} 
         minZoom={0.05} 
