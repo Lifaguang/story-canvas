@@ -92,7 +92,9 @@ func (h *RouterHandler) registerRoutes() {
 	m.HandleFunc("POST /api/providers", h.handleCreateProvider)
 	m.HandleFunc("PUT /api/providers/{id}", h.handleUpdateProvider)
 	m.HandleFunc("DELETE /api/providers/{id}", h.handleDeleteProvider)
+	m.HandleFunc("POST /api/providers/test", h.handleTestProvider)
 	m.HandleFunc("POST /api/providers/{id}/test", h.handleTestProvider)
+	m.HandleFunc("POST /api/providers/models", h.handleGetModels)
 	m.HandleFunc("GET /api/providers/{id}/models", h.handleGetModels)
 
 	// 设置
@@ -1068,7 +1070,21 @@ func (h *RouterHandler) handleCreateProvider(w http.ResponseWriter, r *http.Requ
 		jsonErr(w, err.Error(), 400)
 		return
 	}
-	p.ID = uuid.New().String()
+	if p.ID == "" {
+		p.ID = uuid.New().String()
+	}
+
+	// 保证默认模型的唯一性；若系统中尚无任何 Provider，第一条强制自动设为默认
+	if p.IsDefault {
+		_, _ = database.ExecWrite(database.GlobalDB, "UPDATE api_providers SET is_default=0")
+	} else {
+		var count int
+		_ = database.GlobalDB.QueryRow("SELECT COUNT(*) FROM api_providers").Scan(&count)
+		if count == 0 {
+			p.IsDefault = true
+		}
+	}
+
 	_, err := database.ExecWrite(database.GlobalDB, "INSERT INTO api_providers (id, name, type, base_url, api_key, model, is_default) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		p.ID, p.Name, p.Type, p.BaseURL, p.APIKey, p.Model, p.IsDefault)
 	if err != nil {
@@ -1080,10 +1096,45 @@ func (h *RouterHandler) handleCreateProvider(w http.ResponseWriter, r *http.Requ
 
 func (h *RouterHandler) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var p models.APIProvider
-	_ = json.NewDecoder(r.Body).Decode(&p)
-	_, err := database.ExecWrite(database.GlobalDB, "UPDATE api_providers SET name=?, type=?, base_url=?, api_key=?, model=?, is_default=? WHERE id=?",
-		p.Name, p.Type, p.BaseURL, p.APIKey, p.Model, p.IsDefault, id)
+	existing, err := database.GetProviderByID(id)
+	if err != nil {
+		jsonErr(w, "未找到 Provider", 404)
+		return
+	}
+
+	var raw map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	// 安全增量合并，绝不因为缺省字段而清空原配置
+	if v, ok := raw["name"].(string); ok && strings.TrimSpace(v) != "" {
+		existing.Name = v
+	}
+	if v, ok := raw["type"].(string); ok && strings.TrimSpace(v) != "" {
+		existing.Type = v
+	}
+	if v, ok := raw["base_url"].(string); ok && strings.TrimSpace(v) != "" {
+		existing.BaseURL = v
+	}
+	if v, ok := raw["api_key"].(string); ok {
+		existing.APIKey = v
+	}
+	if v, ok := raw["model"].(string); ok {
+		existing.Model = v
+	}
+	if v, ok := raw["is_default"].(bool); ok {
+		existing.IsDefault = v
+	}
+
+	// 设为默认时，将其他所有 Provider 的 is_default 清零
+	if existing.IsDefault {
+		_, _ = database.ExecWrite(database.GlobalDB, "UPDATE api_providers SET is_default=0 WHERE id != ?", id)
+	}
+
+	_, err = database.ExecWrite(database.GlobalDB, "UPDATE api_providers SET name=?, type=?, base_url=?, api_key=?, model=?, is_default=? WHERE id=?",
+		existing.Name, existing.Type, existing.BaseURL, existing.APIKey, existing.Model, existing.IsDefault, id)
 	if err != nil {
 		jsonErr(w, err.Error(), 500)
 		return
@@ -1098,45 +1149,143 @@ func (h *RouterHandler) handleDeleteProvider(w http.ResponseWriter, r *http.Requ
 		jsonErr(w, err.Error(), 500)
 		return
 	}
+
+	// 若删除的是默认配置，自动将剩余的第一个设为默认
+	var defCount int
+	_ = database.GlobalDB.QueryRow("SELECT COUNT(*) FROM api_providers WHERE is_default=1").Scan(&defCount)
+	if defCount == 0 {
+		_, _ = database.ExecWrite(database.GlobalDB, "UPDATE api_providers SET is_default=1 WHERE id IN (SELECT id FROM api_providers LIMIT 1)")
+	}
+
 	jsonOK(w, map[string]string{"status": "ok"})
 }
 
 func (h *RouterHandler) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	prov, err := database.GetProviderByID(id)
-	if err != nil {
-		jsonErr(w, "未找到 Provider", 404)
-		return
-	}
-	testMsg := []ai.LLMMessage{{Role: "user", Content: "hi"}}
-	_, err = ai.CallLLM(prov, testMsg)
-	if err != nil {
-		jsonErr(w, "连接测试失败: "+err.Error(), 500)
-		return
-	}
-	jsonOK(w, map[string]string{"status": "ok", "message": "连接成功"})
-}
+	var prov models.APIProvider
 
-func (h *RouterHandler) handleGetModels(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	prov, err := database.GetProviderByID(id)
-	if err != nil {
-		jsonErr(w, "未找到 Provider", 404)
-		return
+	if id != "" {
+		p, err := database.GetProviderByID(id)
+		if err != nil {
+			jsonOK(w, map[string]any{"ok": false, "error": "未找到 Provider 配置: " + err.Error()})
+			return
+		}
+		prov = *p
+	} else {
+		// 支持未保存时直接传参测试
+		if err := json.NewDecoder(r.Body).Decode(&prov); err != nil {
+			jsonOK(w, map[string]any{"ok": false, "error": "请求参数无效: " + err.Error()})
+			return
+		}
 	}
 
+	if strings.TrimSpace(prov.BaseURL) == "" {
+		jsonOK(w, map[string]any{"ok": false, "error": "请先填写 API 地址"})
+		return
+	}
+
+	// 1. 验证接口连通性（探测 /models）
 	client := &http.Client{Timeout: 10 * time.Second}
-	req, _ := http.NewRequest("GET", strings.TrimRight(prov.BaseURL, "/")+"/models", nil)
+	req, err := http.NewRequest("GET", strings.TrimRight(prov.BaseURL, "/")+"/models", nil)
+	if err != nil {
+		jsonOK(w, map[string]any{"ok": false, "error": "无效的 API 地址: " + err.Error()})
+		return
+	}
 	if prov.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+prov.APIKey)
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		jsonErr(w, err.Error(), 500)
+		jsonOK(w, map[string]any{"ok": false, "error": "网络连接失败: " + err.Error()})
 		return
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		jsonOK(w, map[string]any{"ok": false, "error": fmt.Sprintf("鉴权失败 (HTTP %d)，请检查 API Key 是否正确", resp.StatusCode)})
+		return
+	}
+
+	// 2. 若填写了模型名称，进一步验证对话生成可用性
+	if strings.TrimSpace(prov.Model) != "" {
+		testMsg := []ai.LLMMessage{{Role: "user", Content: "hi"}}
+		_, err = ai.CallLLMFastFail(&prov, testMsg)
+		if err != nil {
+			jsonOK(w, map[string]any{"ok": false, "error": "模型对话测试失败: " + err.Error()})
+			return
+		}
+	}
+
+	// 明确返回 ok: true, status: "ok"，杜绝前端判断失误
+	jsonOK(w, map[string]any{
+		"ok":      true,
+		"status":  "ok",
+		"message": "连接测试成功",
+	})
+}
+
+func (h *RouterHandler) handleGetModels(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var baseURL, apiKey string
+
+	if id != "" {
+		prov, err := database.GetProviderByID(id)
+		if err == nil {
+			baseURL = prov.BaseURL
+			apiKey = prov.APIKey
+		}
+	}
+
+	// 支持 POST /api/providers/models 传 JSON
+	if baseURL == "" && r.Method == http.MethodPost {
+		var reqBody struct {
+			BaseURL string `json:"base_url"`
+			APIKey  string `json:"api_key"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		baseURL = reqBody.BaseURL
+		apiKey = reqBody.APIKey
+	}
+
+	// 支持 GET query params
+	if baseURL == "" {
+		baseURL = r.URL.Query().Get("base_url")
+		apiKey = r.URL.Query().Get("api_key")
+	}
+
+	if strings.TrimSpace(baseURL) == "" {
+		jsonErr(w, "请先填写 API 地址", 400)
+		return
+	}
+
+	client := &http.Client{Timeout: 12 * time.Second}
+	req, err := http.NewRequest("GET", strings.TrimRight(baseURL, "/")+"/models", nil)
+	if err != nil {
+		jsonErr(w, "无效的 API 地址: "+err.Error(), 400)
+		return
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		jsonErr(w, "连接模型服务失败: "+err.Error(), 500)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		jsonErr(w, fmt.Sprintf("鉴权失败 (HTTP %d)，请检查 API Key 是否正确", resp.StatusCode), resp.StatusCode)
+		return
+	}
+
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(resp.Body)
+		jsonErr(w, fmt.Sprintf("服务返回异常 (%d): %s", resp.StatusCode, string(b)), resp.StatusCode)
+		return
+	}
 
 	var result struct {
 		Data []struct {
@@ -1144,13 +1293,15 @@ func (h *RouterHandler) handleGetModels(w http.ResponseWriter, r *http.Request) 
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		jsonErr(w, err.Error(), 500)
+		jsonErr(w, "解析模型列表失败: "+err.Error(), 500)
 		return
 	}
 
 	list := make([]string, 0)
 	for _, m := range result.Data {
-		list = append(list, m.ID)
+		if strings.TrimSpace(m.ID) != "" {
+			list = append(list, m.ID)
+		}
 	}
 	jsonOK(w, list)
 }

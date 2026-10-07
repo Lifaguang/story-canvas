@@ -174,13 +174,54 @@ export const api = {
   deleteProvider: (id: string) =>
     req<{ ok: true }>(`/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  testProvider: (id: string) =>
-    req<{ ok: boolean; error: string }>(`/providers/${encodeURIComponent(id)}/test`, {
+  testProvider: (
+    data:
+      | string
+      | {
+          id?: string
+          name?: string
+          type?: string
+          base_url?: string
+          api_key?: string
+          model?: string
+        }
+  ) => {
+    if (typeof data === 'string') {
+      return req<{ ok: boolean; status?: string; message?: string; error?: string }>(
+        `/providers/${encodeURIComponent(data)}/test`,
+        { method: 'POST' }
+      )
+    }
+    const path = data.id ? `/providers/${encodeURIComponent(data.id)}/test` : '/providers/test'
+    return req<{ ok: boolean; status?: string; message?: string; error?: string }>(path, {
       method: 'POST',
-    }),
+      body: data,
+    })
+  },
 
-  getModels: (id: string) =>
-    req<string[]>(`/providers/${encodeURIComponent(id)}/models`),
+  getModels: (
+    params:
+      | string
+      | {
+          id?: string
+          base_url?: string
+          api_key?: string
+        }
+  ) => {
+    if (typeof params === 'string') {
+      return req<string[]>(`/providers/${encodeURIComponent(params)}/models`)
+    }
+    if (params.base_url) {
+      return req<string[]>('/providers/models', {
+        method: 'POST',
+        body: { base_url: params.base_url, api_key: params.api_key || '' },
+      })
+    }
+    if (params.id) {
+      return req<string[]>(`/providers/${encodeURIComponent(params.id)}/models`)
+    }
+    return Promise.resolve([] as string[])
+  },
 
   search: (q: string) =>
     req<SearchResultData[]>(`/search?q=${encodeURIComponent(q)}`),

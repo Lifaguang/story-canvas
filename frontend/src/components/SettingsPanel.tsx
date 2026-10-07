@@ -12,6 +12,8 @@ export default function SettingsPanel() {
   const [form, setForm] = useState({ name: '', type: 'local' as 'local' | 'cloud', base_url: '', api_key: '', model: '' })
   const [testResult, setTestResult] = useState<{ ok: boolean; error: string } | null>(null)
   const [models, setModels] = useState<string[]>([])
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [testingConn, setTestingConn] = useState(false)
 
   const [maxNodes, setMaxNodes] = useState<number>(30)
   // 👇 新增：撤销滑块本地状态
@@ -46,27 +48,76 @@ export default function SettingsPanel() {
 
   const testConn = async () => {
     if (!editing) return
-    let pid = editing.id
-    if (!pid) {
-      pid = `provider-${Date.now()}`
-      await api.createProvider({ ...form, id: pid, is_default: false })
-      loadProviders()
-      setEditing({ ...editing, id: pid })
-    } else {
-      await api.updateProvider(pid, form)
+    if (!form.base_url.trim()) {
+      setTestResult({ ok: false, error: '请先填写 API 地址' })
+      return
     }
-    const res = await api.testProvider(pid)
-    setTestResult(res)
+    setTestingConn(true)
+    setTestResult(null)
+    try {
+      const res = await api.testProvider({
+        id: editing.id || undefined,
+        name: form.name,
+        type: form.type,
+        base_url: form.base_url.trim(),
+        api_key: form.api_key.trim(),
+        model: form.model.trim(),
+      })
+      const isOk = res.ok === true || res.status === 'ok'
+      setTestResult({
+        ok: isOk,
+        error: isOk ? (res.message || '连接成功') : (res.error || res.message || '连接失败'),
+      })
+    } catch (err: any) {
+      setTestResult({
+        ok: false,
+        error: err.message || '连接测试请求失败',
+      })
+    } finally {
+      setTestingConn(false)
+    }
   }
 
   const fetchModelsList = async () => {
-    if (!editing?.id) return
-    const m = await api.getModels(editing.id)
-    setModels(m || [])
+    if (!form.base_url.trim()) {
+      setTestResult({ ok: false, error: '请先填写 API 地址' })
+      return
+    }
+    setFetchingModels(true)
+    setTestResult(null)
+    try {
+      const m = await api.getModels({
+        id: editing?.id || undefined,
+        base_url: form.base_url.trim(),
+        api_key: form.api_key.trim(),
+      })
+      const list = m || []
+      setModels(list)
+      if (list.length === 0) {
+        setTestResult({ ok: false, error: '未获取到任何可用模型，请检查服务是否支持 /models 接口' })
+      } else {
+        setTestResult({ ok: true, error: `成功获取到 ${list.length} 个可用模型` })
+        if (!form.model && list.length > 0) {
+          setForm((f) => ({ ...f, model: list[0] }))
+        }
+      }
+    } catch (err: any) {
+      setTestResult({ ok: false, error: err.message || '获取模型列表失败' })
+    } finally {
+      setFetchingModels(false)
+    }
   }
 
   const saveProvider = async () => {
     if (!editing) return
+    if (!form.name.trim()) {
+      setTestResult({ ok: false, error: '请填写模型配置名称' })
+      return
+    }
+    if (!form.base_url.trim()) {
+      setTestResult({ ok: false, error: '请填写 API 地址' })
+      return
+    }
     if (editing.id && providers.find(p => p.id === editing.id)) {
       await api.updateProvider(editing.id, form)
     } else {
@@ -77,9 +128,20 @@ export default function SettingsPanel() {
     loadProviders()
   }
 
-  const setDefault = async (id: string) => {
-    await api.updateProvider(id, { is_default: true })
-    loadProviders()
+  const setDefault = async (p: ProviderData) => {
+    try {
+      await api.updateProvider(p.id, {
+        name: p.name,
+        type: p.type,
+        base_url: p.base_url,
+        api_key: p.api_key,
+        model: p.model,
+        is_default: true,
+      })
+      await loadProviders()
+    } catch (err) {
+      console.error('设为默认失败:', err)
+    }
   }
 
   const removeProvider = async (id: string) => {
@@ -116,15 +178,15 @@ export default function SettingsPanel() {
               {providers.map((p) => (
                 <div key={p.id} className={`provider-card ${p.is_default ? 'default' : ''}`}>
                   <div className="provider-top">
-                    <span className="provider-name">{p.name}</span>
+                    <span className="provider-name">{p.name || '未命名配置'}</span>
                     {p.is_default && <span className="provider-badge">默认</span>}
                   </div>
                   <div className="provider-info">
-                    {p.type === 'local' ? '本地' : '云端'} · {p.base_url} · {p.model || '未设置模型'}
+                    {p.type === 'local' ? '本地' : '云端'} · {p.base_url || '未填写地址'} · {p.model || '未设置模型'}
                   </div>
                   <div className="provider-actions">
                     <button className="btn-sm primary" onClick={() => startEdit(p)}>编辑</button>
-                    {!p.is_default && <button className="btn-sm" onClick={() => setDefault(p.id)}>设为默认</button>}
+                    {!p.is_default && <button className="btn-sm" onClick={() => setDefault(p)}>设为默认</button>}
                     <button className="btn-sm danger" onClick={() => removeProvider(p.id)}>删除</button>
                   </div>
                 </div>
@@ -220,14 +282,23 @@ export default function SettingsPanel() {
               <div className="field">
                 <label>模型</label>
                 <div className="field-row">
-                  <div className="field">
-                    <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="qwen2.5:14b" />
+                  <div className="field" style={{ flex: 1 }}>
+                    <input
+                      value={form.model}
+                      onChange={(e) => setForm({ ...form, model: e.target.value })}
+                      placeholder="输入模型名称 (例如 qwen2.5:14b / gpt-4o)"
+                    />
                   </div>
-                  {editing.id && (
-                    <button className="btn-sm" onClick={fetchModelsList} style={{ marginBottom: 0, whiteSpace: 'nowrap' }}>
-                      获取模型
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={fetchModelsList}
+                    disabled={fetchingModels || !form.base_url.trim()}
+                    style={{ marginBottom: 0, whiteSpace: 'nowrap' }}
+                    title={!form.base_url.trim() ? '请先填写 API 地址' : '自动从服务端拉取可用模型列表'}
+                  >
+                    {fetchingModels ? '获取中...' : '获取模型'}
+                  </button>
                 </div>
                 {models.length > 0 && (
                   <select
@@ -235,21 +306,36 @@ export default function SettingsPanel() {
                     value={form.model}
                     onChange={(e) => setForm({ ...form, model: e.target.value })}
                   >
-                    <option value="">选择模型...</option>
+                    <option value="">从已获取列表中快速选择...</option>
                     {models.map(m => <option key={m} value={m}>{m}</option>)}
                   </select>
                 )}
               </div>
 
               {testResult && (
-                <div style={{ padding: '8px 12px', background: testResult.ok ? 'rgba(92,158,107,0.1)' : 'rgba(196,92,79,0.1)', borderRadius: '4px', fontSize: '12px', marginBottom: 12, color: testResult.ok ? 'var(--success)' : 'var(--danger)' }}>
-                  {testResult.ok ? '连接成功' : `连接失败: ${testResult.error}`}
+                <div style={{
+                  padding: '8px 12px',
+                  background: testResult.ok ? 'rgba(92,158,107,0.15)' : 'rgba(196,92,79,0.15)',
+                  border: `1px solid ${testResult.ok ? 'rgba(92,158,107,0.3)' : 'rgba(196,92,79,0.3)'}`,
+                  borderRadius: '4px',
+                  fontSize: '12px',
+                  marginBottom: 12,
+                  color: testResult.ok ? 'var(--success)' : 'var(--danger)',
+                }}>
+                  {testResult.ok ? (testResult.error || '连接成功') : `连接失败: ${testResult.error || '未知错误'}`}
                 </div>
               )}
 
               <div style={{ display: 'flex', gap: 8 }}>
                 <button className="btn-sm" onClick={() => setEditing(null)}>取消</button>
-                <button className="btn-sm" onClick={testConn}>测试连接</button>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={testConn}
+                  disabled={testingConn || !form.base_url.trim()}
+                >
+                  {testingConn ? '测试中...' : '测试连接'}
+                </button>
                 <button className="btn-sm primary" onClick={saveProvider}>保存</button>
               </div>
             </>
