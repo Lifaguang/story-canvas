@@ -15,15 +15,19 @@ export default function ContextMenu() {
   const uploadPosRef = useRef<{ x: number; y: number } | null>(null)
   const [coords, setCoords] = useState<{ x: number; y: number } | null>(null)
 
-  // 点击外部关闭
+  // 点击或在外部按下鼠标/开始拖拽时立即关闭
   useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as HTMLElement)) {
+    const close = (e: Event) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
         setContextMenu(null)
       }
     }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
+    document.addEventListener('pointerdown', close, true)
+    document.addEventListener('mousedown', close, true)
+    return () => {
+      document.removeEventListener('pointerdown', close, true)
+      document.removeEventListener('mousedown', close, true)
+    }
   }, [setContextMenu])
 
   // Esc 键快速关闭 & 窗口变化自动关闭

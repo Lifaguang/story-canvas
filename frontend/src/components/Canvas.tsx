@@ -1083,6 +1083,7 @@ export default function Canvas() {
   }, [setCenter, setNodes])
 
   const onNodeDragStart = useCallback((_: any, node: Node) => {
+    setContextMenu(null)
     preDragState.current = {
       nodes: nodesRef.current.map(n => ({ ...n, position: { ...n.position } })),
       edges: edgesRef.current.map(e => ({ ...e }))
@@ -1093,7 +1094,7 @@ export default function Canvas() {
         .filter(member => (member.data as any)?.group_id === node.id)
         .map(member => member.id)
     }
-  }, [])
+  }, [setContextMenu])
 
   const onNodeDragStop = useCallback(async (_: any, node: Node, draggedNodes: Node[]) => {
     if (preDragState.current) {
@@ -1188,6 +1189,7 @@ export default function Canvas() {
   }, [openPanel])
 
   const onNodeClick = useCallback((_: any, node: Node) => {
+    setContextMenu(null)
     const gm = useStore.getState().groupEditMode
     if (gm) return
 
@@ -1215,26 +1217,29 @@ export default function Canvas() {
         ;(window as any).__groupClickId = groupId
       }
     }
-  }, [setBoxSelection, setGroupEditMode, setNodes])
+  }, [setContextMenu, setBoxSelection, setGroupEditMode, setNodes])
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (e.button !== 0) return
       const target = e.target as HTMLElement
+      if (target.closest('.context-menu')) return
+      if (target.closest('.edge-menu')) return
+
+      // 只要在菜单外部按下鼠标，立即关闭右键菜单及边线菜单
+      setContextMenu(null)
+      useStore.getState().closeEdgeMenu()
+      setEdgeDropMenu(null)
+
       if (!target.closest('.canvas-wrap')) return
       if (target.closest('.react-flow__node')) return
       if (target.closest('.react-flow__edge')) return
       if (target.closest('.react-flow__minimap')) return
-      if (target.closest('.edge-menu')) return
-      if (target.closest('.context-menu')) return
       if (target.closest('.side-panel')) return
       if (target.closest('.divider')) return
       if (target.closest('.toolbar-wrap')) return
       if (target.closest('.box-output-dot')) return
 
-      setContextMenu(null)
-      useStore.getState().closeEdgeMenu()
-      setEdgeDropMenu(null) 
       if (!useStore.getState().groupEditMode) {
         useStore.getState().closePanel()
         setBoxSelection(null)
@@ -1398,8 +1403,14 @@ export default function Canvas() {
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onEdgeClick={onEdgeClick}
-        onPaneClick={closeScissors}
-        onMoveStart={closeScissors}
+        onPaneClick={() => {
+          closeScissors()
+          setContextMenu(null)
+        }}
+        onMoveStart={() => {
+          closeScissors()
+          setContextMenu(null)
+        }}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
         onNodeDragStop={onNodeDragStop}
