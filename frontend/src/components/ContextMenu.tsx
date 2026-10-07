@@ -401,15 +401,6 @@ export default function ContextMenu() {
             </button>
           </>
         )}
-
-        {contextMenu.type === 'groupSelect' && (
-          <>
-            <button className="bubble-capsule-island group" onClick={handleUngroup}>
-              <FolderOpen size={15} />
-              <span>解除分组</span>
-            </button>
-          </>
-        )}
       </div>
     </>
   )

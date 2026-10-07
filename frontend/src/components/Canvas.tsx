@@ -722,13 +722,6 @@ export default function Canvas() {
             return
           }
         }
-      } else {
-        const groupId = bs.nodeIds.find(id => id.startsWith('group-')) || 
-                        selectedNodes.find(n => (n.data as any)?.group_id)?.data?.group_id || ''
-        if (groupId) {
-          setContextMenu({ x: e.clientX, y: e.clientY, type: 'groupSelect', groupId })
-          return
-        }
       }
     }
 
@@ -750,13 +743,7 @@ export default function Canvas() {
       }
     }
 
-    const groupId = node.type === 'group' ? node.id : (node.data as any)?.group_id
-
-    if (groupId && !gm) {
-      setContextMenu({ x: e.clientX, y: e.clientY, type: 'groupSelect', groupId })
-    } else {
-      setContextMenu({ x: e.clientX, y: e.clientY, type: 'node', nodeId: node.id, nodeType: node.type })
-    }
+    setContextMenu({ x: e.clientX, y: e.clientY, type: 'node', nodeId: node.id, nodeType: node.type })
   }, [setContextMenu])
 
   const onOutputDotMouseDown = useCallback((e: React.MouseEvent) => {

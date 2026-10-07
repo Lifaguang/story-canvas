@@ -259,27 +259,54 @@ function GroupNode({ id, data, selected }: NodeProps) {
             ))}
 
             {/* 自定义颜色拾色器 */}
-            <label
-              className={`group-color-custom-btn ${isCustomColor ? 'active' : ''}`}
+            <button
+              type="button"
+              className={`group-color-custom-btn nodrag ${isCustomColor ? 'active' : ''}`}
               title="自定义拾色"
               style={{
                 borderColor: isCustomColor ? currColor : undefined,
               }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (colorInputRef.current) {
+                  try {
+                    if ('showPicker' in HTMLInputElement.prototype) {
+                      colorInputRef.current.showPicker()
+                      return
+                    }
+                  } catch {}
+                  colorInputRef.current.click()
+                }
+              }}
             >
-              <input
-                ref={colorInputRef}
-                type="color"
-                value={currColor}
-                onChange={(e) => onColorChange(e.target.value)}
-                style={{ position: 'absolute', opacity: 0, width: 0, height: 0, pointerEvents: 'none' }}
-              />
               <Palette
                 size={11}
                 style={{
                   color: isCustomColor ? currColor : 'var(--text-muted)',
+                  pointerEvents: 'none',
                 }}
               />
-            </label>
+              <input
+                ref={colorInputRef}
+                type="color"
+                value={currColor}
+                className="nodrag"
+                onChange={(e) => onColorChange(e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  opacity: 0,
+                  width: '100%',
+                  height: '100%',
+                  cursor: 'pointer',
+                }}
+              />
+            </button>
           </div>
 
           <span className="group-island-sep" />

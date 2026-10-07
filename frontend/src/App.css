@@ -1772,7 +1772,7 @@ a,
 /* 选中时顶部悬浮胶囊工具岛 */
 .group-action-island {
   position: absolute;
-  top: -48px;
+  top: -64px;
   left: 8px;
   height: 32px;
   display: inline-flex;
