@@ -903,10 +903,10 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
               <span>复制</span>
             </button>
             <button
-              className="bubble-capsule-island paste"
+              className={`bubble-capsule-island paste ${menu.source !== 'edit' ? 'disabled' : ''}`}
               onClick={menu.source === 'edit' ? handleCustomPaste : undefined}
               disabled={menu.source !== 'edit'}
-              style={{ opacity: menu.source === 'edit' ? 1 : 0.45, cursor: menu.source === 'edit' ? 'pointer' : 'not-allowed' }}
+              title={menu.source === 'edit' ? '粘贴' : '只读预览区域不可粘贴'}
             >
               <ClipboardPaste size={15} />
               <span>粘贴</span>
@@ -1661,13 +1661,9 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
               <span>复制</span>
             </button>
             <button
-              className="bubble-capsule-island paste"
+              className={`bubble-capsule-island paste ${!menu.isInput ? 'disabled' : ''}`}
               onClick={menu.isInput ? handleCustomPaste : undefined}
               disabled={!menu.isInput}
-              style={{
-                opacity: menu.isInput ? 1 : 0.45,
-                cursor: menu.isInput ? 'pointer' : 'not-allowed',
-              }}
               title={menu.isInput ? '粘贴' : '消息内容区域不可编辑'}
             >
               <ClipboardPaste size={15} />

@@ -378,10 +378,10 @@ export default function NodeModal() {
             <span>复制</span>
           </button>
           <button
-            className="bubble-capsule-island paste"
+            className={`bubble-capsule-island paste ${modalNode.type !== 'doc' ? 'disabled' : ''}`}
             onClick={modalNode.type === 'doc' ? handleCustomPaste : undefined}
             disabled={modalNode.type !== 'doc'}
-            style={{ opacity: modalNode.type === 'doc' ? 1 : 0.45, cursor: modalNode.type === 'doc' ? 'pointer' : 'not-allowed' }}
+            title={modalNode.type === 'doc' ? '粘贴' : '当前节点类型不可粘贴'}
           >
             <ClipboardPaste size={15} />
             <span>粘贴</span>
