@@ -209,7 +209,7 @@ export default function ContextMenu() {
     const newGroupNode = {
       id: groupId, type: 'group', position: { x: groupX, y: groupY },
       style: { width: groupW, height: groupH },
-      data: { title: '新分组', color: 'var(--group-default)', opacity: 0.12 },
+      data: { title: '新分组', color: '#c89b5e', opacity: 0.12 },
       zIndex: -10
     }
 
@@ -226,7 +226,7 @@ export default function ContextMenu() {
     api.createNode({
       id: groupId, type: 'group', x: groupX, y: groupY,
       width: groupW, height: groupH, title: '新分组',
-      data: JSON.stringify({ color: 'var(--group-default)', opacity: 0.12 }),
+      data: JSON.stringify({ color: '#c89b5e', opacity: 0.12 }),
       collapsed: false, group_id: '',
     }).then(() => {
       Promise.all(ids.map(id => api.updateNode(id, { group_id: groupId }))).catch(() => {})
