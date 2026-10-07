@@ -981,7 +981,7 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
   const isFirstScrollRef = useRef(true)
   const abortControllerRef = useRef<AbortController | null>(null)
 
-  const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string; isInput?: boolean } | null>(null)
 
   useEffect(() => { autoModeRef.current = autoMode }, [autoMode])
   useEffect(() => { loopCountRef.current = loopCount }, [loopCount])
@@ -993,11 +993,11 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
     return () => window.removeEventListener('click', closeMenu)
   }, [])
 
-  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+  const handleContextMenu = useCallback((e: React.MouseEvent, isInput: boolean = false) => {
     e.preventDefault()
     e.stopPropagation()
     const text = window.getSelection()?.toString().trim() || ''
-    setMenu({ x: e.clientX, y: e.clientY, selectedText: text || undefined })
+    setMenu({ x: e.clientX, y: e.clientY, selectedText: text || undefined, isInput })
   }, [])
 
   const handleCustomCopy = useCallback(async (e: React.MouseEvent) => {
@@ -1580,7 +1580,7 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
           </div>
         )}
 
-        <div className="chat-messages" onContextMenu={handleContextMenu}>
+        <div className="chat-messages" onContextMenu={(e) => handleContextMenu(e, false)}>
           {messages.length === 0 && <div className="chat-empty">发送消息开始对话</div>}
           {messages.map((m, i) => {
             let displayContent = m.content
@@ -1637,7 +1637,7 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
         </div>
 
         <div className="chat-input-area">
-          <textarea className="chat-input" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={handleKeyDown} onContextMenu={handleContextMenu} placeholder="输入消息... (Enter 发送)" rows={1} />
+          <textarea className="chat-input" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={handleKeyDown} onContextMenu={(e) => handleContextMenu(e, true)} placeholder="输入消息... (Enter 发送)" rows={1} />
           <button className="chat-send" onClick={() => send()} disabled={loading || !input.trim()}>{loading ? '...' : '发送'}</button>
         </div>
         
@@ -1662,7 +1662,13 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
             </button>
             <button
               className="bubble-capsule-island paste"
-              onClick={handleCustomPaste}
+              onClick={menu.isInput ? handleCustomPaste : undefined}
+              disabled={!menu.isInput}
+              style={{
+                opacity: menu.isInput ? 1 : 0.45,
+                cursor: menu.isInput ? 'pointer' : 'not-allowed',
+              }}
+              title={menu.isInput ? '粘贴' : '消息内容区域不可编辑'}
             >
               <ClipboardPaste size={15} />
               <span>粘贴</span>

@@ -1287,86 +1287,30 @@ a,
   vertical-align: middle !important;
 }
 
+/* 统一极简风格悬停（保持全局设计一致，不按类型色彩变异） */
 .bubble-capsule-island:hover {
-  transform: translateX(4px) scale(1.02);
+  transform: translateX(3px);
+  background: var(--surface-3);
+  border-color: var(--accent-dim);
+  color: var(--text);
+  box-shadow: 0 8px 24px -2px var(--shadow),
+              inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 
 .bubble-capsule-island:active {
-  transform: translateX(1px) scale(0.97);
+  transform: translateX(1px) scale(0.98);
 }
 
-/* 各类型胶囊岛专属悬停光晕 */
-.bubble-capsule-island.doc:hover {
-  background: rgba(30, 41, 59, 0.95);
-  color: #60a5fa;
-  border-color: rgba(96, 165, 250, 0.45);
-  box-shadow: 0 12px 28px -2px rgba(37, 99, 235, 0.38),
-              0 0 16px rgba(96, 165, 250, 0.25),
-              inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.bubble-capsule-island.chat:hover {
-  background: rgba(46, 26, 71, 0.95);
-  color: #c084fc;
-  border-color: rgba(192, 132, 252, 0.45);
-  box-shadow: 0 12px 28px -2px rgba(147, 51, 234, 0.38),
-              0 0 16px rgba(192, 132, 252, 0.25),
-              inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.bubble-capsule-island.group:hover {
-  background: rgba(53, 38, 15, 0.95);
-  color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.45);
-  box-shadow: 0 12px 28px -2px rgba(217, 119, 6, 0.38),
-              0 0 16px rgba(251, 191, 36, 0.25),
-              inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.bubble-capsule-island.image:hover,
-.bubble-capsule-island.save:hover {
-  background: rgba(16, 44, 34, 0.95);
-  color: #34d399;
-  border-color: rgba(52, 211, 153, 0.45);
-  box-shadow: 0 12px 28px -2px rgba(5, 150, 105, 0.38),
-              0 0 16px rgba(52, 211, 153, 0.25),
-              inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.bubble-capsule-island.upload:hover,
-.bubble-capsule-island.open:hover,
-.bubble-capsule-island.rename:hover,
-.bubble-capsule-island.export:hover {
-  background: rgba(38, 38, 42, 0.95);
-  color: #f3f4f6;
-  border-color: rgba(255, 255, 255, 0.25);
-  box-shadow: 0 12px 28px -2px rgba(0, 0, 0, 0.5),
-              0 0 12px rgba(255, 255, 255, 0.12),
-              inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.bubble-capsule-island.copy:hover,
-.bubble-capsule-island.paste:hover {
-  background: rgba(35, 45, 60, 0.95);
-  color: #93c5fd;
-  border-color: rgba(147, 197, 253, 0.45);
-  box-shadow: 0 12px 28px -2px rgba(59, 130, 246, 0.38),
-              0 0 16px rgba(147, 197, 253, 0.25),
-              inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
+/* 危险/删除操作（保留克制警示色，去除刺眼霓虹光） */
 .bubble-capsule-island.danger {
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.25);
+  color: var(--danger);
 }
 
 .bubble-capsule-island.danger:hover {
-  background: rgba(69, 26, 26, 0.95);
-  color: #fca5a5;
-  border-color: rgba(239, 68, 68, 0.55);
-  box-shadow: 0 12px 28px -2px rgba(220, 38, 38, 0.4),
-              0 0 16px rgba(248, 113, 113, 0.3),
-              inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  background: var(--danger-glow);
+  color: var(--danger-light);
+  border-color: var(--danger);
+  box-shadow: 0 8px 20px -2px var(--shadow);
 }
 
 /* 亮色模式胶囊岛适配 */
