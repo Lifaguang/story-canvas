@@ -1307,15 +1307,26 @@ export default function Canvas() {
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
-        const selNodeIds = nodesRef.current.filter(n => n.selected).map(n => n.id)
+        const selNodes = nodesRef.current.filter(n => n.selected)
         const selEdgeIds = edgesRef.current.filter(ed => ed.selected).map(ed => ed.id)
-        if (selNodeIds.length === 0 && selEdgeIds.length === 0) return
+        if (selNodes.length === 0 && selEdgeIds.length === 0) return
+
+        let allNodeIdsToDelete: string[] = []
+        selNodes.forEach(n => {
+          allNodeIdsToDelete.push(n.id)
+          if (n.type === 'group') {
+            const members = nodesRef.current.filter(m => (m.data as any)?.group_id === n.id)
+            members.forEach(m => allNodeIdsToDelete.push(m.id))
+          }
+        })
+        const selNodeIds = Array.from(new Set(allNodeIdsToDelete))
 
         // 🛡️ 先异步抓取即将删除节点的完整内容快照，再压入历史栈
         pushCanvasHistoryWithContent(selNodeIds).then(() => {
           if (selNodeIds.length > 0) {
             const s = new Set(selNodeIds)
             setNodes(prev => prev.filter(n => !s.has(n.id)))
+            setEdges(prev => prev.filter(ed => !s.has(ed.source) && !s.has(ed.target)))
           }
           if (selEdgeIds.length > 0) {
             const s = new Set(selEdgeIds)

@@ -123,19 +123,34 @@ export default function ContextMenu() {
     }).catch(() => {})
   }, [contextMenu, screenToFlowPosition, setContextMenu, setNodes])
 
-  // 🌟 删除节点（带内容快照，确保撤销后内容不丢失）
+  // 🌟 删除节点（如果是分组，则连带组框及组内所有成员节点一块删除）
   const deleteNode = useCallback(() => {
-  if (!contextMenu?.nodeId) return
-  const nid = contextMenu.nodeId
+    if (!contextMenu?.nodeId) return
+    const nid = contextMenu.nodeId
+    setContextMenu(null)
 
-  setContextMenu(null)
-  // 🛡️ 先异步抓取即将被删除节点的完整内容，压入历史栈后再删除
-  canvasHistoryApi.pushHistoryWithContent([nid]).then(() => {
-    setNodes((nds) => nds.filter((n) => n.id !== nid))
-    setEdges((eds) => eds.filter((e) => e.source !== nid && e.target !== nid))
-    api.deleteNode(nid).catch(() => {})
-  })
-}, [contextMenu, setContextMenu, setNodes, setEdges])
+    const allNodes = getNodes()
+    const targetNode = allNodes.find(n => n.id === nid)
+
+    let idsToDelete = [nid]
+    if (targetNode?.type === 'group') {
+      const memberIds = allNodes
+        .filter(n => (n.data as any)?.group_id === nid)
+        .map(n => n.id)
+      idsToDelete = Array.from(new Set([nid, ...memberIds]))
+    }
+
+    const idsSet = new Set(idsToDelete)
+
+    // 🛡️ 先抓取这批被删除节点的内容快照压入历史栈（确保撤销能完整恢复整组及内容）
+    canvasHistoryApi.pushHistoryWithContent(idsToDelete).then(() => {
+      setNodes((nds) => nds.filter((n) => !idsSet.has(n.id)))
+      setEdges((eds) => eds.filter((e) => !idsSet.has(e.source) && !idsSet.has(e.target)))
+      idsToDelete.forEach(id => {
+        api.deleteNode(id).catch(() => {})
+      })
+    })
+  }, [contextMenu, getNodes, setContextMenu, setNodes, setEdges])
 
 
   const startUpload = useCallback(() => {
@@ -373,7 +388,7 @@ export default function ContextMenu() {
 
             <button className="bubble-capsule-island danger" onClick={deleteNode}>
               <Trash2 size={15} />
-              <span>删除</span>
+              <span>{isGroup ? '删除整组' : '删除'}</span>
             </button>
           </>
         )}
