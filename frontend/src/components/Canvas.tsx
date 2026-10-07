@@ -616,6 +616,11 @@ export default function Canvas() {
       if (e.button === 2) {
         rightClickStart.current = { x: e.clientX, y: e.clientY }
         rightDragOccurred.current = false
+        // 🌟 平移模式下，彻底禁用右键框选，避免与右键菜单冲突
+        if (currentMode === 'pan') {
+          dragState.isPaneDrag = false
+          return
+        }
       }
 
       // 仅处理鼠标左键 (0) 与鼠标右键 (2)
@@ -787,6 +792,8 @@ export default function Canvas() {
   const onPaneContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
     
+    const currentMode = useStore.getState().mode
+    
     // 如果刚刚发生了右键框选拖拽，阻止弹出右键菜单
     if (rightDragOccurred.current) {
       rightDragOccurred.current = false
@@ -796,8 +803,9 @@ export default function Canvas() {
     if (rightClickStart.current) {
       const dx = e.clientX - rightClickStart.current.x
       const dy = e.clientY - rightClickStart.current.y
-      // 容差值：移动超过 8px 说明是框选拖拽意图，不弹出菜单
-      if (Math.hypot(dx, dy) > 8) {
+      // 容差值：平移模式下放宽到 35px（完全不触发框选，防止稍微手抖导致右键菜单出不来）；框选模式下限制为 10px 区分点击与拖拽
+      const tolerance = currentMode === 'pan' ? 35 : 10
+      if (Math.hypot(dx, dy) > tolerance) {
         rightClickStart.current = null
         return 
       }
