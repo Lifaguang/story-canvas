@@ -1032,13 +1032,24 @@ export default function Canvas() {
     } as any), 4).catch(err => console.error('[Canvas] create edge failed:', err))
   }, [setEdges, pushCanvasHistory])
 
+  // ⚡ 极致性能模式切换：通过直接操作 DOM 类名，在平移/拖拽/连线期间剥离阴影与毛玻璃，0 React 重绘开销
+  const enablePerfMode = useCallback(() => {
+    containerRef.current?.classList.add('canvas-interacting')
+  }, [])
+
+  const disablePerfMode = useCallback(() => {
+    containerRef.current?.classList.remove('canvas-interacting')
+  }, [])
+
   const onConnectStart = useCallback((_event: any, params: any) => {
+    enablePerfMode()
     didConnectRef.current = false
     connectingNodeId.current = params?.nodeId || null
     connectingHandleType.current = params?.handleType || null
-   }, [])
+   }, [enablePerfMode])
 
   const onConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
+    disablePerfMode()
      if (didConnectRef.current) {
       didConnectRef.current = false
       connectingNodeId.current = null
@@ -1203,6 +1214,7 @@ export default function Canvas() {
   }, [setCenter, setNodes])
 
   const onNodeDragStart = useCallback((_: any, node: Node) => {
+    enablePerfMode()
     setContextMenu(null)
     preDragState.current = {
       nodes: nodesRef.current.map(n => ({ ...n, position: { ...n.position } })),
@@ -1214,9 +1226,10 @@ export default function Canvas() {
         .filter(member => (member.data as any)?.group_id === node.id)
         .map(member => member.id)
     }
-  }, [setContextMenu])
+  }, [setContextMenu, enablePerfMode])
 
   const onNodeDragStop = useCallback(async (_: any, node: Node, draggedNodes: Node[]) => {
+    disablePerfMode()
     if (preDragState.current) {
       const changed = nodesRef.current.some(n => {
         const pre = preDragState.current!.nodes.find(p => p.id === n.id)
@@ -1769,8 +1782,12 @@ export default function Canvas() {
           setContextMenu(null)
         }}
         onMoveStart={() => {
+          enablePerfMode()
           closeScissors()
           setContextMenu(null)
+        }}
+        onMoveEnd={() => {
+          disablePerfMode()
         }}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}

@@ -1,18 +1,26 @@
 import { memo, useRef, useState, useEffect } from 'react'
-import { Handle, Position, NodeResizer, useReactFlow } from 'reactflow'
+import { Handle, Position, NodeResizer, useReactFlow, useStore as useReactFlowStore } from 'reactflow'
 import { ImageIcon, Upload, Pencil } from 'lucide-react'
 import { useStore } from '../../store'
 import { api } from '../../api'
+
+// 仅当跨过 1.5 倍缩放阈值时布尔值才变化，避免缩放过程中逐帧重渲染
+const zoomSelector = (s: any) => s.transform[2] >= 1.5
 
 export default memo(function ImageNode({ id, data, selected }: any) {
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const { setNodes } = useReactFlow()
   const { renamingNodeId, setRenamingNodeId } = useStore()
+  const isHighZoom = useReactFlowStore(zoomSelector)
 
   const parsedData = typeof data === 'string' ? JSON.parse(data || '{}') : (data || {})
   const [base64, setBase64] = useState<string>(parsedData.base64 || '')
-  const imgSrc = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : base64
+  
+  // 双轨 LOD：平时平移与全景概览加载 512px 缩略图；仅在选中且放大到 1.5x 以上时才加载全尺寸原图
+  const fullUrl = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : base64
+  const thumbUrl = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}?type=thumb` : base64
+  const imgSrc = (selected && isHighZoom) ? fullUrl : thumbUrl
 
   const [title, setTitle] = useState<string>(data.title || '新图片')
   const [renameOpen, setRenameOpen] = useState(false)
@@ -127,6 +135,8 @@ export default memo(function ImageNode({ id, data, selected }: any) {
             boxShadow: 'var(--shadow-sm)',
             borderRadius: '6px',
             overflow: 'visible',
+            contain: 'layout paint style',
+            willChange: 'transform',
           }}
         >
           <Handle type="target" position={Position.Left} />
@@ -143,15 +153,30 @@ export default memo(function ImageNode({ id, data, selected }: any) {
               alt={title}
               loading="lazy"
               decoding="async"
+              draggable={false}
               onError={(e) => {
                 const target = e.currentTarget
+                // 若缩略图尚未就绪或请求失败，自动无缝降级回退到全量原图
+                if (target.src !== fullUrl) {
+                  target.src = fullUrl
+                  return
+                }
                 if (parsedData.url) {
                   target.style.display = 'none'
                   const sib = target.nextElementSibling as HTMLElement | null
                   if (sib) sib.style.display = 'flex'
                 }
               }}
-              style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                pointerEvents: 'none',
+                userSelect: 'none',
+              }}
             />
 
             {parsedData.url && (

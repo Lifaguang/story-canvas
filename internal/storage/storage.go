@@ -65,6 +65,11 @@ func (s *StorageManager) SaveUploadedFile(projectID string, filename string, r i
 		return nil, fmt.Errorf("写入资产文件失败: %w", err)
 	}
 
+	// 异步生成 512px 轻量级缩略图
+	go func(p string) {
+		_, _ = GenerateThumbnail(p, DefaultThumbnailMaxDim)
+	}(targetPath)
+
 	mimeType := mime.TypeByExtension(ext)
 	if mimeType == "" {
 		mimeType = http.DetectContentType(data)
@@ -121,6 +126,11 @@ func (s *StorageManager) SaveBase64Media(projectID string, base64Data string, fi
 		return nil, fmt.Errorf("保存 Base64 资产失败: %w", err)
 	}
 
+	// 异步生成 512px 轻量级缩略图
+	go func(p string) {
+		_, _ = GenerateThumbnail(p, DefaultThumbnailMaxDim)
+	}(targetPath)
+
 	return &models.Asset{
 		ID:        savedName,
 		ProjectID: projectID,
@@ -131,7 +141,7 @@ func (s *StorageManager) SaveBase64Media(projectID string, base64Data string, fi
 	}, nil
 }
 
-// ServeAsset 流式分发项目本地资产文件，支持 HTTP 强缓存
+// ServeAsset 流式分发项目本地资产文件，支持 HTTP 强缓存与缩略图请求
 func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, projectID string, fileName string) {
 	// 防止路径穿越
 	cleanName := filepath.Base(fileName)
@@ -146,6 +156,32 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 	// 静态资产按哈希命名，可安全开启持久缓存
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
+
+	// 检查是否请求轻量级缩略图 (?type=thumb)
+	if r.URL.Query().Get("type") == "thumb" {
+		ext := filepath.Ext(assetPath)
+		base := strings.TrimSuffix(assetPath, ext)
+
+		// 优先探测已就绪的缩略图
+		candidates := []string{
+			base + "_thumb.jpg",
+			base + "_thumb.png",
+			base + "_thumb" + ext,
+		}
+		for _, cand := range candidates {
+			if _, err := os.Stat(cand); err == nil {
+				http.ServeFile(w, r, cand)
+				return
+			}
+		}
+
+		// 若缩略图不存在（例如历史存量图片），即时（JIT）按需生成
+		if thumbPath, err := GenerateThumbnail(assetPath, DefaultThumbnailMaxDim); err == nil && thumbPath != "" {
+			http.ServeFile(w, r, thumbPath)
+			return
+		}
+	}
+
 	http.ServeFile(w, r, assetPath)
 	_ = stat
 }

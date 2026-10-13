@@ -1,5 +1,5 @@
 import { memo, useRef, useState, useEffect } from 'react'
-import { Handle, Position, NodeResizer, useReactFlow } from 'reactflow'
+import { Handle, Position, NodeResizer, useReactFlow, useStore as useReactFlowStore } from 'reactflow'
 import { Sparkles, Wand2, Loader2, RefreshCw, X, Copy, Check, Pencil, Palette, Layers, Plus, Image as ImageIcon } from 'lucide-react'
 import { useStore } from '../../store'
 import { api, imageGenApi } from '../../api'
@@ -8,17 +8,26 @@ export interface RefImage {
   nodeId: string
   title: string
   src: string
+  thumbSrc?: string
   index: number
 }
+
+// 仅当跨过 1.5 倍缩放阈值时布尔值才变化，避免缩放过程中逐帧重渲染
+const zoomSelector = (s: any) => s.transform[2] >= 1.5
 
 export default memo(function AiImageNode({ id, data, selected }: any) {
   const inputRef = useRef<HTMLInputElement>(null)
   const { setNodes, getEdges, getNode } = useReactFlow()
   const { renamingNodeId, setRenamingNodeId } = useStore()
+  const isHighZoom = useReactFlowStore(zoomSelector)
 
   const parsedData = typeof data === 'string' ? JSON.parse(data || '{}') : (data || {})
   const [base64, setBase64] = useState<string>(parsedData.base64 || '')
-  const imgSrc = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : base64
+  
+  // 双轨 LOD：平时平移与全景概览加载 512px 缩略图；仅在选中且放大到 1.5x 以上时才加载全尺寸原图
+  const fullUrl = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : base64
+  const thumbUrl = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}?type=thumb` : base64
+  const imgSrc = (selected && isHighZoom) ? fullUrl : thumbUrl
 
   const [title, setTitle] = useState<string>(data.title || 'AI 配图')
   const [renameOpen, setRenameOpen] = useState(false)
@@ -55,11 +64,13 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
       // 图片来源：普通图片节点 (image) 或已出图的 AI 图片节点 (ai_image)
       if (upNode.type === 'image' || upNode.type === 'ai_image') {
         const upSrc = upData.url ? `http://127.0.0.1:8088${upData.url}` : upData.base64
+        const upThumb = upData.url ? `http://127.0.0.1:8088${upData.url}?type=thumb` : upData.base64
         if (upSrc) {
           images.push({
             nodeId: upNode.id,
             title: upTitle,
             src: upSrc,
+            thumbSrc: upThumb || upSrc,
             index: images.length + 1,
           })
         }
@@ -283,6 +294,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             boxShadow: 'var(--shadow-sm)',
             borderRadius: '6px',
             overflow: 'visible',
+            contain: 'layout paint style',
+            willChange: 'transform',
           }}
         >
           <Handle type="target" position={Position.Left} />
@@ -299,7 +312,23 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               alt={title}
               loading="lazy"
               decoding="async"
-              style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+              draggable={false}
+              onError={(e) => {
+                const target = e.currentTarget
+                if (target.src !== fullUrl) {
+                  target.src = fullUrl
+                }
+              }}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                pointerEvents: 'none',
+                userSelect: 'none',
+              }}
             />
           </div>
 
@@ -486,7 +515,14 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                           opacity: isExcluded ? 0.5 : 1, flexShrink: 0,
                         }}
                       >
-                        <img src={refImg.src} alt={refImg.title} style={{ width: '22px', height: '22px', borderRadius: '2px', objectFit: 'cover' }} />
+                        <img
+                          src={refImg.thumbSrc || refImg.src}
+                          alt={refImg.title}
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
+                          style={{ width: '22px', height: '22px', borderRadius: '2px', objectFit: 'cover' }}
+                        />
                         <span style={{ fontSize: '9px', fontWeight: 600, color: 'var(--accent)', fontFamily: 'DM Mono' }}>图{i + 1}</span>
                         <button
                           onClick={() => toggleExcludeRef(refImg.nodeId)}
@@ -813,8 +849,11 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                         }}
                       >
                         <img
-                          src={refImg.src}
+                          src={refImg.thumbSrc || refImg.src}
                           alt={refImg.title}
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
                           style={{
                             width: '28px',
                             height: '28px',
