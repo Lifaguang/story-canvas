@@ -23,6 +23,8 @@
   --surface-2: #1e1d1a;
   --surface-3: #262420;
   --border: #2a2825;
+  --window-border: rgba(200, 155, 94, 0.38);
+  --window-border-inner: rgba(255, 255, 255, 0.05);
   --toolbar-bg: rgba(22, 21, 19, 0.85);
   --card-bg: #161513;
   --card-border: rgba(255, 255, 255, 0.08);
@@ -79,6 +81,8 @@
   --surface-2: #f1f3f4;
   --surface-3: #e8eaed;
   --border: #dadce0;
+  --window-border: rgba(0, 0, 0, 0.18);
+  --window-border-inner: rgba(255, 255, 255, 0.4);
   --toolbar-bg: rgba(255, 255, 255, 0.88);
   --card-bg: #ffffff;
   --card-border: rgba(0, 0, 0, 0.08);
@@ -135,6 +139,8 @@
   --surface-2: #ebe5d9;
   --surface-3: #e0d8ca;
   --border: #d1cbbd;
+  --window-border: rgba(140, 74, 74, 0.35);
+  --window-border-inner: rgba(255, 255, 255, 0.4);
   --toolbar-bg: rgba(245, 241, 232, 0.90);
   --card-bg: #fcfaf5;
   --card-border: rgba(60, 50, 30, 0.12);
@@ -185,7 +191,13 @@
 }
 
 /* ═══════ Base ═══════ */
-html, body, #root { height: 100%; }
+html, body {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
 html {
   /* 禁用 Edge 浏览器鼠标手势，防止与画布拖动冲突 */
   touch-action: none;
@@ -204,12 +216,39 @@ body {
   -ms-touch-action: none;
 }
 
+/* ═══════ Wails 桌面无边框窗口外边缘描边与立体阴影 ═══════ */
+#root {
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--window-border);
+  box-shadow: inset 0 0 0 1px var(--window-border-inner), 0 8px 32px rgba(0, 0, 0, 0.45);
+  transition: border-color 0.2s ease;
+}
+
+/* 当窗口全屏或最大化时，移除外边框以无缝贴合屏幕边缘 */
+html[data-wails-maximized="true"] #root,
+:fullscreen #root {
+  border: none !important;
+  box-shadow: none !important;
+}
+
 /* ═══════ App ═══════ */
 .app {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  width: 100vw;
+  height: 100%;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.project-dashboard-wrap,
+.login-page {
+  height: 100%;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 /* ═══════ Modern Frosted Command Topbar & Frameless Window Drag ═══════ */
@@ -1026,18 +1065,105 @@ a,
 .react-flow__edge-path {
   stroke-width: 2;
 }
+/* ═══════ React Flow Handle (节点输入/输出端点) ═══════ */
 .react-flow__handle {
-  width: 9px !important;
-  height: 9px !important;
+  width: 12px !important;
+  height: 12px !important;
+  min-width: 12px !important;
+  min-height: 12px !important;
   background: var(--accent) !important;
   border: 2px solid var(--surface) !important;
+  box-shadow: 0 0 0 1px var(--border), 0 2px 4px rgba(0, 0, 0, 0.25) !important;
   border-radius: 50% !important;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  cursor: crosshair !important;
+  pointer-events: all !important;
+  z-index: 25 !important;
+  transition: transform 0.18s cubic-bezier(0.175, 0.885, 0.32, 1.275),
+              box-shadow 0.18s ease,
+              background-color 0.18s ease !important;
 }
-.react-flow__handle:hover {
-  transform: scale(1.4);
-  box-shadow: 0 0 10px var(--accent);
+
+/* 扩展点击与拖拽连线热区：从原本的 9px 扩大到 32px，再也不用像素级对准微小圆点 */
+.react-flow__handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  pointer-events: all;
+  cursor: crosshair;
 }
+
+/* 基础定位：端点圆心精准落在节点边框线上，向外凸显，不再被卡在框内 */
+.react-flow__handle-left {
+  left: -6px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+}
+
+.react-flow__handle-right {
+  right: -6px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+}
+
+.react-flow__handle-top {
+  top: -6px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+}
+
+.react-flow__handle-bottom {
+  bottom: -6px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+}
+
+/* 悬停与接近吸附：平滑放大、发光光晕、高层级 */
+.react-flow__handle:hover,
+.react-flow__handle.handle-grow {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 10px var(--accent), 0 0 20px var(--accent-glow) !important;
+  z-index: 40 !important;
+}
+
+.react-flow__handle-left:hover {
+  transform: translateY(-50%) scale(1.35) !important;
+}
+.react-flow__handle-right:hover {
+  transform: translateY(-50%) scale(1.35) !important;
+}
+.react-flow__handle-top:hover {
+  transform: translateX(-50%) scale(1.35) !important;
+}
+.react-flow__handle-bottom:hover {
+  transform: translateX(-50%) scale(1.35) !important;
+}
+
+/* 磁吸扩大态（视口缩放自适应） */
+.react-flow__handle-left.handle-grow {
+  transform: translateY(-50%) scale(max(1.3, calc(1.8 / var(--vp-zoom, 1)))) !important;
+}
+.react-flow__handle-right.handle-grow {
+  transform: translateY(-50%) scale(max(1.3, calc(1.8 / var(--vp-zoom, 1)))) !important;
+}
+.react-flow__handle-top.handle-grow {
+  transform: translateX(-50%) scale(max(1.3, calc(1.8 / var(--vp-zoom, 1)))) !important;
+}
+.react-flow__handle-bottom.handle-grow {
+  transform: translateX(-50%) scale(max(1.3, calc(1.8 / var(--vp-zoom, 1)))) !important;
+}
+
+/* 连线中高亮（作为合法目标） */
+.react-flow__handle.connecting,
+.react-flow__handle.valid {
+  transform: translateY(-50%) scale(1.5) !important;
+  background: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--surface), 0 0 16px var(--accent) !important;
+}
+
 .react-flow__node {
   cursor: pointer;
 }
@@ -1062,7 +1188,7 @@ a,
   border-radius: var(--radius-lg);
   min-width: 220px;
   transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease, border-color 0.18s ease;
-  overflow: hidden;
+  overflow: visible;
   box-shadow: var(--shadow-sm);
   position: relative;
 }
@@ -1078,6 +1204,8 @@ a,
   height: 3px;
   background: linear-gradient(90deg, #3b82f6, #60a5fa);
   z-index: 2;
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
 }
 .node-chat::before {
   content: '';
@@ -1086,6 +1214,8 @@ a,
   height: 3px;
   background: linear-gradient(90deg, #8b5cf6, #c084fc);
   z-index: 2;
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
 }
 .node-image::before {
   content: '';
@@ -1094,6 +1224,8 @@ a,
   height: 3px;
   background: linear-gradient(90deg, #10b981, #34d399);
   z-index: 2;
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
 }
 
 .node-header {
@@ -1104,6 +1236,8 @@ a,
   font-size: calc(var(--font-size-base) - 1px);
   font-weight: 600;
   border-bottom: 1px solid var(--border);
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
   cursor: grab;
 }
 .node-header:active {
@@ -2526,23 +2660,6 @@ a,
   position: fixed;
   top: 0; left: 0; width: 100vw; height: 100vh;
   pointer-events: none; z-index: 55;
-}
-.react-flow__handle {
-  transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), background-color 0.2s ease !important;
-}
-.react-flow__handle-left.handle-grow {
-  transform: translate(-50%, -50%) scale(max(1.5, calc(2.2 / var(--vp-zoom, 1)))) !important;
-  background-color: var(--accent) !important;
-}
-.react-flow__handle-right.handle-grow {
-  transform: translate(50%, -50%) scale(max(1.5, calc(2.2 / var(--vp-zoom, 1)))) !important;
-  background-color: var(--accent) !important;
-}
-.react-flow__handle-top.handle-grow {
-  transform: translate(-50%, -50%) scale(max(1.5, calc(2.2 / var(--vp-zoom, 1)))) !important;
-}
-.react-flow__handle-bottom.handle-grow {
-  transform: translate(-50%, 50%) scale(max(1.5, calc(2.2 / var(--vp-zoom, 1)))) !important;
 }
 
 /* ═══════ 分组交互样式 ═══════ */

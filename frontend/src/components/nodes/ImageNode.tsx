@@ -1,6 +1,6 @@
 import { memo, useRef, useState, useEffect } from 'react'
 import { Handle, Position, NodeResizer, useReactFlow } from 'reactflow'
-import { ImageIcon } from 'lucide-react'
+import { ImageIcon, Upload, Pencil } from 'lucide-react'
 import { useStore } from '../../store'
 import { api } from '../../api'
 
@@ -10,7 +10,7 @@ export default memo(function ImageNode({ id, data, selected }: any) {
   const { setNodes } = useReactFlow()
   const { renamingNodeId, setRenamingNodeId } = useStore()
 
-  const parsedData = typeof data === 'string' ? JSON.parse(data || '{}') : data
+  const parsedData = typeof data === 'string' ? JSON.parse(data || '{}') : (data || {})
   const [base64, setBase64] = useState<string>(parsedData.base64 || '')
   const imgSrc = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : base64
 
@@ -21,6 +21,12 @@ export default memo(function ImageNode({ id, data, selected }: any) {
   useEffect(() => {
     if (data.title) setTitle(data.title)
   }, [data.title])
+
+  useEffect(() => {
+    if (parsedData.base64 && parsedData.base64 !== base64) {
+      setBase64(parsedData.base64)
+    }
+  }, [parsedData.base64])
 
   useEffect(() => {
     if (renamingNodeId === id) {
@@ -68,15 +74,22 @@ export default memo(function ImageNode({ id, data, selected }: any) {
         setNodes((nds) =>
           nds.map((n) =>
             n.id === id
-              ? { ...n, data: { ...n.data, base64: b64 }, title: autoTitle, style: { ...n.style, width: currentWidth, height: adaptiveHeight } }
+              ? {
+                  ...n,
+                  data: { ...n.data, base64: b64 },
+                  title: autoTitle,
+                  style: { ...n.style, width: currentWidth, height: adaptiveHeight },
+                }
               : n
           )
         )
         setBase64(b64)
         setTitle(autoTitle)
         await api.updateNode(id, {
-          title: autoTitle, width: currentWidth, height: adaptiveHeight,
-          data: JSON.stringify({ ...parsedData, base64: b64 })
+          title: autoTitle,
+          width: currentWidth,
+          height: adaptiveHeight,
+          data: JSON.stringify({ ...parsedData, base64: b64 }),
         }).catch((err: any) => console.error('[ImageNode] 保存失败:', err))
       }
       img.src = b64
@@ -95,30 +108,30 @@ export default memo(function ImageNode({ id, data, selected }: any) {
       <NodeResizer
         color="var(--accent)"
         isVisible={selected}
-        minWidth={120}
-        minHeight={60}
-        keepAspectRatio={true}
+        minWidth={140}
+        minHeight={80}
+        keepAspectRatio={Boolean(imgSrc)}
         onResizeEnd={onResizeEnd}
       />
 
       {imgSrc ? (
-        /* ===== 有图片：纯图片节点，无标题栏 ===== */
+        /* ===== 已有图片：纯粹的本地图片展示 ===== */
         <div
           style={{
             width: '100%',
             height: '100%',
             position: 'relative',
             boxSizing: 'border-box',
-            /* ⚠️ 外层不设 overflow:hidden，Handle 才不会被裁切 */
             outline: selected ? '2px solid var(--accent)' : 'none',
+            border: selected ? 'none' : '1px solid var(--border)',
+            boxShadow: 'var(--shadow-sm)',
             borderRadius: '6px',
+            overflow: 'visible',
           }}
         >
-          {/* Handle 放外层，不受图片容器裁切 */}
-          <Handle type="target" position={Position.Left} style={{ zIndex: 20 }} />
-          <Handle type="source" position={Position.Right} style={{ zIndex: 20 }} />
+          <Handle type="target" position={Position.Left} />
+          <Handle type="source" position={Position.Right} />
 
-          {/* 图片独立容器，overflow:hidden 只裁切这里 */}
           <div style={{
             position: 'absolute',
             top: 0, left: 0, width: '100%', height: '100%',
@@ -148,22 +161,18 @@ export default memo(function ImageNode({ id, data, selected }: any) {
                 flexDirection: 'column', gap: 8, background: 'var(--surface)'
               }}>
                 <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>图片无法加载</span>
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  style={{ padding: '4px 12px', cursor: 'pointer', background: 'var(--accent)', border: 'none', borderRadius: '4px', color: 'var(--text-on-accent)', fontSize: 11 }}
-                >重新上传</button>
               </div>
             )}
           </div>
 
-          {/* 重命名弹窗 — 用项目真实 CSS 变量，跟随主题 */}
+          {/* 重命名弹窗 */}
           {renameOpen && (
             <div
               className="nodrag nopan"
               style={{
                 position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                background: 'rgba(0,0,0,0.45)', zIndex: 30, borderRadius: '6px',
+                background: 'rgba(0,0,0,0.5)', zIndex: 30, borderRadius: '6px',
               }}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
@@ -223,30 +232,87 @@ export default memo(function ImageNode({ id, data, selected }: any) {
               </div>
             </div>
           )}
-
-          <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFileChange} />
         </div>
       ) : (
-        /* ===== 无图片：正常带标题栏节点 ===== */
+        /* ===== 未上传：纯粹的本地图片上传卡片 ===== */
         <div
-          className={`node-box node-chat ${selected ? 'selected' : ''}`}
-          style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxSizing: 'border-box' }}
+          className={`node-box ${selected ? 'selected' : ''}`}
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'visible',
+            boxSizing: 'border-box',
+            minWidth: '200px',
+            minHeight: '140px',
+            position: 'relative',
+          }}
         >
           <Handle type="target" position={Position.Left} />
-          <div className="node-header" style={{ cursor: 'default' }}>
-            <span className="node-icon" style={{ userSelect: 'none' }}><ImageIcon size={14} /></span>
-            <span className="node-title" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {title}
-            </span>
+
+          <div className="node-header" style={{ cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+              <span className="node-icon" style={{ userSelect: 'none', display: 'flex', alignItems: 'center' }}>
+                <ImageIcon size={14} />
+              </span>
+              <span className="node-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {title}
+              </span>
+            </div>
           </div>
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <button
-              onClick={() => fileRef.current?.click()}
-              style={{ padding: '8px 16px', cursor: 'pointer', background: 'transparent', border: '1px dashed var(--border)', borderRadius: '6px', color: 'var(--text-muted)' }}
+
+          <div
+            className="nodrag nopan"
+            onClick={() => fileRef.current?.click()}
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              gap: '8px',
+              cursor: 'pointer',
+              background: 'var(--surface)',
+              borderBottomLeftRadius: 'var(--radius-lg)',
+              borderBottomRightRadius: 'var(--radius-lg)',
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                height: '100%',
+                border: '2px dashed var(--border)',
+                borderRadius: '8px',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                padding: '12px',
+                boxSizing: 'border-box',
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = 'var(--accent)'
+                e.currentTarget.style.background = 'var(--accent-glow, rgba(200, 155, 94, 0.05))'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = 'var(--border)'
+                e.currentTarget.style.background = 'transparent'
+              }}
             >
-              选择图片
-            </button>
+              <Upload size={22} style={{ color: 'var(--accent)' }} />
+              <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text)' }}>
+                点击上传本地图片
+              </span>
+              <span style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                支持 JPG、PNG、WebP
+              </span>
+            </div>
           </div>
+
           <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFileChange} />
           <Handle type="source" position={Position.Right} />
         </div>

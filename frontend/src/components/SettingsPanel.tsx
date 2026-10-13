@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
-import { Lightbulb } from 'lucide-react'
+import { Lightbulb, Palette, CheckCircle2, AlertCircle, RefreshCw, Loader2 } from 'lucide-react'
 import { useStore } from '../store'
-import { api } from '../api'
+import { api, imageGenApi } from '../api'
 import { ProviderData } from '../types'
 
 export default function SettingsPanel() {
@@ -20,9 +20,19 @@ export default function SettingsPanel() {
   const [localMaxUndo, setLocalMaxUndo] = useState<number>(5) 
   const [showRestartWarning, setShowRestartWarning] = useState<boolean>(false)
 
+  // 🎨 生图模型配置状态
+  const [imageModelPath, setImageModelPath] = useState('')
+  const [activeLoadedPath, setActiveLoadedPath] = useState('')
+  const [imageGenStatus, setImageGenStatus] = useState<'ready' | 'standby' | 'offline'>('offline')
+  const [imageGenGpu, setImageGenGpu] = useState('')
+  const [imageGenCandidates, setImageGenCandidates] = useState<string[]>([])
+  const [savingImageModel, setSavingImageModel] = useState(false)
+  const [imageModelFeedback, setImageModelFeedback] = useState<{ ok: boolean; msg: string } | null>(null)
+
   useEffect(() => {
     if (settingsOpen) {
       loadProviders()
+      loadImageModelConfig()
       setShowRestartWarning(false) 
       setLocalMaxUndo(useStore.getState().maxUndoSteps) // 每次打开同步全局撤销设置
     }
@@ -31,6 +41,69 @@ export default function SettingsPanel() {
   if (!settingsOpen) return null
 
   const loadProviders = () => api.getProviders().then(setProviders)
+
+  const loadImageModelConfig = async () => {
+    setImageModelFeedback(null)
+    try {
+      const mainRes = await api.getImageModel().catch(() => ({ model_path: '' }))
+      if (mainRes.model_path) {
+        setImageModelPath(mainRes.model_path)
+      }
+
+      const imgConfig = await imageGenApi.getConfig()
+      if (imgConfig.status !== 'offline') {
+        setImageGenStatus(imgConfig.status as any)
+        setActiveLoadedPath(imgConfig.model_path || '')
+        if (!mainRes.model_path && imgConfig.model_path) {
+          setImageModelPath(imgConfig.model_path)
+        }
+        if (imgConfig.gpu) setImageGenGpu(imgConfig.gpu)
+        if (imgConfig.candidate_paths) setImageGenCandidates(imgConfig.candidate_paths)
+      } else {
+        setImageGenStatus('offline')
+      }
+    } catch {
+      setImageGenStatus('offline')
+    }
+  }
+
+  const handleSaveImageModel = async () => {
+    const trimmed = imageModelPath.trim()
+    if (!trimmed) {
+      setImageModelFeedback({ ok: false, msg: '请输入有效的模型绝对路径' })
+      return
+    }
+
+    setSavingImageModel(true)
+    setImageModelFeedback(null)
+
+    try {
+      // 1. 同步保存到系统配置 SQLite + config.json
+      await api.updateImageModel(trimmed)
+
+      // 2. 若生图服务在线，通知服务加载/重载
+      if (imageGenStatus !== 'offline') {
+        const res = await imageGenApi.updateConfig(trimmed)
+        if (res.ok) {
+          setImageGenStatus('ready')
+          setActiveLoadedPath(res.model_path || trimmed)
+          setImageModelFeedback({ ok: true, msg: '模型路径已保存，生图服务已成功载入就绪！' })
+        }
+      } else {
+        setImageModelFeedback({
+          ok: true,
+          msg: '模型路径已保存至配置文件！启动生图服务 start.sh 时将自动从此路径加载。',
+        })
+      }
+    } catch (err: any) {
+      setImageModelFeedback({
+        ok: false,
+        msg: err.message || '保存模型路径失败，请检查路径是否存在',
+      })
+    } finally {
+      setSavingImageModel(false)
+    }
+  }
 
   const startCreate = () => {
     setEditing({ id: '', name: '', type: 'local', base_url: 'http://localhost:8080/v1', api_key: '', model: '', is_default: false })
@@ -192,6 +265,169 @@ export default function SettingsPanel() {
                 </div>
               ))}
               <button className="btn-add" onClick={startCreate}>+ 添加新的 API</button>
+
+              {/* ═════════════════════════════════════════════════════ */}
+              {/* 🎨 本地 AI 生图模型 (Qwen-Image-2.1) 配置区 */}
+              {/* ═════════════════════════════════════════════════════ */}
+              <div style={{ marginTop: '24px', paddingTop: '16px', borderTop: '1px dashed var(--border)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Palette size={16} style={{ color: 'var(--accent)' }} />
+                    <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>
+                      本地 AI 生图模型 (Qwen-Image-2.1)
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        padding: '2px 8px',
+                        borderRadius: '12px',
+                        fontWeight: 500,
+                        background:
+                          imageGenStatus === 'ready'
+                            ? 'rgba(34, 197, 94, 0.15)'
+                            : imageGenStatus === 'standby'
+                            ? 'rgba(234, 179, 8, 0.15)'
+                            : 'rgba(148, 163, 184, 0.15)',
+                        color:
+                          imageGenStatus === 'ready'
+                            ? '#22c55e'
+                            : imageGenStatus === 'standby'
+                            ? '#eab308'
+                            : 'var(--text-muted)',
+                        border: `1px solid ${
+                          imageGenStatus === 'ready'
+                            ? 'rgba(34, 197, 94, 0.3)'
+                            : imageGenStatus === 'standby'
+                            ? 'rgba(234, 179, 8, 0.3)'
+                            : 'rgba(148, 163, 184, 0.2)'
+                        }`,
+                      }}
+                    >
+                      {imageGenStatus === 'ready'
+                        ? `🟢 已就绪 ${imageGenGpu ? `(${imageGenGpu})` : ''}`
+                        : imageGenStatus === 'standby'
+                        ? '🟡 在线 (等待加载)'
+                        : '⚪ 服务未启动 (:8099)'}
+                    </span>
+                    <button
+                      className="btn-sm"
+                      onClick={loadImageModelConfig}
+                      title="刷新检测生图服务状态"
+                      style={{ padding: '2px 6px', display: 'flex', alignItems: 'center' }}
+                    >
+                      <RefreshCw size={12} />
+                    </button>
+                  </div>
+                </div>
+
+                <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '12px', lineHeight: 1.4 }}>
+                  支持将 Qwen-Image-2.1 / Diffusers 权重存放在任意磁盘或路径。模型常驻显存，调用无额外延迟。
+                </p>
+
+                {activeLoadedPath && (
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      color: 'var(--text-muted)',
+                      marginBottom: '8px',
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    当前加载模型: <code style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>{activeLoadedPath}</code>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
+                  <input
+                    type="text"
+                    value={imageModelPath}
+                    onChange={(e) => setImageModelPath(e.target.value)}
+                    placeholder="输入模型绝对路径，如 /home/guang/models/qwen2.1-turbo"
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      fontSize: '13px',
+                      background: 'var(--bg-input, var(--surface))',
+                      border: '1px solid var(--border)',
+                      borderRadius: '4px',
+                      color: 'var(--text)',
+                      fontFamily: 'var(--font-mono)',
+                    }}
+                  />
+                  <button
+                    className="btn-sm primary"
+                    onClick={handleSaveImageModel}
+                    disabled={savingImageModel}
+                    style={{ display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}
+                  >
+                    {savingImageModel ? (
+                      <>
+                        <Loader2 size={13} className="spin" />
+                        保存并生效中...
+                      </>
+                    ) : (
+                      '保存并生效'
+                    )}
+                  </button>
+                </div>
+
+                {imageGenCandidates.length > 0 && (
+                  <div style={{ marginBottom: '10px' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginRight: '6px' }}>
+                      检测到本地推荐路径:
+                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                      {imageGenCandidates.map((cand) => (
+                        <button
+                          key={cand}
+                          type="button"
+                          onClick={() => setImageModelPath(cand)}
+                          style={{
+                            fontSize: '11px',
+                            padding: '2px 8px',
+                            background: 'var(--surface-hover, rgba(255,255,255,0.06))',
+                            border: '1px solid var(--border)',
+                            borderRadius: '12px',
+                            color: 'var(--text)',
+                            cursor: 'pointer',
+                            fontFamily: 'var(--font-mono)',
+                          }}
+                        >
+                          {cand}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {imageModelFeedback && (
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '4px',
+                      fontSize: '12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      marginBottom: '10px',
+                      background: imageModelFeedback.ok
+                        ? 'rgba(34, 197, 94, 0.1)'
+                        : 'rgba(239, 68, 68, 0.1)',
+                      color: imageModelFeedback.ok ? '#22c55e' : '#ef4444',
+                      border: `1px solid ${
+                        imageModelFeedback.ok
+                          ? 'rgba(34, 197, 94, 0.3)'
+                          : 'rgba(239, 68, 68, 0.3)'
+                      }`,
+                    }}
+                  >
+                    {imageModelFeedback.ok ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+                    <span>{imageModelFeedback.msg}</span>
+                  </div>
+                )}
+              </div>
 
               {/* ═════════════════════════════════════════════════════ */}
               {/* 🛡️ 系统底层限制配置区 */}

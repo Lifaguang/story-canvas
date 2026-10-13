@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReactFlow } from 'reactflow'
-import { Download, FileText, Upload, MessageSquare, ImageIcon, FolderOpen, Save, Pencil, Trash2, ExternalLink } from 'lucide-react'
+import { Download, FileText, Upload, MessageSquare, ImageIcon, FolderOpen, Save, Pencil, Trash2, ExternalLink, Sparkles } from 'lucide-react'
 import { useStore } from '../store'
 import { api } from '../api'
 import { canvasHistoryApi } from './Canvas'
@@ -48,37 +48,43 @@ export default function ContextMenu() {
   // 🌟 记录每次右键动作的唯一特征，确保每次右键都拥有全新 key 重新触发进场弹出动效
   const menuKey = contextMenu ? `${contextMenu.x}_${contextMenu.y}_${contextMenu.type}` : 'closed'
 
+  // 🌟 计算安全坐标：精准避让屏幕底部与右侧边缘，支持向上/向左智能翻转
+  const calcCoords = (menu: NonNullable<typeof contextMenu>, el?: HTMLDivElement | null) => {
+    const estH = menu.type === 'pane' ? 246 : menu.type === 'boxSelect' ? 82 : (menu.nodeType === 'image' || menu.nodeType === 'ai_image') ? 124 : 82
+    const estW = 145
+    // 采用实际 offsetHeight / scrollHeight，避免 CSS scale 动效缩放导致高度低估
+    const menuHeight = el ? Math.max(el.offsetHeight || 0, el.scrollHeight || 0, estH) : estH
+    const menuWidth = el ? Math.max(el.offsetWidth || 0, el.scrollWidth || 0, estW) : estW
+
+    const padding = 12
+    let x = menu.x + 4
+    let y = menu.y + 4
+
+    // 底部超界：向上翻转弹出
+    if (y + menuHeight > window.innerHeight - padding) {
+      y = menu.y - menuHeight - 4
+    }
+
+    // 右侧超界：向左翻转弹出
+    if (x + menuWidth > window.innerWidth - padding) {
+      x = menu.x - menuWidth - 4
+    }
+
+    // 严密视口双向兜底（确保无论向上还是向下翻转，都不超出屏幕可视区域）
+    y = Math.max(padding, Math.min(y, window.innerHeight - menuHeight - padding))
+    x = Math.max(padding, Math.min(x, window.innerWidth - menuWidth - padding))
+
+    return { x, y }
+  }
+
   // 🌟 智能视口边缘避让与气泡纵向定位
   useLayoutEffect(() => {
     if (!contextMenu) {
       setCoords(null)
       return
     }
-    if (!ref.current) return
-    const rect = ref.current.getBoundingClientRect()
-    const padding = 12
-    let x = contextMenu.x + 4
-    let y = contextMenu.y + 4
-
-    // 底部超界：向上翻转弹出
-    if (y + rect.height > window.innerHeight - padding) {
-      y = contextMenu.y - rect.height - 4
-    }
-    // 顶部超界兜底
-    if (y < padding) {
-      y = padding
-    }
-
-    // 右侧超界：向左翻转弹出
-    if (x + rect.width > window.innerWidth - padding) {
-      x = contextMenu.x - rect.width - 4
-    }
-    // 左侧超界兜底
-    if (x < padding) {
-      x = padding
-    }
-
-    setCoords({ x, y })
+    const computed = calcCoords(contextMenu, ref.current)
+    setCoords(computed)
   }, [contextMenu])
 
   // 🌟 新建节点：0ms UI先行闪现
@@ -88,17 +94,19 @@ export default function ContextMenu() {
     const id = `${type}-${Date.now()}`
     
     const titles: Record<string, string> = {
-      document: '新文档', chat: '新对话', group: '新分组', image: '新图片'
+      document: '新文档', chat: '新对话', group: '新分组', image: '新图片', ai_image: 'AI 生图'
     }
     
     const dataStr = type === 'group'
       ? JSON.stringify({ color: 'var(--group-default)', opacity: 0.12 })
       : type === 'image'
       ? JSON.stringify({ base64: '' })
+      : type === 'ai_image'
+      ? JSON.stringify({ prompt: '', aspect_ratio: '1:1', autoGen: false })
       : '{}'
 
-    const width = type === 'group' ? 400 : type === 'image' ? 320 : 250
-    const height = type === 'group' ? 250 : type === 'image' ? 180 : 100
+    const width = type === 'group' ? 400 : type === 'image' ? 320 : type === 'ai_image' ? 300 : 250
+    const height = type === 'group' ? 250 : type === 'image' ? 180 : type === 'ai_image' ? 260 : 100
 
     setNodes(nds => {
       const newNode = {
@@ -111,7 +119,9 @@ export default function ContextMenu() {
           group_id: '',
           color: type === 'group' ? 'var(--group-default)' : undefined,
           opacity: type === 'group' ? 0.12 : undefined,
-          base64: type === 'image' ? '' : undefined
+          base64: type === 'image' ? '' : undefined,
+          prompt: type === 'ai_image' ? '' : undefined,
+          aspect_ratio: type === 'ai_image' ? '1:1' : undefined,
         },
         style: { width, height },
         zIndex: type === 'group' ? -10 : undefined,
@@ -302,6 +312,8 @@ export default function ContextMenu() {
 
   const isGroup = contextMenu.nodeType === 'group'
 
+  const currentCoords = coords || calcCoords(contextMenu)
+
   return (
     <>
       <input
@@ -316,9 +328,8 @@ export default function ContextMenu() {
         key={menuKey}
         className="context-menu bubble-menu"
         style={{
-          left: coords ? coords.x : contextMenu.x + 4,
-          top: coords ? coords.y : contextMenu.y + 4,
-          visibility: coords ? 'visible' : 'hidden',
+          left: currentCoords.x,
+          top: currentCoords.y,
         }}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -344,12 +355,16 @@ export default function ContextMenu() {
               <ImageIcon size={15} />
               <span>上传图片</span>
             </button>
+            <button className="bubble-capsule-island ai-image" onClick={() => createNode('ai_image')}>
+              <Sparkles size={15} />
+              <span>AI 生图</span>
+            </button>
           </>
         )}
 
         {contextMenu.type === 'node' && (
           <>
-            {!isGroup && contextMenu.nodeType !== 'image' && (
+            {!isGroup && contextMenu.nodeType !== 'image' && contextMenu.nodeType !== 'ai_image' && (
               <button
                 className="bubble-capsule-island open"
                 onClick={() => {
@@ -362,7 +377,7 @@ export default function ContextMenu() {
               </button>
             )}
 
-            {contextMenu.nodeType === 'image' && (
+            {(contextMenu.nodeType === 'image' || contextMenu.nodeType === 'ai_image') && (
               <>
                 <button className="bubble-capsule-island rename" onClick={handleRenameImage}>
                   <Pencil size={15} />
@@ -376,10 +391,11 @@ export default function ContextMenu() {
                     const node = getNodes().find(n => n.id === nid)
                     if (!node) return
                     const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
-                    if (!parsedData.base64) { alert('请先上传图片'); return }
+                    const imgSrc = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : parsedData.base64
+                    if (!imgSrc) { alert('暂无图片内容'); return }
                     
                     const a = document.createElement('a')
-                    a.href = parsedData.base64
+                    a.href = imgSrc
                     a.download = `${parsedData.title || node.data?.title || 'download'}.png`
                     a.click()
                   }}

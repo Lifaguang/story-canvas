@@ -755,22 +755,33 @@ export default function ProjectList() {
       />
 
       {/* 右键菜单 */}
-      {contextMenu && (
-        <div
-          style={{
-            position: 'fixed',
-            zIndex: 10000,
-            left: contextMenu.x,
-            top: contextMenu.y,
-            backgroundColor: 'var(--surface-2)',
-            border: '1px solid var(--border)',
-            borderRadius: '10px',
-            boxShadow: 'var(--shadow-lg)',
-            minWidth: '160px',
-            padding: '6px',
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
+      {contextMenu && (() => {
+        const h = 90
+        const w = 160
+        const pad = 12
+        let top = contextMenu.y + 4
+        let left = contextMenu.x + 4
+        if (top + h > window.innerHeight - pad) top = contextMenu.y - h - 4
+        if (left + w > window.innerWidth - pad) left = contextMenu.x - w - 4
+        top = Math.max(pad, Math.min(top, window.innerHeight - h - pad))
+        left = Math.max(pad, Math.min(left, window.innerWidth - w - pad))
+
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              zIndex: 10000,
+              left,
+              top,
+              backgroundColor: 'var(--surface-2)',
+              border: '1px solid var(--border)',
+              borderRadius: '10px',
+              boxShadow: 'var(--shadow-lg)',
+              minWidth: '160px',
+              padding: '6px',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
           <button
             onClick={handleRename}
             style={{
@@ -816,7 +827,7 @@ export default function ProjectList() {
             删除项目
           </button>
         </div>
-      )}
+      ) })()}
 
       {/* ── 顶部导航栏 ── */}
       <header

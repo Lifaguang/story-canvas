@@ -20,6 +20,7 @@ import DocumentNode from './nodes/DocumentNode'
 import ChatNode from './nodes/ChatNode'
 import GroupNode from './nodes/GroupNode'
 import ImageNode from './nodes/ImageNode'
+import AiImageNode from './nodes/AiImageNode'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
 import { getNodeAbsolutePosition, getNodeBounds, buildNodePersistPayload } from '../utils/position'
@@ -135,7 +136,7 @@ export default function Canvas() {
             contentSnapshots[nid] = { type: 'chat', convMessages: conv.messages, convSystemPrompt: conv.system_prompt, convProviderId: conv.provider_id }
           }
         } catch {}
-      } else if (node.type === 'image') {
+      } else if (node.type === 'image' || node.type === 'ai_image') {
         // 🛡️ 图片节点：从节点 data 中直接提取 base64（已在前端状态中）
         const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : (node.data || {})
         if (parsedData.base64) {
@@ -214,7 +215,7 @@ export default function Canvas() {
              await retryWrite(() => api.updateConversation(n.id, convUp as any), 3).catch(()=>{})
            }
          }
-       } else if (n.type === 'image' && snap?.base64 !== undefined) {
+       } else if ((n.type === 'image' || n.type === 'ai_image') && snap?.base64 !== undefined) {
          // 🛡️ 图片节点：用快照中的 base64 还原图片内容
          const parsedData = typeof n.data === 'string' ? JSON.parse(n.data || '{}') : (n.data || {})
          parsedData.base64 = snap.base64
@@ -293,7 +294,8 @@ export default function Canvas() {
     document: DocumentNode,
     chat:     ChatNode,
     group:    GroupNode,
-    image:    ImageNode, 
+    image:    ImageNode,
+    ai_image: AiImageNode,
   }), [])
 
   const displayNodes = useMemo(() => {
@@ -1282,7 +1284,7 @@ export default function Canvas() {
       return
     }
 
-  if (node.type === 'image') {
+  if (node.type === 'image' || node.type === 'ai_image') {
       const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
       
       // 🌟 同样在这里兼容新版 URL 和老版 Base64
@@ -1423,6 +1425,232 @@ export default function Canvas() {
     return () => document.removeEventListener('pointerdown', onDown)
   }, [setGroupEditMode, setBoxSelection, setNodes])
 
+  // 📋 节点剪贴板状态（用于快捷键 Ctrl+C / Ctrl+V）
+  const clipboardRef = useRef<{
+    nodes: Array<{
+      id: string
+      type: string
+      x: number
+      y: number
+      width: number
+      height: number
+      title: string
+      data: any
+      group_id: string
+      docContent?: string
+      docHtml?: string
+      convMessages?: string
+      convSystemPrompt?: string
+      convProviderId?: string
+    }>
+    edges: Array<{
+      source: string
+      target: string
+      type: string
+      note: string
+    }>
+    pasteCount: number
+  } | null>(null)
+
+  const handleCopyNodes = useCallback(async () => {
+    const bs = useStore.getState().boxSelection
+    const selNodes = nodesRef.current.filter(n => n.selected || (bs && bs.nodeIds.includes(n.id)))
+    if (selNodes.length === 0) return
+
+    // 如果选中的包含分组节点，将分组内所有成员节点一并加入复制列表
+    let nodesToCopy = [...selNodes]
+    selNodes.forEach(n => {
+      if (n.type === 'group') {
+        const members = nodesRef.current.filter(m => (m.data as any)?.group_id === n.id)
+        members.forEach(m => {
+          if (!nodesToCopy.some(exist => exist.id === m.id)) {
+            nodesToCopy.push(m)
+          }
+        })
+      }
+    })
+
+    const copiedNodeIds = new Set(nodesToCopy.map(n => n.id))
+
+    // 抓取复制节点之间相互连接的连线
+    const copiedEdges = edgesRef.current
+      .filter(e => copiedNodeIds.has(e.source) && copiedNodeIds.has(e.target))
+      .map(e => ({
+        source: e.source,
+        target: e.target,
+        type: (e.data as any)?.edgeType || 'inherit',
+        note: (e.data as any)?.note || '',
+      }))
+
+    // 抓取各个节点的完整内容
+    const copiedItems = await Promise.all(
+      nodesToCopy.map(async (n) => {
+        const parsedData = typeof n.data === 'string' ? JSON.parse(n.data || '{}') : (n.data || {})
+        const item: any = {
+          id: n.id,
+          type: n.type,
+          x: n.position.x,
+          y: n.position.y,
+          width: Number(n.style?.width) || 250,
+          height: Number(n.style?.height) || 100,
+          title: n.data?.title || '',
+          data: { ...parsedData },
+          group_id: (n.data as any)?.group_id || '',
+        }
+
+        if (n.type === 'document') {
+          try {
+            const doc = await api.getDoc(n.id)
+            if (doc) {
+              item.docContent = doc.content
+              item.docHtml = doc.html
+            }
+          } catch {}
+        } else if (n.type === 'chat') {
+          try {
+            const conv = await api.getConversation(n.id)
+            if (conv) {
+              item.convMessages = conv.messages
+              item.convSystemPrompt = conv.system_prompt
+              item.convProviderId = conv.provider_id
+            }
+          } catch {}
+        }
+
+        return item
+      })
+    )
+
+    clipboardRef.current = {
+      nodes: copiedItems,
+      edges: copiedEdges,
+      pasteCount: 0,
+    }
+  }, [])
+
+  const handlePasteNodes = useCallback(async () => {
+    if (!clipboardRef.current || clipboardRef.current.nodes.length === 0) return
+
+    clipboardRef.current.pasteCount += 1
+    const offset = clipboardRef.current.pasteCount * 40
+    const now = Date.now()
+
+    // 1. 生成旧 ID -> 新 ID 的映射表
+    const idMap = new Map<string, string>()
+    clipboardRef.current.nodes.forEach((item, index) => {
+      const newId = `${item.type}-${now}-${index}`
+      idMap.set(item.id, newId)
+    })
+
+    // 2. 构建新节点列表
+    const newNodes: Node[] = clipboardRef.current.nodes.map((item) => {
+      const newId = idMap.get(item.id)!
+      const newGroupId = item.group_id && idMap.has(item.group_id) ? idMap.get(item.group_id)! : ''
+      const nodeData = {
+        ...item.data,
+        group_id: newGroupId,
+        title: item.title,
+        autoGen: false,
+      }
+
+      return {
+        id: newId,
+        type: item.type,
+        position: { x: item.x + offset, y: item.y + offset },
+        data: nodeData,
+        style: { width: item.width, height: item.height },
+        selected: true,
+        zIndex: item.type === 'group' ? -10 : undefined,
+      }
+    })
+
+    // 3. 构建新连线列表
+    const newEdges: Edge[] = []
+    clipboardRef.current.edges.forEach((e, index) => {
+      const newSource = idMap.get(e.source)
+      const newTarget = idMap.get(e.target)
+      if (newSource && newTarget) {
+        const edgeId = `e-${newSource}-${newTarget}-${now}-${index}`
+        newEdges.push({
+          id: edgeId,
+          source: newSource,
+          target: newTarget,
+          data: { edgeType: e.type, note: e.note },
+          style: edgeStyles[e.type] || edgeStyles.inherit,
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            width: 16,
+            height: 16,
+            color: (edgeStyles[e.type] || edgeStyles.inherit).stroke as string,
+          },
+          label: e.note || undefined,
+          labelStyle: { fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'DM Mono' },
+          labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
+          labelBgPadding: [6, 3] as [number, number],
+          labelBgBorderRadius: 3,
+        })
+      }
+    })
+
+    // 4. 压入历史栈以支持 Ctrl+Z 撤销
+    pushCanvasHistory()
+
+    // 5. 更新最新位置映射表
+    newNodes.forEach(n => {
+      latestPositionsRef.current[n.id] = { x: n.position.x, y: n.position.y }
+    })
+
+    // 6. 立即更新前端状态（UI 零延迟呈现）
+    setNodes((prev) => [...prev.map(n => ({ ...n, selected: false })), ...newNodes])
+    if (newEdges.length > 0) {
+      setEdges((prev) => prev.concat(newEdges))
+    }
+
+    // 7. 异步持久化到后端 SQLite
+    for (const n of newNodes) {
+      const orig = clipboardRef.current.nodes.find(o => idMap.get(o.id) === n.id)!
+      await retryWrite(() => api.createNode({
+        id: n.id,
+        type: n.type as any,
+        x: n.position.x,
+        y: n.position.y,
+        width: n.style?.width as number,
+        height: n.style?.height as number,
+        title: n.data.title,
+        data: JSON.stringify(n.data),
+        collapsed: false,
+        group_id: n.data.group_id || '',
+      }), 3).catch(() => {})
+
+      if (n.type === 'document' && orig.docContent !== undefined) {
+        await retryWrite(() => api.createDoc({
+          node_id: n.id,
+          title: n.data.title,
+          content: orig.docContent,
+          html: orig.docHtml || '',
+        }), 3).catch(() => {})
+      } else if (n.type === 'chat' && orig.convMessages !== undefined) {
+        const convUp: Record<string, any> = {}
+        if (orig.convMessages) convUp.messages = orig.convMessages
+        if (orig.convSystemPrompt) convUp.system_prompt = orig.convSystemPrompt
+        if (orig.convProviderId) convUp.provider_id = orig.convProviderId
+        if (Object.keys(convUp).length > 0) {
+          await retryWrite(() => api.updateConversation(n.id, convUp as any), 3).catch(() => {})
+        }
+      }
+    }
+
+    for (const e of newEdges) {
+      await retryWrite(() => api.createEdge({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        type: (e.data as any)?.edgeType || 'inherit',
+        note: (e.data as any)?.note || '',
+      }), 3).catch(() => {})
+    }
+  }, [setNodes, setEdges, pushCanvasHistory])
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName
@@ -1461,6 +1689,20 @@ export default function Canvas() {
         return
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        const sel = window.getSelection()
+        if (sel && sel.toString().trim().length > 0) return
+        e.preventDefault()
+        handleCopyNodes()
+        return
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        e.preventDefault()
+        handlePasteNodes()
+        return
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         handleUndo()
@@ -1488,7 +1730,7 @@ export default function Canvas() {
 
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [setNodes, setEdges, setContextMenu, closePanel, setBoxSelection, setGroupEditMode, pushCanvasHistory, handleUndo])
+  }, [setNodes, setEdges, setContextMenu, closePanel, setBoxSelection, setGroupEditMode, pushCanvasHistory, handleUndo, handleCopyNodes, handlePasteNodes])
 
   const boxSelectionScreenRect = useMemo(() => {
     if (!boxSelection) return null
@@ -1517,6 +1759,7 @@ export default function Canvas() {
       <ReactFlow
         nodes={displayNodes}
         edges={edges}
+        connectionRadius={32}
         onNodesChange={wrappedOnNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
@@ -1680,19 +1923,31 @@ export default function Canvas() {
         </div>
       )}
 
-      {edgeDropMenu && (
-        <div className="context-menu bubble-menu" style={{ left: edgeDropMenu.x, top: edgeDropMenu.y, zIndex: 100 }}>
-          <button className="bubble-capsule-island doc" onClick={() => handleEdgeDropCreate('document')}>
-            <FileText size={15} /><span>新建文档</span>
-          </button>
-          <button className="bubble-capsule-island chat" onClick={() => handleEdgeDropCreate('chat')}>
-            <MessageSquare size={15} /><span>新建对话</span>
-          </button>
-          <button className="bubble-capsule-island upload" onClick={() => edgeDropFileRef.current?.click()}>
-            <Upload size={15} /><span>上传文档</span>
-          </button>
-        </div>
-      )}
+      {edgeDropMenu && (() => {
+        const h = 124
+        const w = 140
+        const pad = 12
+        let top = edgeDropMenu.y + 4
+        let left = edgeDropMenu.x + 4
+        if (top + h > window.innerHeight - pad) top = edgeDropMenu.y - h - 4
+        if (left + w > window.innerWidth - pad) left = edgeDropMenu.x - w - 4
+        top = Math.max(pad, Math.min(top, window.innerHeight - h - pad))
+        left = Math.max(pad, Math.min(left, window.innerWidth - w - pad))
+
+        return (
+          <div className="context-menu bubble-menu" style={{ left, top, zIndex: 100 }}>
+            <button className="bubble-capsule-island doc" onClick={() => handleEdgeDropCreate('document')}>
+              <FileText size={15} /><span>新建文档</span>
+            </button>
+            <button className="bubble-capsule-island chat" onClick={() => handleEdgeDropCreate('chat')}>
+              <MessageSquare size={15} /><span>新建对话</span>
+            </button>
+            <button className="bubble-capsule-island upload" onClick={() => edgeDropFileRef.current?.click()}>
+              <Upload size={15} /><span>上传文档</span>
+            </button>
+          </div>
+        )
+      })()}
       <input ref={edgeDropFileRef} type="file" accept=".txt,.md,.text" style={{ display: 'none' }} onChange={handleEdgeDropUpload} />
 
       {boxRender && (

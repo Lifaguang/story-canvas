@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -100,6 +101,8 @@ func (h *RouterHandler) registerRoutes() {
 	// 设置
 	m.HandleFunc("GET /api/settings/max-nodes", h.handleGetMaxNodes)
 	m.HandleFunc("PUT /api/settings/max-nodes", h.handleUpdateMaxNodes)
+	m.HandleFunc("GET /api/settings/image-model", h.handleGetImageModel)
+	m.HandleFunc("PUT /api/settings/image-model", h.handleUpdateImageModel)
 
 	// 搜索
 	m.HandleFunc("GET /api/search", h.handleSearch)
@@ -1326,6 +1329,39 @@ func (h *RouterHandler) handleUpdateMaxNodes(w http.ResponseWriter, r *http.Requ
 	ai.MaxUpstreamNodes = req.MaxNodes
 	_, _ = database.ExecWrite(database.GlobalDB, "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('max_upstream_nodes', ?)", fmt.Sprintf("%d", req.MaxNodes))
 	jsonOK(w, map[string]int{"max_upstream_nodes": ai.MaxUpstreamNodes})
+}
+
+func (h *RouterHandler) handleGetImageModel(w http.ResponseWriter, r *http.Request) {
+	var path string
+	_ = database.GlobalDB.QueryRow("SELECT value FROM system_settings WHERE key = 'image_model_path'").Scan(&path)
+	if path == "" {
+		configBytes, err := os.ReadFile("services/image_gen/config.json")
+		if err == nil {
+			var cfg struct {
+				ModelPath string `json:"model_path"`
+			}
+			if json.Unmarshal(configBytes, &cfg) == nil {
+				path = cfg.ModelPath
+			}
+		}
+	}
+	jsonOK(w, map[string]string{"model_path": path})
+}
+
+func (h *RouterHandler) handleUpdateImageModel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ModelPath string `json:"model_path"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	req.ModelPath = strings.TrimSpace(req.ModelPath)
+
+	_, _ = database.ExecWrite(database.GlobalDB, "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('image_model_path', ?)", req.ModelPath)
+
+	_ = os.MkdirAll("services/image_gen", 0755)
+	cfgData, _ := json.MarshalIndent(map[string]string{"model_path": req.ModelPath}, "", "  ")
+	_ = os.WriteFile("services/image_gen/config.json", cfgData, 0644)
+
+	jsonOK(w, map[string]any{"ok": true, "model_path": req.ModelPath})
 }
 
 func (h *RouterHandler) handleSearch(w http.ResponseWriter, r *http.Request) {

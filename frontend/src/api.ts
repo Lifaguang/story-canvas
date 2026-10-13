@@ -245,6 +245,14 @@ export const api = {
       body: { max_nodes: maxNodes },
     }),
 
+  getImageModel: () => req<{ model_path: string }>('/settings/image-model'),
+
+  updateImageModel: (modelPath: string) =>
+    req<{ ok: boolean; model_path: string }>('/settings/image-model', {
+      method: 'PUT',
+      body: { model_path: modelPath },
+    }),
+
   // 画布导入导出
   exportCanvas: () => req<any>('/canvas/export'),
 
@@ -277,4 +285,79 @@ export const api = {
     }),
 }
 
+// 🎨 Qwen-Image-2.1 本地生图/图生图/图像编辑服务客户端
+export const imageGenApi = {
+  health: async (): Promise<{ status: string; model_path?: string; configured_path?: string; gpu?: string }> => {
+    try {
+      const res = await fetch('http://127.0.0.1:8099/health', { method: 'GET' })
+      if (!res.ok) throw new Error('Service unavailable')
+      return await res.json()
+    } catch {
+      return { status: 'offline' }
+    }
+  },
+  getConfig: async (): Promise<{
+    status: string
+    model_path?: string
+    configured_path?: string
+    exists?: boolean
+    gpu?: string
+    candidate_paths?: string[]
+  }> => {
+    try {
+      const res = await fetch('http://127.0.0.1:8099/config', { method: 'GET' })
+      if (!res.ok) throw new Error('Service unavailable')
+      return await res.json()
+    } catch {
+      return { status: 'offline' }
+    }
+  },
+  updateConfig: async (modelPath: string): Promise<{
+    ok: boolean
+    model_path?: string
+    message?: string
+  }> => {
+    const res = await fetch('http://127.0.0.1:8099/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_path: modelPath }),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }))
+      throw new Error(err.detail || '更新模型路径失败')
+    }
+    return await res.json()
+  },
+  generate: async (params: {
+    prompt: string
+    aspect_ratio?: string
+    seed?: number
+    images?: string[]
+  }): Promise<{
+    success: boolean
+    image: string
+    width: number
+    height: number
+    is_edit?: boolean
+    ref_images_count?: number
+  }> => {
+    const res = await fetch('http://127.0.0.1:8099/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: params.prompt,
+        aspect_ratio: params.aspect_ratio || '1:1',
+        seed: params.seed ?? -1,
+        images: params.images || [],
+      }),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }))
+      throw new Error(err.detail || '生图/图片编辑失败')
+    }
+    return await res.json()
+  },
+}
+
 export default api
+

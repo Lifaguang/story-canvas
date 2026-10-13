@@ -2,8 +2,10 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useStore } from '../store'
 import { DocEditor, ChatPanel } from './SidePanel'
 import { api } from '../api'
-import { useReactFlow } from 'reactflow'
-import { FileText, MessageSquare, ClipboardList, ClipboardPaste } from 'lucide-react'
+import { useReactFlow, MarkerType } from 'reactflow'
+import { FileText, MessageSquare, ClipboardList, ClipboardPaste, Sparkles } from 'lucide-react'
+import AiImageGenMenuButton from './AiImageGenMenuButton'
+import { getStoredRatio, getRatioConfig } from '../utils/imageGen'
 
 export default function NodeModal() {
   const { modalNode, closeModal } = useStore()
@@ -25,7 +27,7 @@ export default function NodeModal() {
 
   // ── 自定义右键菜单状态机 ──
   const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string } | null>(null)
-  const { setNodes } = useReactFlow()
+  const { setNodes, setEdges } = useReactFlow()
 
   // 监听 Esc 键退出弹窗 & 点击任意处关闭自定义右键菜单
   useEffect(() => {
@@ -252,14 +254,122 @@ export default function NodeModal() {
       style: { width: 250, height: 100 }
     }))
 
+    const edgeId = `e-${modalNode.nodeId}-${newId}-${Date.now()}`
+    const edgeType = 'inherit'
+    const edgeNote = '从正文片段创建'
+
+    setEdges((eds) => eds.concat({
+      id: edgeId,
+      source: modalNode.nodeId!,
+      target: newId,
+      data: { edgeType, note: edgeNote },
+      style: { stroke: 'var(--edge-inherit)', strokeWidth: 2 },
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 16, height: 16,
+        color: 'var(--edge-inherit)',
+      },
+      label: edgeNote,
+      labelStyle: { fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'DM Mono' },
+      labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
+      labelBgPadding: [6, 3] as [number, number],
+      labelBgBorderRadius: 3,
+    }))
+
     api.createNode({
       id: newId, type: 'document', x: newX, y: newY,
       width: 250, height: 100, title: nodeTitle, data: '{}',
       collapsed: false, group_id: '',
     }).then(() => {
       api.createDoc({ node_id: newId, title: nodeTitle, content: text, html: '' }).catch(() => {})
+      api.createEdge({
+        id: edgeId,
+        source: modalNode.nodeId!,
+        target: newId,
+        type: edgeType,
+        note: edgeNote,
+      }).catch(() => {})
     }).catch(() => {})
-  }, [modalNode.nodeId, menu?.selectedText, setNodes])
+  }, [modalNode.nodeId, menu?.selectedText, setNodes, setEdges])
+
+  const isCreatingImageRef = useRef(false)
+  // ── 从选中文本创建配图节点 ──
+  const handleCreateImageFromMenu = useCallback(async (chosenRatio?: string) => {
+    if (isCreatingImageRef.current || !modalNode.nodeId || !menu?.selectedText) return
+    isCreatingImageRef.current = true
+    try {
+      const text = menu.selectedText
+      setMenu(null)
+      window.getSelection()?.removeAllRanges()
+
+      const targetRatio = chosenRatio || getStoredRatio()
+      const ratioCfg = getRatioConfig(targetRatio)
+
+      let parentX = 400, parentY = 200, parentW = 250
+      try {
+        const canvas = await api.getCanvas()
+        const parent = canvas.nodes.find((n: any) => n.id === modalNode.nodeId)
+        if (parent) { parentX = parent.x; parentY = parent.y; parentW = parent.width || 250 }
+      } catch {}
+
+      const newId = 'ai_img-' + Date.now()
+      const newX = parentX + parentW + 120
+      const newY = parentY + Math.random() * 80 - 40
+      const snippet = text.slice(0, 6).replace(/\n/g, ' ')
+      const nodeTitle = '配图：' + snippet + (text.length > 6 ? '...' : '')
+      const nodeDataObj = {
+        prompt: text,
+        autoGen: true,
+        aspect_ratio: targetRatio,
+        title: nodeTitle,
+      }
+
+      setNodes((nds) => nds.concat({
+        id: newId, type: 'ai_image', position: { x: newX, y: newY },
+        data: nodeDataObj,
+        style: { width: ratioCfg.nodeWidth, height: ratioCfg.nodeHeight }
+      }))
+
+      const edgeId = `e-${modalNode.nodeId}-${newId}-${Date.now()}`
+      const edgeType = 'reference'
+      const edgeNote = '划选生成配图'
+
+      setEdges((eds) => eds.concat({
+        id: edgeId,
+        source: modalNode.nodeId!,
+        target: newId,
+        data: { edgeType, note: edgeNote },
+        style: { stroke: 'var(--edge-reference)', strokeWidth: 2 },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 16, height: 16,
+          color: 'var(--edge-reference)',
+        },
+        label: edgeNote,
+        labelStyle: { fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'DM Mono' },
+        labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
+        labelBgPadding: [6, 3] as [number, number],
+        labelBgBorderRadius: 3,
+      }))
+
+      // 落库时存 autoGen: false，只有当前挂载实例执行生图
+      api.createNode({
+        id: newId, type: 'ai_image', x: newX, y: newY,
+        width: ratioCfg.nodeWidth, height: ratioCfg.nodeHeight, title: nodeTitle, data: JSON.stringify({ ...nodeDataObj, autoGen: false }),
+        collapsed: false, group_id: '',
+      }).then(() => {
+        api.createEdge({
+          id: edgeId,
+          source: modalNode.nodeId!,
+          target: newId,
+          type: edgeType,
+          note: edgeNote,
+        }).catch(() => {})
+      }).catch(() => {})
+    } finally {
+      setTimeout(() => { isCreatingImageRef.current = false }, 1000)
+    }
+  }, [modalNode.nodeId, menu?.selectedText, setNodes, setEdges])
 
  if (!isOpen) return null
 
@@ -358,45 +468,66 @@ export default function NodeModal() {
       </div>
 
       {/* ── 极简自定义交互右键菜单 ── */}
-      {menu && (
-        <div
-          key={`${menu.x}_${menu.y}`}
-          className="context-menu bubble-menu"
-          style={{
-            position: 'fixed',
-            top: `${Math.min(menu.y + 2, window.innerHeight - 130)}px`,
-            left: `${Math.min(menu.x + 4, window.innerWidth - 130)}px`,
-            zIndex: 10000,
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            className="bubble-capsule-island copy"
-            onClick={handleCustomCopy}
+      {menu && (() => {
+        const hasExtra = Boolean(menu.selectedText && menu.selectedText.length >= 2)
+        const menuH = hasExtra ? 168 : 86
+        const menuW = 150
+        const pad = 12
+        let top = menu.y + 2
+        let left = menu.x + 4
+
+        if (top + menuH > window.innerHeight - pad) {
+          top = menu.y - menuH - 4
+        }
+        if (left + menuW > window.innerWidth - pad) {
+          left = menu.x - menuW - 4
+        }
+        top = Math.max(pad, Math.min(top, window.innerHeight - menuH - pad))
+        left = Math.max(pad, Math.min(left, window.innerWidth - menuW - pad))
+
+        return (
+          <div
+            key={`${menu.x}_${menu.y}`}
+            className="context-menu bubble-menu"
+            style={{
+              position: 'fixed',
+              top: `${top}px`,
+              left: `${left}px`,
+              zIndex: 10000,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <ClipboardList size={15} />
-            <span>复制</span>
-          </button>
-          <button
-            className={`bubble-capsule-island paste ${modalNode.type !== 'doc' ? 'disabled' : ''}`}
-            onClick={modalNode.type === 'doc' ? handleCustomPaste : undefined}
-            disabled={modalNode.type !== 'doc'}
-            title={modalNode.type === 'doc' ? '粘贴' : '当前节点类型不可粘贴'}
-          >
-            <ClipboardPaste size={15} />
-            <span>粘贴</span>
-          </button>
-          {menu.selectedText && menu.selectedText.length >= 2 && (
             <button
-              className="bubble-capsule-island doc"
-              onClick={handleCreateChildFromMenu}
+              className="bubble-capsule-island copy"
+              onClick={handleCustomCopy}
             >
-              <FileText size={15} />
-              <span>创建子节点</span>
+              <ClipboardList size={15} />
+              <span>复制</span>
             </button>
-          )}
-        </div>
-      )}
+            <button
+              className={`bubble-capsule-island paste ${modalNode.type !== 'doc' ? 'disabled' : ''}`}
+              onClick={modalNode.type === 'doc' ? handleCustomPaste : undefined}
+              disabled={modalNode.type !== 'doc'}
+              title={modalNode.type === 'doc' ? '粘贴' : '当前节点类型不可粘贴'}
+            >
+              <ClipboardPaste size={15} />
+              <span>粘贴</span>
+            </button>
+            {hasExtra && (
+              <>
+                <button
+                  className="bubble-capsule-island doc"
+                  onClick={handleCreateChildFromMenu}
+                >
+                  <FileText size={15} />
+                  <span>创建子节点</span>
+                </button>
+                <AiImageGenMenuButton onGenerate={(ratio) => handleCreateImageFromMenu(ratio)} />
+              </>
+            )}
+          </div>
+        )
+      })()}
     </div>
   )
 }

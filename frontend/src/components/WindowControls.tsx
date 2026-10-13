@@ -37,10 +37,14 @@ export default function WindowControls() {
   useEffect(() => {
     const updateMaxState = async () => {
       try {
+        let isMax = false
         if ((window as any).runtime?.WindowIsMaximised) {
-          const max = await (window as any).runtime.WindowIsMaximised()
-          setIsMaximized(Boolean(max))
+          isMax = Boolean(await (window as any).runtime.WindowIsMaximised())
+        } else if (window.innerWidth >= window.screen.availWidth && window.innerHeight >= window.screen.availHeight) {
+          isMax = true
         }
+        setIsMaximized(isMax)
+        document.documentElement.setAttribute('data-wails-maximized', isMax ? 'true' : 'false')
       } catch {}
     }
 
@@ -53,10 +57,14 @@ export default function WindowControls() {
     toggleMaximizeWindow()
     setTimeout(async () => {
       try {
+        let isMax = false
         if ((window as any).runtime?.WindowIsMaximised) {
-          const max = await (window as any).runtime.WindowIsMaximised()
-          setIsMaximized(Boolean(max))
+          isMax = Boolean(await (window as any).runtime.WindowIsMaximised())
+        } else if (window.innerWidth >= window.screen.availWidth && window.innerHeight >= window.screen.availHeight) {
+          isMax = true
         }
+        setIsMaximized(isMax)
+        document.documentElement.setAttribute('data-wails-maximized', isMax ? 'true' : 'false')
       } catch {}
     }, 120)
   }

@@ -1,6 +1,6 @@
 export interface CanvasNodeData {
   id: string
-  type: 'document' | 'chat' | 'group' | 'image'
+  type: 'document' | 'chat' | 'group' | 'image' | 'ai_image'
   x: number
   y: number
   width: number

@@ -197,8 +197,8 @@ function GroupNode({ id, data, selected }: NodeProps) {
   return (
     <div className="group-wrap" style={containerStyle}>
       {/* 左右 Handle */}
-      <Handle type="target" position={Position.Left} style={{ opacity: 0 }} />
-      <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
+      <Handle type="target" position={Position.Left} style={{ opacity: 0, pointerEvents: 'none', display: 'none' }} />
+      <Handle type="source" position={Position.Right} style={{ opacity: 0, pointerEvents: 'none', display: 'none' }} />
 
       {/* ── 顶部左上角常驻标头标签（干净典雅，不遮挡内部卡片） ── */}
       <div
