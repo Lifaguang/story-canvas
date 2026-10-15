@@ -84,51 +84,24 @@ def get_pipeline():
             detail=f"未找到 Qwen-Image 模型目录，请在设置中配置有效路径。候选路径: {CANDIDATE_PATHS}"
         )
 
-    print(f"[*] 正在从本地路径加载 Qwen-Image-2.1-Turbo (全 GPU 极速架构): {model_dir}")
-    from transformers import BitsAndBytesConfig, Qwen3VLForConditionalGeneration
+    print(f"[*] 正在从本地路径加载 Qwen-Image-2.1-Turbo (原生 bfloat16 全精度架构): {model_dir}")
     from diffusers import QwenImage21Pipeline
 
-    # 1. 文本编码器量化策略 (默认启用 8-bit 高精度量化，兼顾超高精度语义与显存安全)
-    quant_mode = os.environ.get("TEXT_ENCODER_QUANT", "8bit").lower()
-    if quant_mode == "4bit":
-        bnb_config = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.bfloat16,
-            bnb_4bit_quant_type="nf4",
-        )
-        quant_desc = "4-bit NF4 (6.2GB)"
-    else:
-        bnb_config = BitsAndBytesConfig(load_in_8bit=True)
-        quant_desc = "8-bit INT8 (9.3GB 高精度)"
-
-    text_encoder_path = os.path.join(model_dir, "text_encoder")
-    te_kwargs = {}
-    if not os.path.exists(text_encoder_path):
-        te_kwargs["subfolder"] = "text_encoder"
-        target_te_path = model_dir
-    else:
-        target_te_path = text_encoder_path
-
-    text_encoder_quant = Qwen3VLForConditionalGeneration.from_pretrained(
-        target_te_path,
-        quantization_config=bnb_config,
-        device_map="cuda:0",
-        **te_kwargs
-    )
-
-    # 2. 加载 Pipeline，DiT Transformer (13.8GB bf16 高保真) 与 VAE 全部常驻 GPU 显存
+    # 1. 采用原生 bfloat16 加载 Pipeline (零量化、零精度损失)
     pipe = QwenImage21Pipeline.from_pretrained(
         model_dir,
-        text_encoder=text_encoder_quant,
         dtype=torch.bfloat16,
     )
+    # 2. 文本编码器 (16.34GB bfloat16) 卸载至 CPU 内存，完全不占显存空间
+    pipe.text_encoder.to("cpu")
+    # 3. 图像生成器 DiT Transformer (13.88GB) 与 VAE (0.5GB) 常驻 GPU 显存
     pipe.transformer.to("cuda")
     pipe.vae.to("cuda")
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
     model_loaded_path = model_dir
-    print(f"[+] 全 GPU 极速架构加载就绪！TextEncoder({quant_desc}) + DiT(bf16: 13.8GB) + VAE 共占 ~23.5GB 显存，生图仅需 4 秒左右！")
+    print(f"[+] 原生 bfloat16 全精度架构加载就绪！(TextEncoder 100% bfloat16, DiT+VAE 100% bfloat16, 无 tiling/无 slicing 原生解码)")
     return pipe
 
 class GenerateRequest(BaseModel):
@@ -136,6 +109,7 @@ class GenerateRequest(BaseModel):
     aspect_ratio: str = "1:1"  # "1:1", "16:9", "9:16", "3:4", "4:3", "original"
     seed: int = -1
     images: list[str] | None = None  # 支持单张或多张参考图片 (base64 data-URL / HTTP URL / 本地文件路径)
+    offload_mode: str = "gpu_swap"  # "gpu_swap" (编码时上显卡，编码后卸载) 或 "cpu_direct" (CPU计算避免PCIe传输)
 
 class ConfigRequest(BaseModel):
     model_path: str
@@ -157,7 +131,8 @@ def health():
         "model_path": model_loaded_path or find_model_path(),
         "configured_path": load_saved_model_path(),
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None",
-        "text_encoder_quant": os.environ.get("TEXT_ENCODER_QUANT", "8bit"),
+        "text_encoder_dtype": "bfloat16 (原生全精度)",
+        "default_offload_mode": os.environ.get("TEXT_ENCODER_OFFLOAD", "gpu_swap"),
     }
 
 @app.get("/config")
@@ -169,7 +144,8 @@ def get_config():
         "configured_path": load_saved_model_path(),
         "exists": os.path.exists(current_path) if current_path else False,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None",
-        "text_encoder_quant": os.environ.get("TEXT_ENCODER_QUANT", "8bit"),
+        "text_encoder_dtype": "bfloat16 (原生全精度)",
+        "default_offload_mode": os.environ.get("TEXT_ENCODER_OFFLOAD", "gpu_swap"),
         "candidate_paths": [p for p in CANDIDATE_PATHS if os.path.exists(p)],
     }
 
@@ -272,6 +248,43 @@ def generate_image(req: GenerateRequest):
     with generation_lock:
         with torch.no_grad():
             try:
+                mode = (req.offload_mode or os.environ.get("TEXT_ENCODER_OFFLOAD", "gpu_swap")).lower()
+                if mode == "gpu_swap":
+                    # 1. 若 DiT 在 GPU，先移到 CPU 腾出显存空间容纳 16GB 的 bfloat16 文本编码器
+                    if pipeline.transformer.device.type == "cuda":
+                        pipeline.transformer.to("cpu")
+                        pipeline.vae.to("cpu")
+                        torch.cuda.empty_cache()
+
+                    # 2. 将纯血 bfloat16 文本编码器移入 GPU 极速编码
+                    pipeline.text_encoder.to("cuda")
+                    p_emb, p_mask, _ = pipeline._get_qwen_prompt_embeds(
+                        prompt=call_kwargs.get("prompt"),
+                        image=call_kwargs.get("image"),
+                        device=torch.device("cuda"),
+                    )
+
+                    # 3. 编码完成后立即卸载回 CPU 释放 16GB 显存
+                    pipeline.text_encoder.to("cpu")
+                    torch.cuda.empty_cache()
+
+                    # 4. 换入 DiT 与 VAE 到 GPU 满血执行去噪与原生 VAE 解码
+                    pipeline.transformer.to("cuda")
+                    pipeline.vae.to("cuda")
+                else:
+                    # CPU 直算模式 (CPU 直接执行 bfloat16 词嵌入矩阵乘，免去 PCIe 搬运)
+                    p_emb, p_mask, _ = pipeline._get_qwen_prompt_embeds(
+                        prompt=call_kwargs.get("prompt"),
+                        image=call_kwargs.get("image"),
+                        device=torch.device("cpu"),
+                    )
+                    p_emb = p_emb.to("cuda")
+                    p_mask = p_mask.to("cuda") if p_mask is not None else None
+
+                call_kwargs["prompt_embeds"] = p_emb
+                call_kwargs["prompt_embeds_mask"] = p_mask
+                call_kwargs.pop("prompt", None)
+
                 image = pipeline(**call_kwargs).images[0]
 
                 buf = BytesIO()
