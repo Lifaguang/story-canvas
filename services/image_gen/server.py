@@ -3,8 +3,10 @@ import sys
 import json
 import base64
 import threading
+import warnings
 from io import BytesIO
 import urllib.request
+warnings.filterwarnings("ignore", message=".*MatMul8bitLt.*")
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -86,12 +88,19 @@ def get_pipeline():
     from transformers import BitsAndBytesConfig, Qwen3VLForConditionalGeneration
     from diffusers import QwenImage21Pipeline
 
-    # 1. 使用 NF4 4-bit 显卡原生物化加载 Text Encoder (仅占 6.2GB 显存，文本编码 0.19 秒极速完成)
-    bnb_config = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_compute_dtype=torch.bfloat16,
-        bnb_4bit_quant_type="nf4",
-    )
+    # 1. 文本编码器量化策略 (默认启用 8-bit 高精度量化，兼顾超高精度语义与显存安全)
+    quant_mode = os.environ.get("TEXT_ENCODER_QUANT", "8bit").lower()
+    if quant_mode == "4bit":
+        bnb_config = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_quant_type="nf4",
+        )
+        quant_desc = "4-bit NF4 (6.2GB)"
+    else:
+        bnb_config = BitsAndBytesConfig(load_in_8bit=True)
+        quant_desc = "8-bit INT8 (9.3GB 高精度)"
+
     text_encoder_path = os.path.join(model_dir, "text_encoder")
     te_kwargs = {}
     if not os.path.exists(text_encoder_path):
@@ -100,10 +109,9 @@ def get_pipeline():
     else:
         target_te_path = text_encoder_path
 
-    text_encoder_4bit = Qwen3VLForConditionalGeneration.from_pretrained(
+    text_encoder_quant = Qwen3VLForConditionalGeneration.from_pretrained(
         target_te_path,
         quantization_config=bnb_config,
-        torch_dtype=torch.bfloat16,
         device_map="cuda:0",
         **te_kwargs
     )
@@ -111,16 +119,18 @@ def get_pipeline():
     # 2. 加载 Pipeline，DiT Transformer (13.8GB bf16 高保真) 与 VAE 全部常驻 GPU 显存
     pipe = QwenImage21Pipeline.from_pretrained(
         model_dir,
-        text_encoder=text_encoder_4bit,
+        text_encoder=text_encoder_quant,
         dtype=torch.bfloat16,
     )
     pipe.transformer.to("cuda")
     pipe.vae.to("cuda")
+    pipe.vae.enable_tiling()
+    pipe.vae.enable_slicing()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
     model_loaded_path = model_dir
-    print(f"[+] 全 GPU 极速架构加载就绪！TextEncoder(4-bit: 6.2GB) + DiT(bf16: 13.8GB) + VAE 共占 20.1GB 显存，生图仅需 3~4 秒！")
+    print(f"[+] 全 GPU 极速架构加载就绪！TextEncoder({quant_desc}) + DiT(bf16: 13.8GB) + VAE 共占 ~23.5GB 显存，生图仅需 4 秒左右！")
     return pipe
 
 class GenerateRequest(BaseModel):
@@ -149,6 +159,7 @@ def health():
         "model_path": model_loaded_path or find_model_path(),
         "configured_path": load_saved_model_path(),
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None",
+        "text_encoder_quant": os.environ.get("TEXT_ENCODER_QUANT", "8bit"),
     }
 
 @app.get("/config")
@@ -160,6 +171,7 @@ def get_config():
         "configured_path": load_saved_model_path(),
         "exists": os.path.exists(current_path) if current_path else False,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None",
+        "text_encoder_quant": os.environ.get("TEXT_ENCODER_QUANT", "8bit"),
         "candidate_paths": [p for p in CANDIDATE_PATHS if os.path.exists(p)],
     }
 
