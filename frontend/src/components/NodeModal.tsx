@@ -6,6 +6,7 @@ import { useReactFlow, MarkerType } from 'reactflow'
 import { FileText, MessageSquare, ClipboardList, ClipboardPaste, Sparkles } from 'lucide-react'
 import AiImageGenMenuButton from './AiImageGenMenuButton'
 import { getStoredRatio, getRatioConfig } from '../utils/imageGen'
+import { readClipboardText, writeClipboardText } from '../utils/clipboard'
 
 export default function NodeModal() {
   const { modalNode, closeModal } = useStore()
@@ -199,7 +200,7 @@ export default function NodeModal() {
   const handleCustomCopy = async () => {
     const selectedText = window.getSelection()?.toString()
     if (selectedText) {
-      await navigator.clipboard.writeText(selectedText)
+      await writeClipboardText(selectedText)
     }
     setMenu(null)
   }
@@ -208,7 +209,7 @@ export default function NodeModal() {
   const handleCustomPaste = async () => {
     if (modalNode.type !== 'doc') return
     try {
-      const text = await navigator.clipboard.readText()
+      const text = await readClipboardText()
       const activeEl = document.activeElement as HTMLTextAreaElement | HTMLInputElement
       
       if (activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT')) {

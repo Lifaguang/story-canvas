@@ -1975,7 +1975,10 @@ export default function Canvas() {
             <button className="bubble-capsule-island chat" onClick={() => handleEdgeDropCreate('chat')}>
               <MessageSquare size={15} /><span>新建对话</span>
             </button>
-            <button className="bubble-capsule-island upload" onClick={() => edgeDropFileRef.current?.click()}>
+            <button className="bubble-capsule-island upload" onClick={() => {
+              setEdgeDropMenu(null)
+              edgeDropFileRef.current?.click()
+            }}>
               <Upload size={15} /><span>上传文档</span>
             </button>
           </div>

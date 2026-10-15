@@ -12,6 +12,7 @@ export default function ContextMenu() {
   const { screenToFlowPosition, getNodes, setNodes, setEdges } = useReactFlow()
   const ref = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const imageFileRef = useRef<HTMLInputElement>(null)
   const uploadPosRef = useRef<{ x: number; y: number } | null>(null)
   const [coords, setCoords] = useState<{ x: number; y: number } | null>(null)
 
@@ -170,14 +171,25 @@ export default function ContextMenu() {
   const startUpload = useCallback(() => {
     if (!contextMenu) return
     uploadPosRef.current = { x: contextMenu.x, y: contextMenu.y }
+    setContextMenu(null) // 🌟 立即关闭右键菜单，取消选择文件时菜单也不会残留！
     fileRef.current?.click()
-  }, [contextMenu])
+  }, [contextMenu, setContextMenu])
+
+  const startImageUpload = useCallback(() => {
+    if (!contextMenu) return
+    uploadPosRef.current = { x: contextMenu.x, y: contextMenu.y }
+    setContextMenu(null) // 🌟 立即关闭右键菜单，取消选择文件时菜单也不会残留！
+    imageFileRef.current?.click()
+  }, [contextMenu, setContextMenu])
 
   // 🌟 上传文档
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     setContextMenu(null)
-    if (!file || !uploadPosRef.current) return
+    if (!file || !uploadPosRef.current) {
+      e.target.value = ''
+      return
+    }
 
     const text = await file.text()
     const name = file.name.replace(/\.\w+$/, '')
@@ -203,6 +215,92 @@ export default function ContextMenu() {
       api.createDoc({ node_id: id, title: name, content: text, html: '' }).catch(() => {})
     }).catch(() => {})
 
+    e.target.value = ''
+  }
+
+  // 🌟 上传图片直接创建节点（无需先创建空白节点再点击上传）
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    setContextMenu(null)
+    if (!file || !uploadPosRef.current) {
+      e.target.value = ''
+      return
+    }
+
+    const defaultTitle = file.name.replace(/\.[^/.]+$/, '')
+    const pos = screenToFlowPosition({
+      x: uploadPosRef.current.x,
+      y: uploadPosRef.current.y,
+    })
+    uploadPosRef.current = null
+
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('x', pos.x.toString())
+      formData.append('y', pos.y.toString())
+      formData.append('type', 'image')
+      formData.append('title', defaultTitle)
+
+      const newNode = await api.uploadAndCreateNode(formData)
+      if (newNode) {
+        const parsedData = typeof newNode.data === 'string' ? JSON.parse(newNode.data || '{}') : (newNode.data || {})
+        setNodes((nds) => nds.concat({
+          id: newNode.id,
+          type: newNode.type,
+          position: { x: newNode.x, y: newNode.y },
+          data: {
+            ...parsedData,
+            title: newNode.title,
+            collapsed: false,
+            group_id: '',
+          },
+          style: {
+            width: newNode.width || 320,
+            height: newNode.height || 240,
+          },
+        }))
+        e.target.value = ''
+        return
+      }
+    } catch (err) {
+      console.warn('后端 uploadAndCreateNode 异常，转为前端 fallback 创建:', err)
+    }
+
+    // 前端直接 FileReader 回退
+    const reader = new FileReader()
+    reader.onload = async (ev) => {
+      const b64 = ev.target?.result as string
+      const img = new Image()
+      img.onload = async () => {
+        const ratio = img.naturalWidth / img.naturalHeight
+        const currentWidth = 320
+        const adaptiveHeight = Math.round(currentWidth / ratio)
+        const id = `image-${Date.now()}`
+        const rfNode = {
+          id,
+          type: 'image',
+          position: { x: pos.x, y: pos.y },
+          data: { title: defaultTitle, base64: b64, collapsed: false, group_id: '' },
+          style: { width: currentWidth, height: adaptiveHeight },
+        }
+        setNodes((nds) => nds.concat(rfNode))
+        api.createNode({
+          id,
+          type: 'image',
+          x: pos.x,
+          y: pos.y,
+          width: currentWidth,
+          height: adaptiveHeight,
+          title: defaultTitle,
+          data: JSON.stringify({ base64: b64, title: defaultTitle }),
+          collapsed: false,
+          group_id: '',
+        }).catch(() => {})
+      }
+      img.src = b64
+    }
+    reader.readAsDataURL(file)
     e.target.value = ''
   }
 
@@ -323,6 +421,13 @@ export default function ContextMenu() {
         style={{ display: 'none' }}
         onChange={handleFileUpload}
       />
+      <input
+        ref={imageFileRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={handleImageUpload}
+      />
       <div
         ref={ref}
         key={menuKey}
@@ -351,7 +456,7 @@ export default function ContextMenu() {
               <Upload size={15} />
               <span>上传文档</span>
             </button>
-            <button className="bubble-capsule-island image" onClick={() => createNode('image')}>
+            <button className="bubble-capsule-island image" onClick={startImageUpload}>
               <ImageIcon size={15} />
               <span>上传图片</span>
             </button>

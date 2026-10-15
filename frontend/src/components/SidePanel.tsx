@@ -9,6 +9,7 @@ import PromptModal from './PromptModal' // 🌟 挂载新划分的军火库弹�
 import ExtractModal from './ExtractModal' // 🌟 挂载独立提炼舱弹窗
 import AiImageGenMenuButton from './AiImageGenMenuButton'
 import { getStoredRatio, getRatioConfig } from '../utils/imageGen'
+import { readClipboardText, writeClipboardText } from '../utils/clipboard'
 
 // ═══════════════════════════════════════════
 // 简易 Markdown 渲染
@@ -234,6 +235,7 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
   useEffect(() => { docRef.current = doc }, [doc])
   useEffect(() => { summaryRef.current = summary }, [summary])
 
+  const cursorPosRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 })
   const menuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string; source: 'edit' | 'preview' } | null>(null)
@@ -324,17 +326,25 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
     e.preventDefault()
     e.stopPropagation()
     if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
-    const source: 'edit' | 'preview' = (e.currentTarget as HTMLElement).classList.contains('doc-textarea') ? 'edit' : 'preview'
+    const isTa = (e.currentTarget as HTMLElement).classList.contains('doc-textarea')
+    const source: 'edit' | 'preview' = isTa ? 'edit' : 'preview'
+    if (isTa) {
+      const ta = e.currentTarget as HTMLTextAreaElement
+      cursorPosRef.current = {
+        start: ta.selectionStart || 0,
+        end: ta.selectionEnd || 0,
+      }
+    }
     const selectedText = window.getSelection()?.toString().trim() || undefined
     setMenu({ x: e.clientX, y: e.clientY, selectedText, source })
-    // 2s 后自动关闭
-    menuTimerRef.current = setTimeout(() => { setMenu(null); menuTimerRef.current = null }, 2000)
+    // 3.5s 后自动关闭
+    menuTimerRef.current = setTimeout(() => { setMenu(null); menuTimerRef.current = null }, 3500)
   }, [])
 
   const handleCustomCopy = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
     const text = window.getSelection()?.toString()
-    if (text) await navigator.clipboard.writeText(text)
+    if (text) await writeClipboardText(text)
     if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
     setMenu(null)
   }, [])
@@ -366,13 +376,10 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
     if (ta) {
       ta.focus()
       try {
-        let text = ''
-        if (navigator.clipboard?.readText) {
-          text = await navigator.clipboard.readText().catch(() => '')
-        }
+        const text = await readClipboardText()
         if (text) {
-          const start = ta.selectionStart || 0
-          const end = ta.selectionEnd || 0
+          const start = cursorPosRef.current.start ?? ta.selectionStart ?? 0
+          const end = cursorPosRef.current.end ?? ta.selectionEnd ?? 0
           const val = latestContentRef.current
           const newText = val.slice(0, start) + text + val.slice(end)
           onContentChange(newText)
@@ -380,12 +387,9 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
             ta.focus()
             ta.setSelectionRange(start + text.length, start + text.length)
           })
-        } else {
-          document.execCommand('paste')
         }
       } catch (err) {
-        console.warn('Clipboard paste fallback triggered', err)
-        document.execCommand('paste')
+        console.warn('Clipboard paste failed:', err)
       }
     }
     setMenu(null)
@@ -1173,14 +1177,14 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
   const handleCustomCopy = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
     const text = window.getSelection()?.toString()
-    if (text) await navigator.clipboard.writeText(text)
+    if (text) await writeClipboardText(text)
     setMenu(null)
   }, [])
 
   const handleCustomPaste = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
     try {
-      const text = await navigator.clipboard.readText()
+      const text = await readClipboardText()
       const activeEl = document.activeElement as HTMLTextAreaElement
       if (activeEl && activeEl.tagName === 'TEXTAREA') {
         const start = activeEl.selectionStart || 0
