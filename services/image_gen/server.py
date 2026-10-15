@@ -124,8 +124,6 @@ def get_pipeline():
     )
     pipe.transformer.to("cuda")
     pipe.vae.to("cuda")
-    pipe.vae.enable_tiling()
-    pipe.vae.enable_slicing()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
