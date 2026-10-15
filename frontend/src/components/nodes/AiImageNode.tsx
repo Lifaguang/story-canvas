@@ -835,7 +835,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               </span>
             </div>
             <span style={{ fontSize: '9.5px', color: 'var(--accent)', opacity: 0.85 }}>
-              预计耗时 2~3 秒
+              极速绘制中 (约 6~7 秒)
             </span>
           </div>
 
