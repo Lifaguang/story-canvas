@@ -400,7 +400,7 @@ export default function SettingsPanel() {
                         </span>
                       </div>
                       <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                        文本编码仅需 0.2 秒 (长短文皆秒级)，整图生成 3.8~4.2 秒。显存占用 ~23.8GB。
+                        文本编码仅需 0.2 秒，整图约 3.8~4.2 秒。原生整图 VAE 全局解码 (已禁用 Tiling/Slicing)。
                       </div>
                     </div>
 
