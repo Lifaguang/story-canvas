@@ -455,7 +455,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
           {/* 全功能提示词抽屉 / 覆盖面板 */}
           {showPromptPanel && (
             <div
-              className="nodrag nopan"
+              className="nodrag nopan nowheel"
               style={{
                 position: 'absolute',
                 top: 0, left: 0, width: '100%', height: '100%',
@@ -469,9 +469,12 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 zIndex: 30,
                 boxSizing: 'border-box',
                 boxShadow: '0 8px 24px var(--shadow)',
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
               }}
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
             >
               {/* 顶栏：标题 + 快捷复制 + 关闭 */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '4px' }}>
@@ -594,8 +597,10 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
               {/* 描述词编辑框 */}
               <textarea
+                className="nowheel nodrag nopan"
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
+                onWheel={(e) => e.stopPropagation()}
                 placeholder={
                   activeRefImages.length > 1
                     ? '输入多图融合指令（如：将图1的角色放到图2的场景中）...'
@@ -618,6 +623,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                   outline: 'none',
                   boxSizing: 'border-box',
                   lineHeight: '1.4',
+                  overflowY: 'auto',
+                  overscrollBehavior: 'contain',
                 }}
               />
 
@@ -913,7 +920,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
           {/* AI 生图交互面板 */}
           <div
-            className="nodrag nopan"
+            className="nodrag nopan nowheel"
             style={{
               flex: 1,
               display: 'flex',
@@ -922,10 +929,12 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               gap: '6px',
               background: 'var(--surface)',
               overflowY: 'auto',
+              overscrollBehavior: 'contain',
               borderBottomLeftRadius: 'var(--radius-lg)',
               borderBottomRightRadius: 'var(--radius-lg)',
             }}
             onMouseDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
           >
             {/* 🎨 参考图列表栏（图生图 / 图像编辑 / 多图融合模式） */}
             {refImages.length > 0 && (
@@ -1066,8 +1075,10 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
             {/* 描述词输入框 */}
             <textarea
+              className="nowheel nodrag nopan"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              onWheel={(e) => e.stopPropagation()}
               placeholder={
                 activeRefImages.length > 1
                   ? '输入多图融合指令（如：将图1的角色放到图2的场景中 / 融合图1与图2的风格）...'
@@ -1091,6 +1102,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 outline: 'none',
                 boxSizing: 'border-box',
                 lineHeight: '1.4',
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
               }}
             />
 
