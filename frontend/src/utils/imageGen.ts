@@ -66,6 +66,28 @@ export const IMAGE_RATIO_OPTIONS: ImageRatioOption[] = [
     nodeWidth: 250,
     nodeHeight: 330,
   },
+  {
+    key: '3:2',
+    label: '3:2 相机',
+    ratio: '3:2',
+    width: 1248,
+    height: 832,
+    desc: '1248×832 · 单反相机/经典画幅',
+    shortDesc: '相机 1248×832',
+    nodeWidth: 330,
+    nodeHeight: 235,
+  },
+  {
+    key: '2:3',
+    label: '2:3 立绘',
+    ratio: '2:3',
+    width: 832,
+    height: 1248,
+    desc: '832×1248 · 竖版画幅/全身立绘',
+    shortDesc: '立绘 832×1248',
+    nodeWidth: 240,
+    nodeHeight: 335,
+  },
 ]
 
 export const DEFAULT_RATIO_KEY = '1:1'

@@ -3,6 +3,7 @@ import { Handle, Position, NodeResizer, useReactFlow, useStore as useReactFlowSt
 import { Sparkles, Wand2, Loader2, RefreshCw, X, Copy, Check, Pencil, Palette, Layers, Plus, Image as ImageIcon } from 'lucide-react'
 import { useStore } from '../../store'
 import { api, imageGenApi } from '../../api'
+import { getStoredRatio, setStoredRatio } from '../../utils/imageGen'
 
 export interface RefImage {
   nodeId: string
@@ -35,7 +36,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
   // AI 生图状态
   const [prompt, setPrompt] = useState<string>(parsedData.prompt || '')
-  const [aspectRatio, setAspectRatio] = useState<string>(parsedData.aspect_ratio || '1:1')
+  const [aspectRatio, setAspectRatio] = useState<string>(parsedData.aspect_ratio || getStoredRatio())
   const [generating, setGenerating] = useState(false)
   const [genError, setGenError] = useState('')
   const [refImages, setRefImages] = useState<RefImage[]>([])
@@ -209,6 +210,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
     setPrompt(targetPrompt)
     setAspectRatio(targetRatio)
+    if (targetRatio !== 'original') setStoredRatio(targetRatio)
     setGenerating(true)
     setGenError('')
 
@@ -613,7 +615,10 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'space-between' }}>
                 <select
                   value={aspectRatio}
-                  onChange={(e) => setAspectRatio(e.target.value)}
+                  onChange={(e) => {
+                    setAspectRatio(e.target.value)
+                    if (e.target.value !== 'original') setStoredRatio(e.target.value)
+                  }}
                   disabled={generating}
                   style={{
                     background: 'var(--surface-2)',
@@ -634,6 +639,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                   <option value="9:16">9:16 竖版 (768×1344)</option>
                   <option value="4:3">4:3 风景 (1152×896)</option>
                   <option value="3:4">3:4 肖像 (896×1152)</option>
+                  <option value="3:2">3:2 相机 (1248×832)</option>
+                  <option value="2:3">2:3 立绘 (832×1248)</option>
                 </select>
 
                 <div style={{ display: 'flex', gap: '4px' }}>
@@ -1000,7 +1007,10 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'space-between' }}>
               <select
                 value={aspectRatio}
-                onChange={(e) => setAspectRatio(e.target.value)}
+                onChange={(e) => {
+                  setAspectRatio(e.target.value)
+                  if (e.target.value !== 'original') setStoredRatio(e.target.value)
+                }}
                 disabled={generating}
                 style={{
                   background: 'var(--surface-2)',
@@ -1021,6 +1031,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 <option value="9:16">9:16 竖版 (768×1344)</option>
                 <option value="4:3">4:3 风景 (1152×896)</option>
                 <option value="3:4">3:4 肖像 (896×1152)</option>
+                <option value="3:2">3:2 相机 (1248×832)</option>
+                <option value="2:3">2:3 立绘 (832×1248)</option>
               </select>
 
               <button
