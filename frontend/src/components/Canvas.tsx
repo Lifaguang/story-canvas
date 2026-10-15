@@ -1666,8 +1666,24 @@ export default function Canvas() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement).contentEditable === 'true') return
+      // 🛡️ 当侧边栏、节点弹窗、搜索或设置开启时，全面禁止画布快捷键（防止打字/粘贴/删除误伤画布）
+      const st = useStore.getState()
+      if (st.sidePanel.type !== null || st.modalNode.type !== null || st.settingsOpen || st.searchOpen) {
+        return
+      }
+
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      const tag = target.tagName
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target.isContentEditable ||
+        Boolean(target.closest('input, textarea, select, [contenteditable="true"], .side-panel, .node-modal, .doc-body, .doc-editor, .modal-content-wrapper'))
+      ) {
+        return
+      }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()

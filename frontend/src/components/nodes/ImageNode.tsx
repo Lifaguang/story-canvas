@@ -135,18 +135,36 @@ export default memo(function ImageNode({ id, data, selected }: any) {
             boxShadow: 'var(--shadow-sm)',
             borderRadius: '6px',
             overflow: 'visible',
-            contain: 'layout paint style',
             willChange: 'transform',
           }}
         >
-          <Handle type="target" position={Position.Left} />
-          <Handle type="source" position={Position.Right} />
+          <Handle
+            type="target"
+            position={Position.Left}
+            style={{
+              left: '-8px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              zIndex: 50,
+            }}
+          />
+          <Handle
+            type="source"
+            position={Position.Right}
+            style={{
+              right: '-8px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              zIndex: 50,
+            }}
+          />
 
           <div style={{
             position: 'absolute',
             top: 0, left: 0, width: '100%', height: '100%',
             overflow: 'hidden',
             borderRadius: '6px',
+            contain: 'paint layout',
           }}>
             <img
               src={imgSrc}
@@ -274,7 +292,16 @@ export default memo(function ImageNode({ id, data, selected }: any) {
             position: 'relative',
           }}
         >
-          <Handle type="target" position={Position.Left} />
+          <Handle
+            type="target"
+            position={Position.Left}
+            style={{
+              left: '-8px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              zIndex: 50,
+            }}
+          />
 
           <div className="node-header" style={{ cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
@@ -339,7 +366,16 @@ export default memo(function ImageNode({ id, data, selected }: any) {
           </div>
 
           <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFileChange} />
-          <Handle type="source" position={Position.Right} />
+          <Handle
+            type="source"
+            position={Position.Right}
+            style={{
+              right: '-8px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              zIndex: 50,
+            }}
+          />
         </div>
       )}
     </>

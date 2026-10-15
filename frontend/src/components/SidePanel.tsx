@@ -229,10 +229,71 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
   const contentTimer = useRef<any>(null)
   const latestContentRef = useRef(content)
   const docRef = useRef(doc)
+  const summaryRef = useRef(summary)
+  useEffect(() => { latestContentRef.current = content }, [content])
+  useEffect(() => { docRef.current = doc }, [doc])
+  useEffect(() => { summaryRef.current = summary }, [summary])
 
   const menuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string; source: 'edit' | 'preview' } | null>(null)
+
+  // 🛡️ 从正文提取 <!--ai-summary--> 标记，展示纯净正文
+  const stripSummaryTag = (raw: string): { body: string; summary: string } => {
+    const markerStart = '\x3c!--ai-summary--\x3e'
+    const markerEnd = '\x3c!--/ai-summary--\x3e'
+    const sIdx = raw.indexOf(markerStart)
+    const eIdx = raw.indexOf(markerEnd)
+    if (sIdx >= 0 && eIdx > sIdx) {
+      const s = raw.slice(sIdx + markerStart.length, eIdx).trim()
+      let body = raw.slice(0, sIdx) + raw.slice(eIdx + markerEnd.length)
+      body = body.replace(/^\n\n/, '').replace(/^\n/, '')
+      return { body, summary: s }
+    }
+    return { body: raw, summary: '' }
+  }
+
+  // 🛡️ 保存时将 summary 拼回正文首段
+  const prependSummary = (body: string, sum: string): string => {
+    if (!sum.trim()) return body
+    const tag = '\x3c!--ai-summary--\x3e\n' + sum.trim() + '\n\x3c!--/ai-summary--\x3e\n\n'
+    return tag + body
+  }
+
+  const scheduleSave = useCallback((newContent: string) => {
+    clearTimeout(contentTimer.current)
+    setSaveStatus('unsaved')
+
+    contentTimer.current = setTimeout(() => {
+      const d = docRef.current
+      if (!d) return
+
+      setSaveStatus('saving')
+      // 🛡️ 标记摘要拼回正文首段后再落库
+      const withSummary = prependSummary(newContent, summaryRef.current)
+      api.updateDoc(d.id, { content: withSummary })
+        .then(() => {
+          setSaveStatus('saved')
+
+          // 本地优先：有摘要用摘要，无摘要取正文前60字
+          const previewText = summaryRef.current.trim() || (newContent.replace(/\n/g, ' ').slice(0, 60) + (newContent.length > 60 ? '...' : ''))
+
+          setNodes((nds) =>
+            nds.map((n) =>
+              n.id === nodeId
+                ? { ...n, data: { ...n.data, preview: previewText } }
+                : n
+            )
+          )
+        })
+        .catch(() => setSaveStatus('unsaved'))
+    }, 800)
+  }, [nodeId, setNodes])
+
+  const onContentChange = useCallback((val: string) => {
+    setContent(val)
+    scheduleSave(val)
+  }, [scheduleSave])
 
   // 清理 menu（含 timer）
   useEffect(() => {
@@ -301,31 +362,34 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
 
   const handleCustomPaste = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
-    try {
-      const text = await navigator.clipboard.readText()
-      const ta = textareaRef.current
-      if (ta) {
-        const start = ta.selectionStart
-        const end = ta.selectionEnd
-        const newText = content.slice(0, start) + text + content.slice(end)
-        setContent(newText)
-        scheduleSave(newText)
-        requestAnimationFrame(() => {
-          ta.focus()
-          ta.setSelectionRange(start + text.length, start + text.length)
-        })
+    const ta = textareaRef.current
+    if (ta) {
+      ta.focus()
+      try {
+        let text = ''
+        if (navigator.clipboard?.readText) {
+          text = await navigator.clipboard.readText().catch(() => '')
+        }
+        if (text) {
+          const start = ta.selectionStart || 0
+          const end = ta.selectionEnd || 0
+          const val = latestContentRef.current
+          const newText = val.slice(0, start) + text + val.slice(end)
+          onContentChange(newText)
+          requestAnimationFrame(() => {
+            ta.focus()
+            ta.setSelectionRange(start + text.length, start + text.length)
+          })
+        } else {
+          document.execCommand('paste')
+        }
+      } catch (err) {
+        console.warn('Clipboard paste fallback triggered', err)
+        document.execCommand('paste')
       }
-    } catch (err) { console.error('Paste failed', err) }
+    }
     setMenu(null)
-  }, [content])
-
-  // 同步 ref 避免闭包陷阱
-  useEffect(() => { latestContentRef.current = content }, [content])
-  useEffect(() => { docRef.current = doc }, [doc])
-
-  // 🛡️ summary 引用穿透闭包，确保 cleanup 拿到最新摘要值
-  const summaryRef = useRef(summary)
-  useEffect(() => { summaryRef.current = summary }, [summary])
+  }, [onContentChange])
 
   useEffect(() => {
     return () => {
@@ -350,29 +414,7 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
           .catch(() => {})
       }
     }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 🛡️ 从正文提取 <!--ai-summary--> 标记，展示纯净正文
-  const stripSummaryTag = (raw: string): { body: string; summary: string } => {
-    const markerStart = '\x3c!--ai-summary--\x3e'
-    const markerEnd = '\x3c!--/ai-summary--\x3e'
-    const sIdx = raw.indexOf(markerStart)
-    const eIdx = raw.indexOf(markerEnd)
-    if (sIdx >= 0 && eIdx > sIdx) {
-      const s = raw.slice(sIdx + markerStart.length, eIdx).trim()
-      let body = raw.slice(0, sIdx) + raw.slice(eIdx + markerEnd.length)
-      body = body.replace(/^\n\n/, '').replace(/^\n/, '')
-      return { body, summary: s }
-    }
-    return { body: raw, summary: '' }
-  }
-
-  // 🛡️ 保存时将 summary 拼回正文首段
-  const prependSummary = (body: string, sum: string): string => {
-    if (!sum.trim()) return body
-    const tag = '\x3c!--ai-summary--\x3e\n' + sum.trim() + '\n\x3c!--/ai-summary--\x3e\n\n'
-    return tag + body
-  }
+  }, [nodeId, setNodes])
 
   useEffect(() => {
     api.getDoc(nodeId).then((d) => {
@@ -400,41 +442,6 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
     })
   }, [nodeId])
 
-  const scheduleSave = useCallback((newContent: string) => {
-    clearTimeout(contentTimer.current)
-    setSaveStatus('unsaved')
-
-    contentTimer.current = setTimeout(() => {
-      const d = docRef.current
-      if (!d) return
-
-      setSaveStatus('saving')
-      // 🛡️ 标记摘要拼回正文首段后再落库
-      const withSummary = prependSummary(newContent, summary)
-      api.updateDoc(d.id, { content: withSummary })
-        .then(() => {
-          setSaveStatus('saved')
-
-          // 本地优先：有摘要用摘要，无摘要取正文前60字
-          const previewText = summary.trim() || (newContent.replace(/\n/g, ' ').slice(0, 60) + (newContent.length > 60 ? '...' : ''))
-
-          setNodes((nds) =>
-            nds.map((n) =>
-              n.id === nodeId
-                ? { ...n, data: { ...n.data, preview: previewText } }
-                : n
-            )
-          )
-        })
-        .catch(() => setSaveStatus('unsaved'))
-    }, 800)
-  }, [nodeId, setNodes])
-
-  const onContentChange = useCallback((val: string) => {
-    setContent(val)
-    scheduleSave(val)
-  }, [scheduleSave])
-
   const commitTitle = useCallback((newTitle: string) => {
     if (!newTitle.trim()) return
 
@@ -459,6 +466,16 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
 
   const switchMode = useCallback((mode: ViewMode) => {
     setViewMode(mode)
+    if (mode === 'edit' || mode === 'split') {
+      setTimeout(() => {
+        const ta = textareaRef.current
+        if (ta) {
+          ta.focus()
+          const len = ta.value.length
+          ta.setSelectionRange(len, len)
+        }
+      }, 30)
+    }
   }, [])
 
   const toggleWrap = useCallback((marker: string) => {
@@ -876,19 +893,19 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
           <div className="doc-toolbar-group">
             <button
               className={`doc-tool-btn mode ${viewMode === 'preview' ? 'active' : ''}`}
-              onPointerDown={(e) => { e.preventDefault(); switchMode('preview') }}
+              onClick={() => switchMode('preview')}
             >
               阅读
             </button>
             <button
               className={`doc-tool-btn mode ${viewMode === 'edit' ? 'active' : ''}`}
-              onPointerDown={(e) => { e.preventDefault(); switchMode('edit') }}
+              onClick={() => switchMode('edit')}
             >
               编辑
             </button>
             <button
               className={`doc-tool-btn mode ${viewMode === 'split' ? 'active' : ''}`}
-              onPointerDown={(e) => { e.preventDefault(); switchMode('split') }}
+              onClick={() => switchMode('split')}
             >
               分屏
             </button>
@@ -957,15 +974,39 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
 
         {/* ⚠️ 旧输入框行全量切除，消除臃肿白边 */}
 
-        <div className={`doc-body ${viewMode}`}>
+        <div
+          className={`doc-body ${viewMode}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && (viewMode === 'edit' || viewMode === 'split')) {
+              textareaRef.current?.focus()
+            }
+          }}
+        >
           {(viewMode === 'edit' || viewMode === 'split') && (
             <textarea
               ref={textareaRef}
+              autoFocus
               className="doc-textarea"
               value={content}
               onChange={(e) => onContentChange(e.target.value)}
               onKeyDown={onKeyDown}
               onContextMenu={handleContextMenu}
+              onPaste={(e) => {
+                const text = e.clipboardData?.getData('text')
+                if (text) {
+                  e.preventDefault()
+                  const ta = e.currentTarget
+                  const start = ta.selectionStart || 0
+                  const end = ta.selectionEnd || 0
+                  const val = latestContentRef.current
+                  const nextVal = val.slice(0, start) + text + val.slice(end)
+                  onContentChange(nextVal)
+                  requestAnimationFrame(() => {
+                    ta.focus()
+                    ta.selectionStart = ta.selectionEnd = start + text.length
+                  })
+                }
+              }}
               placeholder="开始写作..."
             />
           )}

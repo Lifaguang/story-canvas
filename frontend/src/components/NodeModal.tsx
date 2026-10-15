@@ -215,11 +215,18 @@ export default function NodeModal() {
         const start = activeEl.selectionStart || 0
         const end = activeEl.selectionEnd || 0
         const val = activeEl.value
+        const nextVal = val.slice(0, start) + text + val.slice(end)
+
+        const proto = activeEl.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+        if (setter) {
+          setter.call(activeEl, nextVal)
+        } else {
+          activeEl.value = nextVal
+        }
         
-        activeEl.value = val.slice(0, start) + text + val.slice(end)
         activeEl.selectionStart = activeEl.selectionEnd = start + text.length
-        
-        // 派发电核心 Input 事件，强行让绑定的 onChange 定时落库逻辑感知到变动
+        // 派发原生与 React 兼容的 input 事件
         activeEl.dispatchEvent(new Event('input', { bubbles: true }))
       }
     } catch (err) {

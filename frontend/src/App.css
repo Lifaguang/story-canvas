@@ -1077,7 +1077,7 @@ a,
   border-radius: 50% !important;
   cursor: crosshair !important;
   pointer-events: all !important;
-  z-index: 25 !important;
+  z-index: 50 !important;
   transition: transform 0.18s cubic-bezier(0.175, 0.885, 0.32, 1.275),
               box-shadow 0.18s ease,
               background-color 0.18s ease !important;
@@ -1097,15 +1097,15 @@ a,
   cursor: crosshair;
 }
 
-/* 基础定位：端点圆心精准落在节点边框线上，向外凸显，不再被卡在框内 */
+/* 基础定位：端点圆心向外凸显，不再被卡在框内 */
 .react-flow__handle-left {
-  left: -6px !important;
+  left: -8px !important;
   top: 50% !important;
   transform: translateY(-50%) !important;
 }
 
 .react-flow__handle-right {
-  right: -6px !important;
+  right: -8px !important;
   top: 50% !important;
   transform: translateY(-50%) !important;
 }
