@@ -25,6 +25,7 @@ export default function NodeModal() {
   const resizeStart = useRef({ x: 0, y: 0, left: 0, top: 0, width: 0, height: 0 })
   const currentBoundsRef = useRef({ left: 0, top: 0, width: 900, height: 600 })
   const rafId = useRef<number | null>(null)
+  const isMouseDownOnMaskRef = useRef(false)
 
   // ── 自定义右键菜单状态机 ──
   const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string } | null>(null)
@@ -390,12 +391,24 @@ export default function NodeModal() {
         backdropFilter: 'blur(4px)',
         zIndex: 9999,
       }}
+      onMouseDown={(e) => {
+        // 只有鼠标按下的目标就是遮罩层本身时，才标记可能要关闭
+        isMouseDownOnMaskRef.current = (e.target === e.currentTarget)
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        // 必须按下的起点和松开的终点都是遮罩本身，才触发关闭！
+        // 如果是从弹窗内部框选文本划出窗外松开鼠标，绝不误关闭弹窗
+        if (isMouseDownOnMaskRef.current && e.target === e.currentTarget) {
           closeModal()
         }
+        isMouseDownOnMaskRef.current = false
       }}
-      onPointerDown={(e) => e.stopPropagation()} 
+      onPointerDown={(e) => {
+        if (e.target !== e.currentTarget) {
+          isMouseDownOnMaskRef.current = false
+        }
+        e.stopPropagation()
+      }} 
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >
       {/* ... style 标签原样保留 ... */}
