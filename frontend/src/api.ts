@@ -300,8 +300,10 @@ export const imageGenApi = {
     status: string
     model_path?: string
     configured_path?: string
+    precision_mode?: string
     exists?: boolean
     gpu?: string
+    text_encoder_dtype?: string
     candidate_paths?: string[]
   }> => {
     try {
@@ -312,19 +314,21 @@ export const imageGenApi = {
       return { status: 'offline' }
     }
   },
-  updateConfig: async (modelPath: string): Promise<{
+  updateConfig: async (params: { model_path?: string; precision_mode?: string } | string): Promise<{
     ok: boolean
     model_path?: string
+    precision_mode?: string
     message?: string
   }> => {
+    const body = typeof params === 'string' ? { model_path: params } : params
     const res = await fetch('http://127.0.0.1:8099/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model_path: modelPath }),
+      body: JSON.stringify(body),
     })
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: res.statusText }))
-      throw new Error(err.detail || '更新模型路径失败')
+      throw new Error(err.detail || '更新模型配置失败')
     }
     return await res.json()
   },

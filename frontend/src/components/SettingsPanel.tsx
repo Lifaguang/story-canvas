@@ -23,6 +23,8 @@ export default function SettingsPanel() {
   // 🎨 生图模型配置状态
   const [imageModelPath, setImageModelPath] = useState('')
   const [activeLoadedPath, setActiveLoadedPath] = useState('')
+  const [precisionMode, setPrecisionMode] = useState<'gpu_8bit' | 'cpu_bfloat16'>('gpu_8bit')
+  const [activeLoadedMode, setActiveLoadedMode] = useState<'gpu_8bit' | 'cpu_bfloat16'>('gpu_8bit')
   const [imageGenStatus, setImageGenStatus] = useState<'ready' | 'standby' | 'offline'>('offline')
   const [imageGenGpu, setImageGenGpu] = useState('')
   const [imageGenCandidates, setImageGenCandidates] = useState<string[]>([])
@@ -54,6 +56,10 @@ export default function SettingsPanel() {
       if (imgConfig.status !== 'offline') {
         setImageGenStatus(imgConfig.status as any)
         setActiveLoadedPath(imgConfig.model_path || '')
+        if (imgConfig.precision_mode === 'cpu_bfloat16' || imgConfig.precision_mode === 'gpu_8bit') {
+          setPrecisionMode(imgConfig.precision_mode)
+          setActiveLoadedMode(imgConfig.precision_mode)
+        }
         if (!mainRes.model_path && imgConfig.model_path) {
           setImageModelPath(imgConfig.model_path)
         }
@@ -81,24 +87,34 @@ export default function SettingsPanel() {
       // 1. 同步保存到系统配置 SQLite + config.json
       await api.updateImageModel(trimmed)
 
-      // 2. 若生图服务在线，通知服务加载/重载
+      // 2. 若生图服务在线，通知服务加载/重载模型与精度模式
       if (imageGenStatus !== 'offline') {
-        const res = await imageGenApi.updateConfig(trimmed)
+        const res = await imageGenApi.updateConfig({
+          model_path: trimmed,
+          precision_mode: precisionMode,
+        })
         if (res.ok) {
           setImageGenStatus('ready')
           setActiveLoadedPath(res.model_path || trimmed)
-          setImageModelFeedback({ ok: true, msg: '模型路径已保存，生图服务已成功载入就绪！' })
+          if (res.precision_mode === 'cpu_bfloat16' || res.precision_mode === 'gpu_8bit') {
+            setPrecisionMode(res.precision_mode)
+            setActiveLoadedMode(res.precision_mode)
+          }
+          setImageModelFeedback({
+            ok: true,
+            msg: res.message || '模型与运行模式已保存，服务已成功就绪！',
+          })
         }
       } else {
         setImageModelFeedback({
           ok: true,
-          msg: '模型路径已保存至配置文件！启动生图服务 start.sh 时将自动从此路径加载。',
+          msg: '模型路径与模式已保存！启动生图服务 start.sh 时将自动生效。',
         })
       }
     } catch (err: any) {
       setImageModelFeedback({
         ok: false,
-        msg: err.message || '保存模型路径失败，请检查路径是否存在',
+        msg: err.message || '保存模型配置失败，请检查路径是否存在',
       })
     } finally {
       setSavingImageModel(false)
@@ -331,13 +347,88 @@ export default function SettingsPanel() {
                     style={{
                       fontSize: '11px',
                       color: 'var(--text-muted)',
-                      marginBottom: '8px',
+                      marginBottom: '10px',
                       wordBreak: 'break-all',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: '8px',
                     }}
                   >
-                    当前加载模型: <code style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>{activeLoadedPath}</code>
+                    <span>
+                      当前加载模型: <code style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>{activeLoadedPath}</code>
+                    </span>
+                    <span
+                      style={{
+                        padding: '1px 6px',
+                        borderRadius: '4px',
+                        fontSize: '10px',
+                        fontWeight: 600,
+                        background: activeLoadedMode === 'gpu_8bit' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(59, 130, 246, 0.15)',
+                        color: activeLoadedMode === 'gpu_8bit' ? '#22c55e' : '#3b82f6',
+                        border: `1px solid ${activeLoadedMode === 'gpu_8bit' ? 'rgba(34, 197, 94, 0.3)' : 'rgba(59, 130, 246, 0.3)'}`,
+                      }}
+                    >
+                      {activeLoadedMode === 'gpu_8bit' ? '⚡ GPU 8-bit 极速高精度' : '💎 CPU bfloat16 纯血全精度'}
+                    </span>
                   </div>
                 )}
+
+                {/* 精度与计算模式选择 */}
+                <div style={{ marginBottom: '12px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)', display: 'block', marginBottom: '6px' }}>
+                    计算运行模式 (支持任意切换)
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div
+                      onClick={() => setPrecisionMode('gpu_8bit')}
+                      style={{
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: `1.5px solid ${precisionMode === 'gpu_8bit' ? 'var(--accent)' : 'var(--border)'}`,
+                        background: precisionMode === 'gpu_8bit' ? 'rgba(99, 102, 241, 0.1)' : 'var(--surface, rgba(255,255,255,0.03))',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 600, color: precisionMode === 'gpu_8bit' ? 'var(--accent)' : 'var(--text)' }}>
+                          ⚡ GPU 8-bit 极速模式
+                        </span>
+                        <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '4px', background: 'rgba(34, 197, 94, 0.2)', color: '#22c55e', fontWeight: 600 }}>
+                          推荐
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                        文本编码仅需 0.2 秒 (长短文皆秒级)，整图生成 3.8~4.2 秒。显存占用 ~23.8GB。
+                      </div>
+                    </div>
+
+                    <div
+                      onClick={() => setPrecisionMode('cpu_bfloat16')}
+                      style={{
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: `1.5px solid ${precisionMode === 'cpu_bfloat16' ? 'var(--accent)' : 'var(--border)'}`,
+                        background: precisionMode === 'cpu_bfloat16' ? 'rgba(99, 102, 241, 0.1)' : 'var(--surface, rgba(255,255,255,0.03))',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 600, color: precisionMode === 'cpu_bfloat16' ? 'var(--accent)' : 'var(--text)' }}>
+                          💎 CPU bfloat16 纯血模式
+                        </span>
+                        <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '4px', background: 'rgba(59, 130, 246, 0.2)', color: '#3b82f6', fontWeight: 600 }}>
+                          零量化
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                        100% 纯血全精度，原生整图 VAE 全局解码。CPU 计算编码 (短词约 6s，长词约 15s)。
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
                 <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                   <input
@@ -365,7 +456,7 @@ export default function SettingsPanel() {
                     {savingImageModel ? (
                       <>
                         <Loader2 size={13} className="spin" />
-                        保存并生效中...
+                        保存并热加载中...
                       </>
                     ) : (
                       '保存并生效'
