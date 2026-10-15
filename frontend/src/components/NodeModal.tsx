@@ -34,20 +34,27 @@ export default function NodeModal() {
   // 监听 Esc 键退出弹窗 & 点击任意处关闭自定义右键菜单
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        closeModal()
+      if (e.key === 'Escape') {
+        if (menu) {
+          setMenu(null)
+        } else if (isOpen) {
+          closeModal()
+        }
       }
     }
-    const handleGlobalClick = () => {
-      setMenu(null)
+    const handleGlobalClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (!target.closest('.context-menu')) {
+        setMenu(null)
+      }
     }
     document.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('click', handleGlobalClick)
+    window.addEventListener('mousedown', handleGlobalClick)
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('click', handleGlobalClick)
+      window.removeEventListener('mousedown', handleGlobalClick)
     }
-  }, [isOpen, closeModal])
+  }, [isOpen, closeModal, menu])
 
   useEffect(() => {
     if (isOpen && !isInitialized.current) {
@@ -193,7 +200,11 @@ export default function NodeModal() {
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    const selectedText = window.getSelection()?.toString().trim() || ''
+    let selectedText = window.getSelection()?.toString().trim() || ''
+    const activeEl = document.activeElement as HTMLTextAreaElement | HTMLInputElement
+    if (!selectedText && activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT')) {
+      selectedText = (activeEl.value || '').slice(activeEl.selectionStart || 0, activeEl.selectionEnd || 0).trim()
+    }
     setMenu({ x: e.clientX, y: e.clientY, selectedText: selectedText || undefined })
   }
 

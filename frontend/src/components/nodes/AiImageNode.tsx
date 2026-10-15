@@ -37,7 +37,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
   // AI 生图状态
   const [prompt, setPrompt] = useState<string>(parsedData.prompt || '')
   const [aspectRatio, setAspectRatio] = useState<string>(parsedData.aspect_ratio || getStoredRatio())
-  const [generating, setGenerating] = useState(false)
+  const [generating, setGenerating] = useState<boolean>(Boolean(parsedData.autoGen && !parsedData.base64 && !parsedData.url))
   const [genError, setGenError] = useState('')
   const [refImages, setRefImages] = useState<RefImage[]>([])
   const [excludedRefIds, setExcludedRefIds] = useState<Set<string>>(new Set())
@@ -225,44 +225,54 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
       if (res && res.image) {
         const b64 = res.image
-        const img = new Image()
-        img.onload = async () => {
-          const ratio = img.naturalWidth / img.naturalHeight
-          const currentWidth = 320
-          const adaptiveHeight = Math.round(currentWidth / ratio)
-          const prefix = refBase64s.length > 1 ? '融合：' : refBase64s.length === 1 ? '编辑：' : ''
-          const newTitle = prefix + targetPrompt.slice(0, 10) + (targetPrompt.length > 10 ? '...' : '')
-          const nextData = {
-            ...parsedData,
-            base64: b64,
-            prompt: targetPrompt,
-            aspect_ratio: targetRatio,
-            autoGen: false,
-            ref_count: refBase64s.length,
+        await new Promise<void>((resolve) => {
+          const img = new Image()
+          img.onload = async () => {
+            try {
+              const ratio = img.naturalWidth / img.naturalHeight
+              const currentWidth = 320
+              const adaptiveHeight = Math.round(currentWidth / ratio)
+              const prefix = refBase64s.length > 1 ? '融合：' : refBase64s.length === 1 ? '编辑：' : ''
+              const newTitle = prefix + targetPrompt.slice(0, 10) + (targetPrompt.length > 10 ? '...' : '')
+              const nextData = {
+                ...parsedData,
+                base64: b64,
+                prompt: targetPrompt,
+                aspect_ratio: targetRatio,
+                autoGen: false,
+                ref_count: refBase64s.length,
+              }
+              setNodes((nds) =>
+                nds.map((n) =>
+                  n.id === id
+                    ? {
+                        ...n,
+                        data: nextData,
+                        title: newTitle,
+                        style: { ...n.style, width: currentWidth, height: adaptiveHeight },
+                      }
+                    : n
+                )
+              )
+              setBase64(b64)
+              setTitle(newTitle)
+              setShowPromptPanel(false)
+              await api.updateNode(id, {
+                title: newTitle,
+                width: currentWidth,
+                height: adaptiveHeight,
+                data: JSON.stringify(nextData),
+              }).catch((err: any) => console.error('[AiImageNode] 保存失败:', err))
+            } finally {
+              resolve()
+            }
           }
-          setNodes((nds) =>
-            nds.map((n) =>
-              n.id === id
-                ? {
-                    ...n,
-                    data: nextData,
-                    title: newTitle,
-                    style: { ...n.style, width: currentWidth, height: adaptiveHeight },
-                  }
-                : n
-            )
-          )
-          setBase64(b64)
-          setTitle(newTitle)
-          setShowPromptPanel(false)
-          await api.updateNode(id, {
-            title: newTitle,
-            width: currentWidth,
-            height: adaptiveHeight,
-            data: JSON.stringify(nextData),
-          }).catch((err: any) => console.error('[AiImageNode] 保存失败:', err))
-        }
-        img.src = b64
+          img.onerror = () => {
+            setGenError('图片加载失败')
+            resolve()
+          }
+          img.src = b64
+        })
       }
     } catch (err: any) {
       console.error('[AiImageNode] 生图/编辑失败:', err)
@@ -758,6 +768,87 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               </div>
             </div>
           )}
+        </div>
+      ) : generating ? (
+        /* ===== 正在生图中：沉浸式绘制卡片 ===== */
+        <div
+          className={`node-box node-chat ${selected ? 'selected' : ''}`}
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            boxSizing: 'border-box',
+            minWidth: '220px',
+            minHeight: '140px',
+            position: 'relative',
+            border: '1px solid var(--accent)',
+            boxShadow: '0 0 16px rgba(200, 155, 94, 0.25)',
+          }}
+        >
+          <Handle
+            type="target"
+            position={Position.Left}
+            style={{
+              left: '-8px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              zIndex: 50,
+            }}
+          />
+          <div className="node-header" style={{ cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+              <Sparkles size={14} className="spin-animate" style={{ color: 'var(--accent)' }} />
+              <span className="node-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {title}
+              </span>
+            </div>
+            <span style={{ fontSize: '9.5px', padding: '1px 6px', borderRadius: '9999px', background: 'var(--accent-glow, rgba(200, 155, 94, 0.15))', border: '1px solid var(--accent)', color: 'var(--accent)', fontWeight: 600 }}>
+              {aspectRatio}
+            </span>
+          </div>
+
+          <div
+            className="nodrag nopan"
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px 12px',
+              gap: '10px',
+              background: 'var(--surface)',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Loader2 size={28} className="spin-animate" style={{ color: 'var(--accent)' }} />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)' }}>
+                AI 正在绘制配图...
+              </span>
+              <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', lineHeight: '1.4' }}>
+                {prompt}
+              </span>
+            </div>
+            <span style={{ fontSize: '9.5px', color: 'var(--accent)', opacity: 0.85 }}>
+              预计耗时 2~3 秒
+            </span>
+          </div>
+
+          <Handle
+            type="source"
+            position={Position.Right}
+            style={{
+              right: '-8px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              zIndex: 50,
+            }}
+          />
         </div>
       ) : (
         /* ===== 未生图：纯粹的 AI 生图配置工作台 ===== */

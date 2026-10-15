@@ -236,7 +236,7 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
   useEffect(() => { summaryRef.current = summary }, [summary])
 
   const cursorPosRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 })
-  const menuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const isCreatingImageRef = useRef(false)
 
   const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string; source: 'edit' | 'preview' } | null>(null)
 
@@ -297,78 +297,228 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
     scheduleSave(val)
   }, [scheduleSave])
 
-  // 清理 menu（含 timer）
+  // 清理 menu
   useEffect(() => {
     const closeAll = (e: MouseEvent) => {
-      // 左键（button===0）点击非 menu 区域时立即关闭
-      if (e.button === 0) {
-        const target = e.target as HTMLElement
-        if (!target.closest('.context-menu')) {
-          if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
-          setMenu(null)
-        }
-        return
-      }
-      // 右键（button===2）关 menu
-      if (e.button === 2) {
-        if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+      const target = e.target as HTMLElement
+      if (!target.closest('.context-menu')) {
         setMenu(null)
       }
     }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null)
+    }
     window.addEventListener('mousedown', closeAll)
+    document.addEventListener('keydown', handleKeyDown)
     return () => {
       window.removeEventListener('mousedown', closeAll)
-      if (menuTimerRef.current) clearTimeout(menuTimerRef.current)
+      document.removeEventListener('keydown', handleKeyDown)
     }
   }, [])
 
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
     const isTa = (e.currentTarget as HTMLElement).classList.contains('doc-textarea')
     const source: 'edit' | 'preview' = isTa ? 'edit' : 'preview'
+    let selectedText = window.getSelection()?.toString().trim() || undefined
     if (isTa) {
       const ta = e.currentTarget as HTMLTextAreaElement
-      cursorPosRef.current = {
-        start: ta.selectionStart || 0,
-        end: ta.selectionEnd || 0,
+      const s = ta.selectionStart || 0
+      const end = ta.selectionEnd || 0
+      cursorPosRef.current = { start: s, end }
+      if (!selectedText && end > s) {
+        selectedText = ta.value.slice(s, end).trim() || undefined
       }
     }
-    const selectedText = window.getSelection()?.toString().trim() || undefined
     setMenu({ x: e.clientX, y: e.clientY, selectedText, source })
-    // 3.5s 后自动关闭
-    menuTimerRef.current = setTimeout(() => { setMenu(null); menuTimerRef.current = null }, 3500)
   }, [])
 
   const handleCustomCopy = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
     const text = window.getSelection()?.toString()
     if (text) await writeClipboardText(text)
-    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
     setMenu(null)
   }, [])
 
+  const createChildFromSelection = useCallback(async (text: string) => {
+    setMenu(null)
+    window.getSelection()?.removeAllRanges()
+
+    let parentX = 400
+    let parentY = 200
+    let parentW = 250
+    try {
+      const canvas = await api.getCanvas()
+      const parent = canvas.nodes.find((n: any) => n.id === nodeId)
+      if (parent) {
+        parentX = parent.x
+        parentY = parent.y
+        parentW = parent.width || 250
+      }
+    } catch {}
+
+    const newId = 'doc-' + Date.now()
+    const newX = parentX + parentW + 120
+    const newY = parentY + Math.random() * 80 - 40
+
+    const snippet = text.slice(0, 5).replace(/\n/g, ' ')
+    const nodeTitle = '片段：' + snippet + (text.length > 15 ? '...' : '')
+
+    await api.createNode({
+      id: newId,
+      type: 'document',
+      x: newX,
+      y: newY,
+      width: 250,
+      height: 100,
+      title: nodeTitle,
+      data: '{}',  
+      collapsed: false,
+      group_id: '',
+    })
+
+    await api.createDoc({
+      node_id: newId,
+      title: nodeTitle,
+      content: text,
+      html: '',
+    })
+
+    const edgeId = `e-${nodeId}-${newId}-${Date.now()}`
+    await api.createEdge({
+      id: edgeId,
+      source: nodeId,
+      target: newId,
+      type: 'inherit',
+      note: '从正文片段创建',
+    })
+
+    refresh()
+  }, [nodeId, refresh])
+
+  const createImageFromSelection = useCallback(async (text: string, chosenRatio?: string) => {
+    if (isCreatingImageRef.current) return
+    isCreatingImageRef.current = true
+    try {
+      setMenu(null)
+      window.getSelection()?.removeAllRanges()
+
+      const targetRatio = chosenRatio || getStoredRatio()
+      const ratioCfg = getRatioConfig(targetRatio)
+
+      let parentX = 400
+      let parentY = 200
+      let parentW = 250
+      try {
+        const canvas = await api.getCanvas()
+        const parent = canvas.nodes.find((n: any) => n.id === nodeId)
+        if (parent) {
+          parentX = parent.x
+          parentY = parent.y
+          parentW = parent.width || 250
+        }
+      } catch {}
+
+      const newId = 'ai_img-' + Date.now()
+      const newX = parentX + parentW + 120
+      const newY = parentY + Math.random() * 80 - 40
+
+      const snippet = text.slice(0, 6).replace(/\n/g, ' ')
+      const nodeTitle = '配图：' + snippet + (text.length > 6 ? '...' : '')
+      const nodeDataObj = {
+        prompt: text,
+        autoGen: true,
+        aspect_ratio: targetRatio,
+        title: nodeTitle,
+      }
+
+      setNodes((nds) => nds.concat({
+        id: newId,
+        type: 'ai_image',
+        position: { x: newX, y: newY },
+        data: nodeDataObj,
+        style: { width: ratioCfg.nodeWidth, height: ratioCfg.nodeHeight },
+      }))
+
+      const edgeId = `e-${nodeId}-${newId}-${Date.now()}`
+      const edgeType = 'reference'
+      const edgeNote = '划选生成配图'
+
+      setEdges((eds) => eds.concat({
+        id: edgeId,
+        source: nodeId,
+        target: newId,
+        data: { edgeType, note: edgeNote },
+        style: { stroke: 'var(--edge-reference)', strokeWidth: 2 },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 16, height: 16,
+          color: 'var(--edge-reference)',
+        },
+        label: edgeNote,
+        labelStyle: { fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'DM Mono' },
+        labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
+        labelBgPadding: [6, 3] as [number, number],
+        labelBgBorderRadius: 3,
+      }))
+
+      // 注意：落库时存 autoGen: false，只有当前内存挂载节点会触发一次生成，避免刷新时重复生成
+      await api.createNode({
+        id: newId,
+        type: 'ai_image',
+        x: newX,
+        y: newY,
+        width: ratioCfg.nodeWidth,
+        height: ratioCfg.nodeHeight,
+        title: nodeTitle,
+        data: JSON.stringify({ ...nodeDataObj, autoGen: false }),
+        collapsed: false,
+        group_id: '',
+      })
+
+      await api.createEdge({
+        id: edgeId,
+        source: nodeId,
+        target: newId,
+        type: edgeType,
+        note: edgeNote,
+      })
+    } finally {
+      setTimeout(() => { isCreatingImageRef.current = false }, 1000)
+    }
+  }, [nodeId, setNodes, setEdges])
+
   const handleCreateChildFromMenu = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
-    const text = menu?.selectedText || window.getSelection()?.toString().trim()
-    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+    let text = menu?.selectedText || window.getSelection()?.toString().trim()
+    if (!text && textareaRef.current) {
+      const ta = textareaRef.current
+      const s = ta.selectionStart || 0
+      const end = ta.selectionEnd || 0
+      if (end > s) text = ta.value.slice(s, end).trim()
+    }
     setMenu(null)
     if (text && text.length >= 2) {
       window.getSelection()?.removeAllRanges()
       createChildFromSelection(text)
     }
-  }, [menu])
+  }, [menu, createChildFromSelection])
 
   const handleCreateImageFromMenu = useCallback((ratio?: string) => {
-    const text = menu?.selectedText || window.getSelection()?.toString().trim()
-    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
+    let text = menu?.selectedText || window.getSelection()?.toString().trim()
+    if (!text && textareaRef.current) {
+      const ta = textareaRef.current
+      const s = ta.selectionStart || 0
+      const end = ta.selectionEnd || 0
+      if (end > s) text = ta.value.slice(s, end).trim()
+    }
     setMenu(null)
     if (text && text.length >= 2) {
       window.getSelection()?.removeAllRanges()
       createImageFromSelection(text, ratio)
     }
-  }, [menu])
+  }, [menu, createImageFromSelection])
 
   const handleCustomPaste = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -714,156 +864,6 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
     setAiLoading(false)
   }, [nodeId, content, aiLoading, refresh])
 
-  const createChildFromSelection = useCallback(async (text: string) => {
-    if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
-    setMenu(null)
-    window.getSelection()?.removeAllRanges()
-
-    let parentX = 400
-    let parentY = 200
-    let parentW = 250
-    try {
-      const canvas = await api.getCanvas()
-      const parent = canvas.nodes.find((n: any) => n.id === nodeId)
-      if (parent) {
-        parentX = parent.x
-        parentY = parent.y
-        parentW = parent.width || 250
-      }
-    } catch {}
-
-    const newId = 'doc-' + Date.now()
-    const newX = parentX + parentW + 120
-    const newY = parentY + Math.random() * 80 - 40
-
-    const snippet = text.slice(0, 5).replace(/\n/g, ' ')
-    const nodeTitle = '片段：' + snippet + (text.length > 15 ? '...' : '')
-
-    await api.createNode({
-      id: newId,
-      type: 'document',
-      x: newX,
-      y: newY,
-      width: 250,
-      height: 100,
-      title: nodeTitle,
-      data: '{}',  
-      collapsed: false,
-      group_id: '',
-    })
-
-    await api.createDoc({
-      node_id: newId,
-      title: nodeTitle,
-      content: text,
-      html: '',
-    })
-
-    const edgeId = `e-${nodeId}-${newId}-${Date.now()}`
-    await api.createEdge({
-      id: edgeId,
-      source: nodeId,
-      target: newId,
-      type: 'inherit',
-      note: '从正文片段创建',
-    })
-
-    refresh()
-  }, [nodeId, refresh])
-
-  const isCreatingImageRef = useRef(false)
-  const createImageFromSelection = useCallback(async (text: string, chosenRatio?: string) => {
-    if (isCreatingImageRef.current) return
-    isCreatingImageRef.current = true
-    try {
-      if (menuTimerRef.current) { clearTimeout(menuTimerRef.current); menuTimerRef.current = null }
-      setMenu(null)
-      window.getSelection()?.removeAllRanges()
-
-      const targetRatio = chosenRatio || getStoredRatio()
-      const ratioCfg = getRatioConfig(targetRatio)
-
-      let parentX = 400
-      let parentY = 200
-      let parentW = 250
-      try {
-        const canvas = await api.getCanvas()
-        const parent = canvas.nodes.find((n: any) => n.id === nodeId)
-        if (parent) {
-          parentX = parent.x
-          parentY = parent.y
-          parentW = parent.width || 250
-        }
-      } catch {}
-
-      const newId = 'ai_img-' + Date.now()
-      const newX = parentX + parentW + 120
-      const newY = parentY + Math.random() * 80 - 40
-
-      const snippet = text.slice(0, 6).replace(/\n/g, ' ')
-      const nodeTitle = '配图：' + snippet + (text.length > 6 ? '...' : '')
-      const nodeDataObj = {
-        prompt: text,
-        autoGen: true,
-        aspect_ratio: targetRatio,
-        title: nodeTitle,
-      }
-
-      setNodes((nds) => nds.concat({
-        id: newId,
-        type: 'ai_image',
-        position: { x: newX, y: newY },
-        data: nodeDataObj,
-        style: { width: ratioCfg.nodeWidth, height: ratioCfg.nodeHeight },
-      }))
-
-      const edgeId = `e-${nodeId}-${newId}-${Date.now()}`
-      const edgeType = 'reference'
-      const edgeNote = '划选生成配图'
-
-      setEdges((eds) => eds.concat({
-        id: edgeId,
-        source: nodeId,
-        target: newId,
-        data: { edgeType, note: edgeNote },
-        style: { stroke: 'var(--edge-reference)', strokeWidth: 2 },
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          width: 16, height: 16,
-          color: 'var(--edge-reference)',
-        },
-        label: edgeNote,
-        labelStyle: { fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'DM Mono' },
-        labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
-        labelBgPadding: [6, 3] as [number, number],
-        labelBgBorderRadius: 3,
-      }))
-
-      // 注意：落库时存 autoGen: false，只有当前内存挂载节点会触发一次生成，避免刷新时重复生成
-      await api.createNode({
-        id: newId,
-        type: 'ai_image',
-        x: newX,
-        y: newY,
-        width: ratioCfg.nodeWidth,
-        height: ratioCfg.nodeHeight,
-        title: nodeTitle,
-        data: JSON.stringify({ ...nodeDataObj, autoGen: false }),
-        collapsed: false,
-        group_id: '',
-      })
-
-      await api.createEdge({
-        id: edgeId,
-        source: nodeId,
-        target: newId,
-        type: edgeType,
-        note: edgeNote,
-      })
-    } finally {
-      setTimeout(() => { isCreatingImageRef.current = false }, 1000)
-    }
-  }, [nodeId, setNodes, setEdges])
 
   const charCount = content.length
   const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0
@@ -1162,15 +1162,37 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
   useEffect(() => { presetPromptRef.current = presetPrompt }, [presetPrompt])
 
   useEffect(() => {
-    const closeMenu = () => setMenu(null)
-    window.addEventListener('click', closeMenu)
-    return () => window.removeEventListener('click', closeMenu)
+    const closeAll = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (!target.closest('.context-menu')) {
+        setMenu(null)
+      }
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null)
+    }
+    window.addEventListener('mousedown', closeAll)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', closeAll)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
   }, [])
 
   const handleContextMenu = useCallback((e: React.MouseEvent, isInput: boolean = false) => {
     e.preventDefault()
     e.stopPropagation()
-    const text = window.getSelection()?.toString().trim() || ''
+    let text = window.getSelection()?.toString().trim() || ''
+    if (!text && isInput) {
+      const activeEl = document.activeElement as HTMLTextAreaElement
+      if (activeEl && activeEl.tagName === 'TEXTAREA') {
+        const s = activeEl.selectionStart || 0
+        const end = activeEl.selectionEnd || 0
+        if (end > s) {
+          text = activeEl.value.slice(s, end).trim()
+        }
+      }
+    }
     setMenu({ x: e.clientX, y: e.clientY, selectedText: text || undefined, isInput })
   }, [])
 
@@ -1922,6 +1944,7 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
                   zIndex: 10000,
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
               >
                 <button
                   className="bubble-capsule-island copy"
