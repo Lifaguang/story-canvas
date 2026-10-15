@@ -109,7 +109,7 @@ class GenerateRequest(BaseModel):
     aspect_ratio: str = "1:1"  # "1:1", "16:9", "9:16", "3:4", "4:3", "original"
     seed: int = -1
     images: list[str] | None = None  # 支持单张或多张参考图片 (base64 data-URL / HTTP URL / 本地文件路径)
-    offload_mode: str = "gpu_swap"  # "gpu_swap" (编码时上显卡，编码后卸载) 或 "cpu_direct" (CPU计算避免PCIe传输)
+    offload_mode: str = "cpu_direct"  # "cpu_direct" (CPU直算避免PCIe搬运) 或 "gpu_swap" (编码时上显卡，编码后卸载)
 
 class ConfigRequest(BaseModel):
     model_path: str
@@ -132,7 +132,7 @@ def health():
         "configured_path": load_saved_model_path(),
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None",
         "text_encoder_dtype": "bfloat16 (原生全精度)",
-        "default_offload_mode": os.environ.get("TEXT_ENCODER_OFFLOAD", "gpu_swap"),
+        "default_offload_mode": os.environ.get("TEXT_ENCODER_OFFLOAD", "cpu_direct"),
     }
 
 @app.get("/config")
@@ -145,7 +145,7 @@ def get_config():
         "exists": os.path.exists(current_path) if current_path else False,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None",
         "text_encoder_dtype": "bfloat16 (原生全精度)",
-        "default_offload_mode": os.environ.get("TEXT_ENCODER_OFFLOAD", "gpu_swap"),
+        "default_offload_mode": os.environ.get("TEXT_ENCODER_OFFLOAD", "cpu_direct"),
         "candidate_paths": [p for p in CANDIDATE_PATHS if os.path.exists(p)],
     }
 
@@ -248,7 +248,7 @@ def generate_image(req: GenerateRequest):
     with generation_lock:
         with torch.no_grad():
             try:
-                mode = (req.offload_mode or os.environ.get("TEXT_ENCODER_OFFLOAD", "gpu_swap")).lower()
+                mode = (req.offload_mode or os.environ.get("TEXT_ENCODER_OFFLOAD", "cpu_direct")).lower()
                 if mode == "gpu_swap":
                     # 1. 若 DiT 在 GPU，先移到 CPU 腾出显存空间容纳 16GB 的 bfloat16 文本编码器
                     if pipeline.transformer.device.type == "cuda":
