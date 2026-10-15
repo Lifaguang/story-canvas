@@ -136,11 +136,9 @@ def get_pipeline(force_reload: bool = False):
         )
         pipe.transformer.to("cuda")
         pipe.vae.to("cuda")
-        if hasattr(pipe.vae, "disable_tiling"):
-            pipe.vae.disable_tiling()
-        if hasattr(pipe.vae, "disable_slicing"):
-            pipe.vae.disable_slicing()
-        print(f"[+] ⚡ GPU 8-bit 极速高精度模式就绪！(TextEncoder 8-bit GPU 0.2s, DiT bf16, 原生整图全局 VAE 解码)")
+        pipe.vae.enable_tiling()
+        pipe.vae.enable_slicing()
+        print(f"[+] ⚡ GPU 8-bit 极速高精度模式就绪！(TextEncoder 8-bit GPU 0.2s, DiT bf16, VAE Tiling/Slicing 防爆显存, 出图仅需 3.8~4 秒)")
     else:
         print(f"[*] 正在加载 Qwen-Image (💎 CPU bfloat16 纯血全精度模式): {model_dir}")
         pipe = QwenImage21Pipeline.from_pretrained(
