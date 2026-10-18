@@ -171,33 +171,41 @@ export default function ContextMenu() {
   const startUpload = useCallback(() => {
     if (!contextMenu) return
     uploadPosRef.current = { x: contextMenu.x, y: contextMenu.y }
-    setContextMenu(null) // 🌟 立即关闭右键菜单，取消选择文件时菜单也不会残留！
-    fileRef.current?.click()
+    setContextMenu(null)
+    if (fileRef.current) {
+      fileRef.current.value = ''
+      fileRef.current.click()
+    }
   }, [contextMenu, setContextMenu])
 
   const startImageUpload = useCallback(() => {
     if (!contextMenu) return
     uploadPosRef.current = { x: contextMenu.x, y: contextMenu.y }
-    setContextMenu(null) // 🌟 立即关闭右键菜单，取消选择文件时菜单也不会残留！
-    imageFileRef.current?.click()
+    setContextMenu(null)
+    if (imageFileRef.current) {
+      imageFileRef.current.value = ''
+      imageFileRef.current.click()
+    }
   }, [contextMenu, setContextMenu])
 
   // 🌟 上传文档
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     setContextMenu(null)
-    if (!file || !uploadPosRef.current) {
+    if (!file) {
       e.target.value = ''
       return
     }
 
+    const clickPos = uploadPosRef.current || { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+    uploadPosRef.current = null
+
     const text = await file.text()
     const name = file.name.replace(/\.\w+$/, '')
     const pos = screenToFlowPosition({
-      x: uploadPosRef.current.x,
-      y: uploadPosRef.current.y,
+      x: clickPos.x,
+      y: clickPos.y,
     })
-    uploadPosRef.current = null
 
     const id = `document-${Date.now()}`
 
@@ -222,15 +230,18 @@ export default function ContextMenu() {
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     setContextMenu(null)
-    if (!file || !uploadPosRef.current) {
+    if (!file) {
       e.target.value = ''
       return
     }
 
+    const clickPos = uploadPosRef.current || { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+    uploadPosRef.current = null
+
     const defaultTitle = file.name.replace(/\.[^/.]+$/, '')
     const pos = screenToFlowPosition({
-      x: uploadPosRef.current.x,
-      y: uploadPosRef.current.y,
+      x: clickPos.x,
+      y: clickPos.y,
     })
     // 1. 获取图片真实自然尺寸
     let naturalWidth = 320
@@ -254,6 +265,7 @@ export default function ContextMenu() {
     const currentWidth = 320
     const adaptiveHeight = Math.round(currentWidth / ratio)
 
+    // 2. 优先通过后端文件流上传（资产落地存盘 + 512px 缩略图同步落盘）
     try {
       const formData = new FormData()
       formData.append('file', file)
@@ -286,41 +298,41 @@ export default function ContextMenu() {
         return
       }
     } catch (err) {
-      console.warn('后端 uploadAndCreateNode 异常，转为前端 fallback 创建:', err)
+      console.warn('[ContextMenu] 后端 uploadAndCreateNode 异常，转为前端 fallback 创建:', err)
     }
 
-    // 前端直接 FileReader 回退
+    // 3. Fallback: 前端 FileReader Base64
     const reader = new FileReader()
     reader.onload = async (ev) => {
       const b64 = ev.target?.result as string
-      const img = new Image()
-      img.onload = async () => {
-        const ratio = img.naturalWidth / img.naturalHeight
-        const currentWidth = 320
-        const adaptiveHeight = Math.round(currentWidth / ratio)
-        const id = `image-${Date.now()}`
-        const rfNode = {
-          id,
-          type: 'image',
-          position: { x: pos.x, y: pos.y },
-          data: { title: defaultTitle, base64: b64, collapsed: false, group_id: '' },
-          style: { width: currentWidth, height: adaptiveHeight },
-        }
-        setNodes((nds) => nds.concat(rfNode))
-        api.createNode({
-          id,
-          type: 'image',
-          x: pos.x,
-          y: pos.y,
-          width: currentWidth,
-          height: adaptiveHeight,
+      const id = `image-${Date.now()}`
+      setNodes((nds) => nds.concat({
+        id,
+        type: 'image',
+        position: { x: pos.x, y: pos.y },
+        data: {
+          base64: b64,
           title: defaultTitle,
-          data: JSON.stringify({ base64: b64, title: defaultTitle }),
           collapsed: false,
           group_id: '',
-        }).catch(() => {})
-      }
-      img.src = b64
+        },
+        style: {
+          width: currentWidth,
+          height: adaptiveHeight,
+        },
+      }))
+      await api.createNode({
+        id,
+        type: 'image',
+        x: pos.x,
+        y: pos.y,
+        width: currentWidth,
+        height: adaptiveHeight,
+        title: defaultTitle,
+        data: JSON.stringify({ base64: b64 }),
+        collapsed: false,
+        group_id: '',
+      }).catch((err) => console.error('[ContextMenu] 创建图片节点失败:', err))
     }
     reader.readAsDataURL(file)
     e.target.value = ''
@@ -428,11 +440,8 @@ export default function ContextMenu() {
     setRenamingNodeId(nid)
   }, [contextMenu, setContextMenu, setRenamingNodeId])
 
-  if (!contextMenu) return null
-
-  const isGroup = contextMenu.nodeType === 'group'
-
-  const currentCoords = coords || calcCoords(contextMenu)
+  const isGroup = contextMenu?.nodeType === 'group'
+  const currentCoords = contextMenu ? (coords || calcCoords(contextMenu)) : { x: 0, y: 0 }
 
   return (
     <>
@@ -450,16 +459,17 @@ export default function ContextMenu() {
         style={{ display: 'none' }}
         onChange={handleImageUpload}
       />
-      <div
-        ref={ref}
-        key={menuKey}
-        className="context-menu bubble-menu"
-        style={{
-          left: currentCoords.x,
-          top: currentCoords.y,
-        }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
+      {contextMenu && (
+        <div
+          ref={ref}
+          key={menuKey}
+          className="context-menu bubble-menu"
+          style={{
+            left: currentCoords.x,
+            top: currentCoords.y,
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
         {contextMenu.type === 'pane' && (
           <>
             <button className="bubble-capsule-island doc" onClick={() => createNode('document')}>
@@ -564,6 +574,7 @@ export default function ContextMenu() {
           </>
         )}
       </div>
+      )}
     </>
   )
 }
