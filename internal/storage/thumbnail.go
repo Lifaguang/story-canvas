@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
@@ -55,6 +56,21 @@ func hasTransparency(img image.Image) bool {
 // 如果原图长宽均不超过 maxDim，则直接复用原图
 // 若包含透明通道则编码为 PNG，无透明通道则以高质量 JPEG 编码（极小显存与传输体积）
 func GenerateThumbnail(srcPath string, maxDim int) (string, error) {
+	ext := filepath.Ext(srcPath)
+	base := strings.TrimSuffix(srcPath, ext)
+
+	// 1. 优先探测已有且非空的缩略图，避免重复生成开销
+	candidates := []string{
+		base + "_thumb.jpg",
+		base + "_thumb.png",
+		base + "_thumb" + ext,
+	}
+	for _, cand := range candidates {
+		if fi, err := os.Stat(cand); err == nil && fi.Size() > 0 {
+			return cand, nil
+		}
+	}
+
 	file, err := os.Open(srcPath)
 	if err != nil {
 		return "", fmt.Errorf("无法打开原图: %w", err)
@@ -69,13 +85,10 @@ func GenerateThumbnail(srcPath string, maxDim int) (string, error) {
 	bounds := srcImg.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
 
-	ext := filepath.Ext(srcPath)
-	base := strings.TrimSuffix(srcPath, ext)
-
 	// 原图本身尺寸已经很小，直接拷贝原图为缩略图
 	if w <= maxDim && h <= maxDim {
 		thumbPath := base + "_thumb" + ext
-		if _, err := os.Stat(thumbPath); err == nil {
+		if fi, err := os.Stat(thumbPath); err == nil && fi.Size() > 0 {
 			return thumbPath, nil
 		}
 		if err := copyFile(srcPath, thumbPath); err == nil {
@@ -118,8 +131,8 @@ func GenerateThumbnail(srcPath string, maxDim int) (string, error) {
 		targetImg = dstImg
 	}
 
-	// 写入临时文件后重命名，防止并发写竞争产生半截文件
-	tmpPath := thumbPath + ".tmp"
+	// 写入独立唯一的临时文件后原子重命名，防止高并发写竞争踩踏文件
+	tmpPath := fmt.Sprintf("%s.%d_%d.tmp", thumbPath, os.Getpid(), time.Now().UnixNano())
 	out, err := os.Create(tmpPath)
 	if err != nil {
 		return "", fmt.Errorf("创建缩略图文件失败: %w", err)
@@ -133,13 +146,17 @@ func GenerateThumbnail(srcPath string, maxDim int) (string, error) {
 	out.Close()
 
 	if err != nil {
-		os.Remove(tmpPath)
+		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("编码缩略图失败: %w", err)
 	}
 
 	if err := os.Rename(tmpPath, thumbPath); err != nil {
-		// 如果重命名失败尝试直接返回
-		return tmpPath, nil
+		_ = os.Remove(tmpPath)
+		// 如果并发场景下另一协程已原子写入完成，直接复用
+		if fi, errStat := os.Stat(thumbPath); errStat == nil && fi.Size() > 0 {
+			return thumbPath, nil
+		}
+		return "", fmt.Errorf("重命名缩略图失败: %w", err)
 	}
 
 	return thumbPath, nil
@@ -152,12 +169,25 @@ func copyFile(src, dst string) error {
 	}
 	defer in.Close()
 
-	out, err := os.Create(dst)
+	tmpDst := fmt.Sprintf("%s.%d_%d.tmp", dst, os.Getpid(), time.Now().UnixNano())
+	out, err := os.Create(tmpDst)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
 
-	_, err = io.Copy(out, in)
-	return err
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		_ = os.Remove(tmpDst)
+		return err
+	}
+	out.Close()
+
+	if err := os.Rename(tmpDst, dst); err != nil {
+		_ = os.Remove(tmpDst)
+		if fi, errStat := os.Stat(dst); errStat == nil && fi.Size() > 0 {
+			return nil
+		}
+		return err
+	}
+	return nil
 }

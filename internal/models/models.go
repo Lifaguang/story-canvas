@@ -115,6 +115,8 @@ type Asset struct {
 	FileName  string    `json:"file_name"`
 	MimeType  string    `json:"mime_type"`
 	Size      int64     `json:"size"`
+	Width     int       `json:"width,omitempty"`
+	Height    int       `json:"height,omitempty"`
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"created_at"`
 }

@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"image"
 	"io"
 	"mime"
 	"net/http"
@@ -65,10 +67,15 @@ func (s *StorageManager) SaveUploadedFile(projectID string, filename string, r i
 		return nil, fmt.Errorf("写入资产文件失败: %w", err)
 	}
 
-	// 异步生成 512px 轻量级缩略图
-	go func(p string) {
-		_, _ = GenerateThumbnail(p, DefaultThumbnailMaxDim)
-	}(targetPath)
+	// 探测图片真实宽高（若非标准格式或非图片则为 0）
+	var imgWidth, imgHeight int
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		imgWidth = cfg.Width
+		imgHeight = cfg.Height
+	}
+
+	// 同步生成 512px 轻量级缩略图（耗时仅数毫秒），保证前端请求时缩略图已落盘就绪，杜绝高并发竞态
+	_, _ = GenerateThumbnail(targetPath, DefaultThumbnailMaxDim)
 
 	mimeType := mime.TypeByExtension(ext)
 	if mimeType == "" {
@@ -81,6 +88,8 @@ func (s *StorageManager) SaveUploadedFile(projectID string, filename string, r i
 		FileName:  filename,
 		MimeType:  mimeType,
 		Size:      int64(len(data)),
+		Width:     imgWidth,
+		Height:    imgHeight,
 		URL:       fmt.Sprintf("/api/projects/%s/assets/%s", projectID, savedName),
 	}, nil
 }
@@ -126,10 +135,14 @@ func (s *StorageManager) SaveBase64Media(projectID string, base64Data string, fi
 		return nil, fmt.Errorf("保存 Base64 资产失败: %w", err)
 	}
 
-	// 异步生成 512px 轻量级缩略图
-	go func(p string) {
-		_, _ = GenerateThumbnail(p, DefaultThumbnailMaxDim)
-	}(targetPath)
+	var imgWidth, imgHeight int
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		imgWidth = cfg.Width
+		imgHeight = cfg.Height
+	}
+
+	// 同步生成 512px 轻量级缩略图
+	_, _ = GenerateThumbnail(targetPath, DefaultThumbnailMaxDim)
 
 	return &models.Asset{
 		ID:        savedName,
@@ -137,8 +150,16 @@ func (s *StorageManager) SaveBase64Media(projectID string, base64Data string, fi
 		FileName:  filenameHint,
 		MimeType:  mimeType,
 		Size:      int64(len(data)),
+		Width:     imgWidth,
+		Height:    imgHeight,
 		URL:       fmt.Sprintf("/api/projects/%s/assets/%s", projectID, savedName),
 	}, nil
+}
+
+// GetAssetAbsolutePath 获取资产文件的绝对路径
+func (s *StorageManager) GetAssetAbsolutePath(projectID string, fileName string) string {
+	cleanName := filepath.Base(fileName)
+	return filepath.Join(s.baseDir, "projects", projectID, "assets", cleanName)
 }
 
 // ServeAsset 流式分发项目本地资产文件，支持 HTTP 强缓存与缩略图请求
@@ -162,14 +183,14 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 		ext := filepath.Ext(assetPath)
 		base := strings.TrimSuffix(assetPath, ext)
 
-		// 优先探测已就绪的缩略图
+		// 优先探测已就绪且非空的缩略图
 		candidates := []string{
 			base + "_thumb.jpg",
 			base + "_thumb.png",
 			base + "_thumb" + ext,
 		}
 		for _, cand := range candidates {
-			if _, err := os.Stat(cand); err == nil {
+			if fi, err := os.Stat(cand); err == nil && fi.Size() > 0 {
 				http.ServeFile(w, r, cand)
 				return
 			}
@@ -177,11 +198,14 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 
 		// 若缩略图不存在（例如历史存量图片），即时（JIT）按需生成
 		if thumbPath, err := GenerateThumbnail(assetPath, DefaultThumbnailMaxDim); err == nil && thumbPath != "" {
-			http.ServeFile(w, r, thumbPath)
-			return
+			if fi, err := os.Stat(thumbPath); err == nil && fi.Size() > 0 {
+				http.ServeFile(w, r, thumbPath)
+				return
+			}
 		}
 	}
 
+	// 默认分发原图（当缩略图未就绪或请求原图时无缝输出）
 	http.ServeFile(w, r, assetPath)
 	_ = stat
 }

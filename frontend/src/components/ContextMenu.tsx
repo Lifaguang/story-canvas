@@ -232,13 +232,35 @@ export default function ContextMenu() {
       x: uploadPosRef.current.x,
       y: uploadPosRef.current.y,
     })
-    uploadPosRef.current = null
+    // 1. 获取图片真实自然尺寸
+    let naturalWidth = 320
+    let naturalHeight = 240
+    try {
+      const img = new Image()
+      const objUrl = URL.createObjectURL(file)
+      await new Promise((resolve) => {
+        img.onload = resolve
+        img.onerror = resolve
+        img.src = objUrl
+      })
+      URL.revokeObjectURL(objUrl)
+      if (img.naturalWidth && img.naturalHeight) {
+        naturalWidth = img.naturalWidth
+        naturalHeight = img.naturalHeight
+      }
+    } catch {}
+
+    const ratio = naturalWidth / naturalHeight
+    const currentWidth = 320
+    const adaptiveHeight = Math.round(currentWidth / ratio)
 
     try {
       const formData = new FormData()
       formData.append('file', file)
       formData.append('x', pos.x.toString())
       formData.append('y', pos.y.toString())
+      formData.append('width', currentWidth.toString())
+      formData.append('height', adaptiveHeight.toString())
       formData.append('type', 'image')
       formData.append('title', defaultTitle)
 
@@ -256,8 +278,8 @@ export default function ContextMenu() {
             group_id: '',
           },
           style: {
-            width: newNode.width || 320,
-            height: newNode.height || 240,
+            width: currentWidth,
+            height: adaptiveHeight,
           },
         }))
         e.target.value = ''

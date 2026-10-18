@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -333,6 +335,11 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 	fmt.Sscanf(r.FormValue("x"), "%f", &xVal)
 	fmt.Sscanf(r.FormValue("y"), "%f", &yVal)
 
+	widthVal := 0.0
+	heightVal := 0.0
+	fmt.Sscanf(r.FormValue("width"), "%f", &widthVal)
+	fmt.Sscanf(r.FormValue("height"), "%f", &heightVal)
+
 	contentType := header.Header.Get("Content-Type")
 	filename := header.Filename
 
@@ -344,7 +351,16 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 		strings.HasSuffix(strings.ToLower(filename), ".webp") ||
 		strings.HasSuffix(strings.ToLower(filename), ".gif")
 
-	nodeID := uuid.New().String()
+	nodeID := strings.TrimSpace(r.FormValue("id"))
+	if nodeID == "" {
+		nodeID = strings.TrimSpace(r.FormValue("node_id"))
+	}
+
+	titleVal := strings.TrimSpace(r.FormValue("title"))
+	if titleVal == "" {
+		ext := filepath.Ext(filename)
+		titleVal = strings.TrimSuffix(filename, ext)
+	}
 
 	if isImage {
 		asset, err := h.storageMgr.SaveUploadedFile(projectID, filename, file)
@@ -353,21 +369,59 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 			return
 		}
 
+		// 若前端未显式传递有效宽高，则基于探测到的图片原始自然尺寸自适应计算，确保不被裁切
+		if widthVal <= 0 || heightVal <= 0 {
+			if asset.Width > 0 && asset.Height > 0 {
+				ratio := float64(asset.Width) / float64(asset.Height)
+				widthVal = 320.0
+				heightVal = math.Round(widthVal / ratio)
+			} else {
+				widthVal = 320.0
+				heightVal = 240.0
+			}
+		}
+
 		dataJSON, _ := json.Marshal(map[string]any{
 			"url":      asset.URL,
 			"asset_id": asset.ID,
 			"filename": asset.FileName,
 			"size":     asset.Size,
+			"width":    asset.Width,
+			"height":   asset.Height,
 		})
+
+		// 检查是否为已有空图片节点上传更新
+		var existingCount int
+		if nodeID != "" {
+			_ = projectDB.QueryRow("SELECT COUNT(*) FROM canvas_nodes WHERE id = ?", nodeID).Scan(&existingCount)
+		}
+
+		if existingCount > 0 {
+			_, err = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET width=?, height=?, title=?, data=? WHERE id=?",
+				widthVal, heightVal, titleVal, string(dataJSON), nodeID)
+			if err != nil {
+				jsonErr(w, err.Error(), 500)
+				return
+			}
+			var node models.CanvasNode
+			_ = projectDB.QueryRow("SELECT id, type, x, y, width, height, title, data, collapsed, group_id FROM canvas_nodes WHERE id = ?", nodeID).
+				Scan(&node.ID, &node.Type, &node.X, &node.Y, &node.Width, &node.Height, &node.Title, &node.Data, &node.Collapsed, &node.GroupID)
+			jsonOK(w, node)
+			return
+		}
+
+		if nodeID == "" {
+			nodeID = uuid.New().String()
+		}
 
 		node := models.CanvasNode{
 			ID:     nodeID,
 			Type:   "image",
 			X:      xVal,
 			Y:      yVal,
-			Width:  320,
-			Height: 240,
-			Title:  strings.TrimSuffix(filename, "."+strings.Split(filename, ".")[len(strings.Split(filename, "."))-1]),
+			Width:  widthVal,
+			Height: heightVal,
+			Title:  titleVal,
 			Data:   string(dataJSON),
 		}
 

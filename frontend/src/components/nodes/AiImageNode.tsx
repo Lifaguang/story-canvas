@@ -25,10 +25,30 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
   const parsedData = typeof data === 'string' ? JSON.parse(data || '{}') : (data || {})
   const [base64, setBase64] = useState<string>(parsedData.base64 || '')
   
-  // 双轨 LOD：平时平移与全景概览加载 512px 缩略图；仅在选中且放大到 1.5x 以上时才加载全尺寸原图
-  const fullUrl = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : base64
-  const thumbUrl = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}?type=thumb` : base64
-  const imgSrc = (selected && isHighZoom) ? fullUrl : thumbUrl
+  // 状态化降级容灾：缩略图失败平滑切全量原图，全量失败切 base64
+  const [thumbFailed, setThumbFailed] = useState(false)
+  const [fullFailed, setFullFailed] = useState(false)
+
+  useEffect(() => {
+    setThumbFailed(false)
+    setFullFailed(false)
+  }, [parsedData.url, parsedData.base64])
+
+  const rawUrl = parsedData.url || ''
+  const fullUrl = rawUrl
+    ? (rawUrl.startsWith('http://') || rawUrl.startsWith('https://') || rawUrl.startsWith('data:')
+        ? rawUrl
+        : `http://127.0.0.1:8088${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`)
+    : (parsedData.base64 || base64)
+
+  const thumbUrl = rawUrl
+    ? (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+        ? (rawUrl.includes('?') ? `${rawUrl}&type=thumb` : `${rawUrl}?type=thumb`)
+        : `http://127.0.0.1:8088${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}?type=thumb`)
+    : fullUrl
+
+  const activeSrc = (thumbFailed || (selected && isHighZoom)) ? fullUrl : thumbUrl
+  const imgSrc = fullFailed ? (parsedData.base64 || base64) : activeSrc
 
   const [title, setTitle] = useState<string>(data.title || 'AI 配图')
   const [renameOpen, setRenameOpen] = useState(false)
@@ -343,10 +363,11 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               loading="lazy"
               decoding="async"
               draggable={false}
-              onError={(e) => {
-                const target = e.currentTarget
-                if (target.src !== fullUrl) {
-                  target.src = fullUrl
+              onError={() => {
+                if (!thumbFailed && activeSrc === thumbUrl) {
+                  setThumbFailed(true)
+                } else if (!fullFailed && activeSrc === fullUrl) {
+                  setFullFailed(true)
                 }
               }}
               style={{

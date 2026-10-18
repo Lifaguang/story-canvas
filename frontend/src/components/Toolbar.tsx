@@ -53,7 +53,7 @@ export default function Toolbar() {
     setCurrentProject,
   } = useStore()
 
-  const { screenToFlowPosition } = useReactFlow()
+  const { screenToFlowPosition, setNodes } = useReactFlow()
   const fileRef = useRef<HTMLInputElement>(null)
   const imageFileRef = useRef<HTMLInputElement>(null)
   const [importOpen, setImportOpen] = useState(false)
@@ -201,27 +201,102 @@ export default function Toolbar() {
     const file = e.target.files?.[0]
     if (!file) return
     const autoTitle = file.name.replace(/\.[^/.]+$/, '')
+
+    // 1. 获取图片真实自然尺寸
+    let naturalWidth = 320
+    let naturalHeight = 240
+    try {
+      const img = new Image()
+      const objUrl = URL.createObjectURL(file)
+      await new Promise((resolve) => {
+        img.onload = resolve
+        img.onerror = resolve
+        img.src = objUrl
+      })
+      URL.revokeObjectURL(objUrl)
+      if (img.naturalWidth && img.naturalHeight) {
+        naturalWidth = img.naturalWidth
+        naturalHeight = img.naturalHeight
+      }
+    } catch {}
+
+    const ratio = naturalWidth / naturalHeight
+    const targetWidth = 320
+    const targetHeight = Math.round(targetWidth / ratio)
+
+    const pos = screenToFlowPosition({
+      x: window.innerWidth / 2,
+      y: window.innerHeight / 2,
+    })
+
+    // 2. 优先通过后端文件流上传（资产落地存盘 + 512px 缩略图同步落盘）
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('x', pos.x.toString())
+      formData.append('y', pos.y.toString())
+      formData.append('width', targetWidth.toString())
+      formData.append('height', targetHeight.toString())
+      formData.append('type', 'image')
+      formData.append('title', autoTitle)
+
+      const newNode = await api.uploadAndCreateNode(formData)
+      if (newNode) {
+        const parsedData = typeof newNode.data === 'string' ? JSON.parse(newNode.data || '{}') : (newNode.data || {})
+        setNodes((nds) => nds.concat({
+          id: newNode.id,
+          type: newNode.type,
+          position: { x: newNode.x, y: newNode.y },
+          data: {
+            ...parsedData,
+            title: newNode.title,
+            collapsed: false,
+            group_id: '',
+          },
+          style: {
+            width: targetWidth,
+            height: targetHeight,
+          },
+        }))
+        e.target.value = ''
+        return
+      }
+    } catch (err) {
+      console.warn('[Toolbar] 后端上传失败，回退到 Base64 创建:', err)
+    }
+
+    // 3. Fallback: Base64 存储
     const reader = new FileReader()
     reader.onload = async (ev) => {
       const b64 = ev.target?.result as string
-      const pos = screenToFlowPosition({
-        x: window.innerWidth / 2,
-        y: window.innerHeight / 2,
-      })
       const id = `image-${Date.now()}`
+      setNodes((nds) => nds.concat({
+        id,
+        type: 'image',
+        position: { x: pos.x, y: pos.y },
+        data: {
+          base64: b64,
+          title: autoTitle,
+          collapsed: false,
+          group_id: '',
+        },
+        style: {
+          width: targetWidth,
+          height: targetHeight,
+        },
+      }))
       await api.createNode({
         id,
         type: 'image',
         x: pos.x,
         y: pos.y,
-        width: 320,
-        height: 240,
+        width: targetWidth,
+        height: targetHeight,
         title: autoTitle,
         data: JSON.stringify({ base64: b64 }),
         collapsed: false,
         group_id: '',
-      })
-      refresh()
+      }).catch((err) => console.error('[Toolbar] 创建图片节点失败:', err))
     }
     reader.readAsDataURL(file)
     e.target.value = ''

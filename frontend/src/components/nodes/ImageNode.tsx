@@ -16,11 +16,32 @@ export default memo(function ImageNode({ id, data, selected }: any) {
 
   const parsedData = typeof data === 'string' ? JSON.parse(data || '{}') : (data || {})
   const [base64, setBase64] = useState<string>(parsedData.base64 || '')
-  
-  // 双轨 LOD：平时平移与全景概览加载 512px 缩略图；仅在选中且放大到 1.5x 以上时才加载全尺寸原图
-  const fullUrl = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : base64
-  const thumbUrl = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}?type=thumb` : base64
-  const imgSrc = (selected && isHighZoom) ? fullUrl : thumbUrl
+
+  // 状态化降级容灾：缩略图失败平滑切全量原图，全量失败切 base64
+  const [thumbFailed, setThumbFailed] = useState(false)
+  const [fullFailed, setFullFailed] = useState(false)
+
+  useEffect(() => {
+    setThumbFailed(false)
+    setFullFailed(false)
+  }, [parsedData.url, parsedData.base64])
+
+  const rawUrl = parsedData.url || ''
+  const fullUrl = rawUrl
+    ? (rawUrl.startsWith('http://') || rawUrl.startsWith('https://') || rawUrl.startsWith('data:')
+        ? rawUrl
+        : `http://127.0.0.1:8088${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`)
+    : (parsedData.base64 || base64)
+
+  const thumbUrl = rawUrl
+    ? (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+        ? (rawUrl.includes('?') ? `${rawUrl}&type=thumb` : `${rawUrl}?type=thumb`)
+        : `http://127.0.0.1:8088${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}?type=thumb`)
+    : fullUrl
+
+  // 双轨 LOD：平时平移与全景概览加载 512px 缩略图；选中且放大到 1.5x 以上或缩略图异常时加载全尺寸原图
+  const activeSrc = (thumbFailed || (selected && isHighZoom)) ? fullUrl : thumbUrl
+  const imgSrc = fullFailed ? (parsedData.base64 || base64) : activeSrc
 
   const [title, setTitle] = useState<string>(data.title || '新图片')
   const [renameOpen, setRenameOpen] = useState(false)
@@ -71,36 +92,86 @@ export default memo(function ImageNode({ id, data, selected }: any) {
     const file = e.target.files?.[0]
     if (!file) return
     const autoTitle = file.name.replace(/\.[^/.]+$/, '')
-    const reader = new FileReader()
-    reader.onload = async (ev) => {
-      const b64 = ev.target?.result as string
+
+    // 1. 获取图片真实自然尺寸
+    let naturalWidth = 320
+    let naturalHeight = 240
+    try {
       const img = new Image()
-      img.onload = async () => {
-        const ratio = img.naturalWidth / img.naturalHeight
-        const currentWidth = 320
-        const adaptiveHeight = Math.round(currentWidth / ratio)
+      const objUrl = URL.createObjectURL(file)
+      await new Promise((resolve) => {
+        img.onload = resolve
+        img.onerror = resolve
+        img.src = objUrl
+      })
+      URL.revokeObjectURL(objUrl)
+      if (img.naturalWidth && img.naturalHeight) {
+        naturalWidth = img.naturalWidth
+        naturalHeight = img.naturalHeight
+      }
+    } catch {}
+
+    const ratio = naturalWidth / naturalHeight
+    const currentWidth = 320
+    const adaptiveHeight = Math.round(currentWidth / ratio)
+
+    // 2. 优先通过后端文件流上传（资产落地存盘 + 512px 缩略图同步落盘）
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('id', id)
+      formData.append('title', autoTitle)
+      formData.append('width', currentWidth.toString())
+      formData.append('height', adaptiveHeight.toString())
+      formData.append('type', 'image')
+
+      const updatedNode = await api.uploadAndCreateNode(formData)
+      if (updatedNode) {
+        const parsed = typeof updatedNode.data === 'string' ? JSON.parse(updatedNode.data || '{}') : (updatedNode.data || {})
         setNodes((nds) =>
           nds.map((n) =>
             n.id === id
               ? {
                   ...n,
-                  data: { ...n.data, base64: b64 },
+                  data: { ...n.data, ...parsed, title: autoTitle },
                   title: autoTitle,
                   style: { ...n.style, width: currentWidth, height: adaptiveHeight },
                 }
               : n
           )
         )
-        setBase64(b64)
         setTitle(autoTitle)
-        await api.updateNode(id, {
-          title: autoTitle,
-          width: currentWidth,
-          height: adaptiveHeight,
-          data: JSON.stringify({ ...parsedData, base64: b64 }),
-        }).catch((err: any) => console.error('[ImageNode] 保存失败:', err))
+        e.target.value = ''
+        return
       }
-      img.src = b64
+    } catch (err) {
+      console.warn('[ImageNode] 后端上传失败，回退到 Base64 存储:', err)
+    }
+
+    // 3. Fallback: 本地 Base64 存储
+    const reader = new FileReader()
+    reader.onload = async (ev) => {
+      const b64 = ev.target?.result as string
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                data: { ...n.data, base64: b64, url: '' },
+                title: autoTitle,
+                style: { ...n.style, width: currentWidth, height: adaptiveHeight },
+              }
+            : n
+        )
+      )
+      setBase64(b64)
+      setTitle(autoTitle)
+      await api.updateNode(id, {
+        title: autoTitle,
+        width: currentWidth,
+        height: adaptiveHeight,
+        data: JSON.stringify({ ...parsedData, base64: b64, url: '' }),
+      }).catch((err: any) => console.error('[ImageNode] 保存失败:', err))
     }
     reader.readAsDataURL(file)
     e.target.value = ''
@@ -165,6 +236,10 @@ export default memo(function ImageNode({ id, data, selected }: any) {
             overflow: 'hidden',
             borderRadius: '6px',
             contain: 'paint layout',
+            background: 'var(--surface-2, rgba(0,0,0,0.05))',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
           }}>
             <img
               src={imgSrc}
@@ -172,17 +247,35 @@ export default memo(function ImageNode({ id, data, selected }: any) {
               loading="lazy"
               decoding="async"
               draggable={false}
-              onError={(e) => {
-                const target = e.currentTarget
-                // 若缩略图尚未就绪或请求失败，自动无缝降级回退到全量原图
-                if (target.src !== fullUrl) {
-                  target.src = fullUrl
-                  return
+              onError={() => {
+                if (!thumbFailed && activeSrc === thumbUrl) {
+                  setThumbFailed(true)
+                } else if (!fullFailed && activeSrc === fullUrl) {
+                  setFullFailed(true)
                 }
-                if (parsedData.url) {
-                  target.style.display = 'none'
-                  const sib = target.nextElementSibling as HTMLElement | null
-                  if (sib) sib.style.display = 'flex'
+              }}
+              onLoad={(e) => {
+                const imgEl = e.currentTarget
+                if (imgEl.naturalWidth && imgEl.naturalHeight) {
+                  const naturalRatio = imgEl.naturalWidth / imgEl.naturalHeight
+                  setNodes((nds) => {
+                    const cur = nds.find((n) => n.id === id)
+                    if (!cur) return nds
+                    const curW = cur.style?.width ? Number(cur.style.width) : (cur.width || 320)
+                    const curH = cur.style?.height ? Number(cur.style.height) : (cur.height || 240)
+                    const curRatio = curW / curH
+                    // 若节点当前长宽比与图片自然长宽比差异超过 3%，自动平滑校准节点高度，彻底杜绝图片被裁
+                    if (Math.abs(curRatio - naturalRatio) > 0.03) {
+                      const adaptiveH = Math.round(curW / naturalRatio)
+                      api.updateNode(id, { width: curW, height: adaptiveH }).catch(() => {})
+                      return nds.map((n) =>
+                        n.id === id
+                          ? { ...n, style: { ...n.style, width: curW, height: adaptiveH } }
+                          : n
+                      )
+                    }
+                    return nds
+                  })
                 }
               }}
               style={{
@@ -191,16 +284,16 @@ export default memo(function ImageNode({ id, data, selected }: any) {
                 left: 0,
                 width: '100%',
                 height: '100%',
-                objectFit: 'cover',
+                objectFit: 'contain',
                 pointerEvents: 'none',
                 userSelect: 'none',
               }}
             />
 
-            {parsedData.url && (
+            {fullFailed && !base64 && (
               <div style={{
                 position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
-                display: 'none', alignItems: 'center', justifyContent: 'center',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
                 flexDirection: 'column', gap: 8, background: 'var(--surface)'
               }}>
                 <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>图片无法加载</span>

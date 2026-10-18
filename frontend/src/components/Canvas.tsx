@@ -437,8 +437,8 @@ export default function Canvas() {
 
       const rfNodes: Node[] = rawNodes.map((n: any) => {
         const parsed = parseNodeData(n.data)
-        const width = toNum(n.width, n.type === 'group' ? 360 : 250)
-        const height = toNum(n.height, n.type === 'group' ? 240 : 100)
+        const width = toNum(n.width, n.type === 'group' ? 360 : (n.type === 'image' || n.type === 'ai_image') ? 320 : 250)
+        const height = toNum(n.height, n.type === 'group' ? 240 : (n.type === 'image' || n.type === 'ai_image') ? 240 : 100)
         const groupId = n.type === 'group' ? '' : String(n.group_id || parsed.group_id || '')
         const title =
           typeof parsed.title === 'string' && parsed.title.trim()
@@ -1851,6 +1851,25 @@ export default function Canvas() {
             const defaultTitle = file.name.replace(/\.[^/.]+$/, "")
 
             try {
+              let targetWidth = 320
+              let targetHeight = 240
+              if (nodeType === 'image') {
+                try {
+                  const img = new Image()
+                  const objUrl = URL.createObjectURL(file)
+                  await new Promise((resolve) => {
+                    img.onload = resolve
+                    img.onerror = resolve
+                    img.src = objUrl
+                  })
+                  URL.revokeObjectURL(objUrl)
+                  if (img.naturalWidth && img.naturalHeight) {
+                    const ratio = img.naturalWidth / img.naturalHeight
+                    targetHeight = Math.round(targetWidth / ratio)
+                  }
+                } catch {}
+              }
+
               // 📦 组装混合载荷
               const formData = new FormData()
               formData.append('file', file)
@@ -1858,6 +1877,10 @@ export default function Canvas() {
               formData.append('y', dropY.toString())
               formData.append('type', nodeType)
               formData.append('title', defaultTitle)
+              if (nodeType === 'image') {
+                formData.append('width', targetWidth.toString())
+                formData.append('height', targetHeight.toString())
+              }
 
               // 🚀 发送给后端落库存盘
               const newNode = await api.uploadAndCreateNode(formData)
@@ -1875,8 +1898,8 @@ export default function Canvas() {
                     group_id: '',
                   },
                   style: { 
-                    width: newNode.width || 250, 
-                    height: newNode.height || (nodeType === 'image' ? 250 : 100) 
+                    width: newNode.width || targetWidth, 
+                    height: newNode.height || (nodeType === 'image' ? targetHeight : 100) 
                   }
                 }
                 setNodes((nds) => nds.concat(rfNode))
