@@ -910,16 +910,7 @@ export default function ProjectList() {
       {viewMode === 'grid' ? (
         <div className="dashboard-content-scroll">
           <div className="dashboard-subbar">
-            <div className="dashboard-subbar-left">
-              <div className="dashboard-subbar-title">
-                <span>所有创作项目</span>
-                <span className="dashboard-count-badge">
-                  {filteredProjects.length}
-                </span>
-              </div>
-            </div>
-
-            {/* 快速检索框（下移至副栏右侧，不再侵占顶部窗口拖拽区） */}
+            {/* 快速检索框 */}
             <div className="dashboard-search-box">
               <Search
                 size={14}
