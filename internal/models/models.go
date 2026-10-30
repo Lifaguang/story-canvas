@@ -12,11 +12,15 @@ type User struct {
 
 // Project 项目索引（存在于全局 DB 的 projects 表中）
 type Project struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	X         float64 `json:"x"`
-	Y         float64 `json:"y"`
-	CreatedAt string  `json:"created_at"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	X          float64 `json:"x"`
+	Y          float64 `json:"y"`
+	CreatedAt  string  `json:"created_at"`
+	NodeCount  int     `json:"node_count"`
+	DocCount   int     `json:"doc_count"`
+	ImageCount int     `json:"image_count"`
+	ChatCount  int     `json:"chat_count"`
 }
 
 // CanvasNode 画布节点定义

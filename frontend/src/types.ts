@@ -67,4 +67,8 @@ export interface ProjectData {
   x: number
   y: number
   created_at: string
+  node_count?: number
+  doc_count?: number
+  image_count?: number
+  chat_count?: number
 }

@@ -211,6 +211,37 @@ func (h *RouterHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 // ── 项目管理 ──
 
+func populateProjectNodeStats(p *models.Project) {
+	if p == nil || p.ID == "" {
+		return
+	}
+	projectDB, err := database.ProjectManager.GetProjectDB(p.ID)
+	if err != nil || projectDB == nil {
+		return
+	}
+	rows, err := projectDB.Query("SELECT type, COUNT(*) FROM canvas_nodes GROUP BY type")
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var nodeType string
+		var cnt int
+		if err := rows.Scan(&nodeType, &cnt); err == nil {
+			switch nodeType {
+			case "document":
+				p.DocCount += cnt
+			case "image", "ai_image":
+				p.ImageCount += cnt
+			case "chat":
+				p.ChatCount += cnt
+			}
+		}
+	}
+	p.NodeCount = p.DocCount + p.ImageCount + p.ChatCount
+}
+
 func (h *RouterHandler) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	rows, err := database.GlobalDB.Query("SELECT id, name, x, y, created_at FROM projects ORDER BY created_at DESC")
 	if err != nil {
@@ -242,6 +273,10 @@ func (h *RouterHandler) handleListProjects(w http.ResponseWriter, r *http.Reques
 				CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
 			})
 		}
+	}
+
+	for i := range list {
+		populateProjectNodeStats(&list[i])
 	}
 
 	jsonOK(w, list)

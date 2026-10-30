@@ -52,22 +52,34 @@ function getProjectAccent(id: string, index: number) {
 // ── 空间画布节点组件（Figma / Miro 极简画布卡片） ──
 function ProjectNodeComponent({ id, data }: NodeProps) {
   const accentColor = getProjectAccent(id, 0)
+  const totalNodes = data?.node_count ?? 0
+  const docCount = data?.doc_count ?? 0
+  const imageCount = data?.image_count ?? 0
+  const chatCount = data?.chat_count ?? 0
   return (
     <div className="project-canvas-node">
       <div className="project-canvas-node-top">
         <span className="project-accent-dot" style={{ backgroundColor: accentColor }} />
-        <span className="project-canvas-node-badge">WORKSPACE</span>
+        <span className="project-canvas-node-badge">共 {totalNodes} 节点</span>
         <ArrowRight size={13} className="project-canvas-node-arrow" />
       </div>
       <div className="project-canvas-node-title">
         {data?.title || '未命名项目'}
       </div>
-      {data?.created_at && (
-        <div className="project-canvas-node-meta">
-          <Clock size={11} />
-          <span>{new Date(data.created_at).toLocaleDateString('zh-CN')}</span>
-        </div>
-      )}
+      <div className="project-canvas-node-meta">
+        {data?.created_at && (
+          <>
+            <Clock size={11} />
+            <span>{new Date(data.created_at).toLocaleDateString('zh-CN')}</span>
+            <span className="meta-dot">·</span>
+          </>
+        )}
+        <span>文档 {docCount}</span>
+        <span className="meta-dot">·</span>
+        <span>图片 {imageCount}</span>
+        <span className="meta-dot">·</span>
+        <span>对话 {chatCount}</span>
+      </div>
     </div>
   )
 }
@@ -597,8 +609,15 @@ export default function ProjectList() {
       id: p.id,
       type: 'project',
       position: computeGridPosition(i),
-      data: { title: p.name || '未命名项目', created_at: p.created_at },
-      style: { width: 220, height: 110 },
+      data: {
+        title: p.name || '未命名项目',
+        created_at: p.created_at,
+        node_count: p.node_count ?? 0,
+        doc_count: p.doc_count ?? 0,
+        image_count: p.image_count ?? 0,
+        chat_count: p.chat_count ?? 0,
+      },
+      style: { width: 240, height: 116 },
     }))
     setNodes(rfNodes)
   }, [filteredProjects, computeGridPosition, setNodes])
@@ -1057,7 +1076,23 @@ export default function ProjectList() {
                             : '刚刚创建'}
                         </span>
                         <span className="meta-dot">·</span>
-                        <span>无限画布</span>
+                        <span className="project-total-nodes">
+                          共 {p.node_count ?? 0} 节点
+                        </span>
+                      </div>
+                      <div className="project-node-stats-row">
+                        <span className="project-stat-chip doc">
+                          <span className="stat-dot doc" />
+                          文档 {p.doc_count ?? 0}
+                        </span>
+                        <span className="project-stat-chip image">
+                          <span className="stat-dot image" />
+                          图片 {p.image_count ?? 0}
+                        </span>
+                        <span className="project-stat-chip chat">
+                          <span className="stat-dot chat" />
+                          对话 {p.chat_count ?? 0}
+                        </span>
                       </div>
                     </div>
                   </div>
