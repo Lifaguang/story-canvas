@@ -60,7 +60,7 @@ function ProjectNodeComponent({ id, data }: NodeProps) {
     <div className="project-canvas-node">
       <div className="project-canvas-node-top">
         <span className="project-accent-dot" style={{ backgroundColor: accentColor }} />
-        <span className="project-canvas-node-badge">共 {totalNodes} 节点</span>
+        <span className="project-canvas-node-badge">WORKSPACE</span>
         <ArrowRight size={13} className="project-canvas-node-arrow" />
       </div>
       <div className="project-canvas-node-title">
@@ -69,16 +69,28 @@ function ProjectNodeComponent({ id, data }: NodeProps) {
       <div className="project-canvas-node-meta">
         {data?.created_at && (
           <>
-            <Clock size={11} />
             <span>{new Date(data.created_at).toLocaleDateString('zh-CN')}</span>
             <span className="meta-dot">·</span>
           </>
         )}
-        <span>文档 {docCount}</span>
-        <span className="meta-dot">·</span>
-        <span>图片 {imageCount}</span>
-        <span className="meta-dot">·</span>
-        <span>对话 {chatCount}</span>
+        <div className="project-dot-stats">
+          <span className="project-stat-chip" title={`总节点: ${totalNodes}`}>
+            <span className="stat-dot total" />
+            {totalNodes}
+          </span>
+          <span className="project-stat-chip" title={`文档节点: ${docCount}`}>
+            <span className="stat-dot doc" />
+            {docCount}
+          </span>
+          <span className="project-stat-chip" title={`图片节点: ${imageCount}`}>
+            <span className="stat-dot image" />
+            {imageCount}
+          </span>
+          <span className="project-stat-chip" title={`对话节点: ${chatCount}`}>
+            <span className="stat-dot chat" />
+            {chatCount}
+          </span>
+        </div>
       </div>
     </div>
   )
@@ -1076,23 +1088,24 @@ export default function ProjectList() {
                             : '刚刚创建'}
                         </span>
                         <span className="meta-dot">·</span>
-                        <span className="project-total-nodes">
-                          共 {p.node_count ?? 0} 节点
-                        </span>
-                      </div>
-                      <div className="project-node-stats-row">
-                        <span className="project-stat-chip doc">
-                          <span className="stat-dot doc" />
-                          文档 {p.doc_count ?? 0}
-                        </span>
-                        <span className="project-stat-chip image">
-                          <span className="stat-dot image" />
-                          图片 {p.image_count ?? 0}
-                        </span>
-                        <span className="project-stat-chip chat">
-                          <span className="stat-dot chat" />
-                          对话 {p.chat_count ?? 0}
-                        </span>
+                        <div className="project-dot-stats">
+                          <span className="project-stat-chip" title={`总节点: ${p.node_count ?? 0}`}>
+                            <span className="stat-dot total" />
+                            {p.node_count ?? 0}
+                          </span>
+                          <span className="project-stat-chip" title={`文档节点: ${p.doc_count ?? 0}`}>
+                            <span className="stat-dot doc" />
+                            {p.doc_count ?? 0}
+                          </span>
+                          <span className="project-stat-chip" title={`图片节点: ${p.image_count ?? 0}`}>
+                            <span className="stat-dot image" />
+                            {p.image_count ?? 0}
+                          </span>
+                          <span className="project-stat-chip" title={`对话节点: ${p.chat_count ?? 0}`}>
+                            <span className="stat-dot chat" />
+                            {p.chat_count ?? 0}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
