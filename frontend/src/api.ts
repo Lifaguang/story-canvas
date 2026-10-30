@@ -131,8 +131,8 @@ export const api = {
   createDoc: (doc: Partial<DocData>) =>
     req<DocData>('/docs', { method: 'POST', body: doc }),
 
-  updateDoc: (id: number, update: Partial<Pick<DocData, 'title' | 'content' | 'html'>>) =>
-    req<{ ok: true }>(`/docs/${id}`, { method: 'PUT', body: update }),
+  updateDoc: (id: number | string, update: Partial<Pick<DocData, 'title' | 'content' | 'html'>>) =>
+    req<{ ok: true }>(`/docs/${encodeURIComponent(String(id))}`, { method: 'PUT', body: update }),
 
   deleteDoc: (id: number) =>
     req<{ ok: true }>(`/docs/${id}`, { method: 'DELETE' }),
@@ -226,9 +226,10 @@ export const api = {
   search: (q: string) =>
     req<SearchResultData[]>(`/search?q=${encodeURIComponent(q)}`),
 
-  aiSummary: (nodeId: string) =>
-    req<{ summary: string }>(`/nodes/${encodeURIComponent(nodeId)}/ai-summary`, {
+  aiSummary: (nodeId: string, payload?: { content?: string; title?: string }) =>
+    req<{ summary: string; title?: string }>(`/nodes/${encodeURIComponent(nodeId)}/ai-summary`, {
       method: 'POST',
+      body: payload || {},
     }),
 
   aiExtractRoles: (nodeId: string, customRule = '') =>

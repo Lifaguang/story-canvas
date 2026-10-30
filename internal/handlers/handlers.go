@@ -764,6 +764,15 @@ func (h *RouterHandler) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 		jsonOK(w, models.Doc{NodeID: nodeID})
 		return
 	}
+	// 自动清洗历史遗留的 <!--ai-summary--> 标签，保持文档正文纯净
+	if strings.Contains(doc.Content, "<!--ai-summary-->") {
+		cleanBody, legacySummary := ai.StripSummaryMarkers(doc.Content)
+		doc.Content = cleanBody
+		_, _ = database.ExecWrite(projectDB, "UPDATE docs SET content=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", cleanBody, doc.ID)
+		if legacySummary != "" {
+			syncNodeSummaryData(projectDB, nodeID, legacySummary, "")
+		}
+	}
 	jsonOK(w, doc)
 }
 
@@ -778,6 +787,7 @@ func (h *RouterHandler) handleCreateDoc(w http.ResponseWriter, r *http.Request) 
 		jsonErr(w, err.Error(), 400)
 		return
 	}
+	doc.Content, _ = ai.StripSummaryMarkers(doc.Content)
 	_, err = database.ExecWrite(projectDB, `INSERT INTO docs (node_id, title, content, html, updated_at) 
 		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(node_id) DO UPDATE SET title=excluded.title, content=excluded.content, html=excluded.html, updated_at=CURRENT_TIMESTAMP`,
@@ -804,6 +814,11 @@ func (h *RouterHandler) handleUpdateDoc(w http.ResponseWriter, r *http.Request) 
 	if err := json.NewDecoder(r.Body).Decode(&up); err != nil {
 		jsonErr(w, err.Error(), 400)
 		return
+	}
+
+	if rawContent, ok := up["content"].(string); ok {
+		cleanContent, _ := ai.StripSummaryMarkers(rawContent)
+		up["content"] = cleanContent
 	}
 
 	allowed := map[string]bool{"title": true, "content": true, "html": true}
@@ -1030,6 +1045,149 @@ func (h *RouterHandler) handleChat(w http.ResponseWriter, r *http.Request) {
 	_, _ = database.ExecWrite(projectDB, `UPDATE conversations SET messages=? WHERE node_id=?`, string(historyJSON), req.NodeID)
 }
 
+func isNewUntitledDocTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	switch t {
+	case "", "新文档", "未命名", "未命名文档", "新建文档", "未命名文档...", "标题...":
+		return true
+	default:
+		return false
+	}
+}
+
+func cleanLLMThinkAndTags(raw string) string {
+	s := raw
+	for {
+		tStart := strings.Index(s, "<think>")
+		if tStart == -1 {
+			break
+		}
+		tEnd := strings.Index(s[tStart:], "</think>")
+		if tEnd >= 0 {
+			s = s[:tStart] + s[tStart+tEnd+len("</think>"):]
+		} else {
+			s = s[:tStart]
+			break
+		}
+	}
+	s, _ = ai.StripSummaryMarkers(s)
+	s = strings.ReplaceAll(s, "<!--ai-summary-->", "")
+	s = strings.ReplaceAll(s, "<!--/ai-summary-->", "")
+	return strings.TrimSpace(s)
+}
+
+func sanitizeGeneratedTitle(t string) string {
+	t = strings.TrimSpace(t)
+	for _, prefix := range []string{"标题：", "标题:", "题目：", "题目:", "名称：", "名称:", "**", "#"} {
+		t = strings.TrimSpace(strings.TrimPrefix(t, prefix))
+	}
+	t = strings.Trim(t, " \t\r\n\"'“”‘’《》【】[]*#*-—")
+	// 若包含换行，只取第一行
+	if idx := strings.IndexAny(t, "\r\n"); idx >= 0 {
+		t = strings.TrimSpace(t[:idx])
+	}
+	return t
+}
+
+func sanitizeGeneratedSummary(s string) string {
+	s = cleanLLMThinkAndTags(s)
+	for _, prefix := range []string{"内容提要：", "内容提要:", "提要：", "提要:", "摘要：", "摘要:", "【内容提要】", "【摘要】"} {
+		s = strings.TrimSpace(strings.TrimPrefix(s, prefix))
+	}
+	s = strings.Trim(s, " \t\r\n\"'“”*`")
+	if s != "" {
+		lastRune := []rune(s)[len([]rune(s))-1]
+		if lastRune != '。' && lastRune != '！' && lastRune != '？' && lastRune != '…' && lastRune != '.' && lastRune != '!' && lastRune != '?' {
+			s += "。"
+		}
+	}
+	return s
+}
+
+func parseSummaryAndTitle(raw string, wantTitle bool) (title string, summary string) {
+	cleaned := cleanLLMThinkAndTags(raw)
+	if !wantTitle {
+		return "", sanitizeGeneratedSummary(cleaned)
+	}
+
+	// 1. 尝试 JSON 解析（兼容模型返回 JSON 的情况）
+	if jStart := strings.Index(cleaned, "{"); jStart >= 0 {
+		if jEnd := strings.LastIndex(cleaned, "}"); jEnd > jStart {
+			var parsed struct {
+				Title   string `json:"title"`
+				Summary string `json:"summary"`
+			}
+			if err := json.Unmarshal([]byte(cleaned[jStart:jEnd+1]), &parsed); err == nil && (parsed.Summary != "" || parsed.Title != "") {
+				return sanitizeGeneratedTitle(parsed.Title), sanitizeGeneratedSummary(parsed.Summary)
+			}
+		}
+	}
+
+	// 2. 按行解析 "标题：..." 与 "提要：..." / "摘要：..."
+	lines := strings.Split(cleaned, "\n")
+	var summaryLines []string
+	for _, line := range lines {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "```") {
+			continue
+		}
+		lClean := strings.TrimLeft(l, "*#- ")
+		if strings.HasPrefix(lClean, "标题：") || strings.HasPrefix(lClean, "标题:") ||
+			strings.HasPrefix(lClean, "题目：") || strings.HasPrefix(lClean, "题目:") {
+			if title == "" {
+				title = sanitizeGeneratedTitle(lClean)
+			}
+			continue
+		}
+		if strings.HasPrefix(lClean, "提要：") || strings.HasPrefix(lClean, "提要:") ||
+			strings.HasPrefix(lClean, "内容提要：") || strings.HasPrefix(lClean, "内容提要:") ||
+			strings.HasPrefix(lClean, "摘要：") || strings.HasPrefix(lClean, "摘要:") {
+			summaryLines = append(summaryLines, sanitizeGeneratedSummary(lClean))
+			continue
+		}
+		summaryLines = append(summaryLines, l)
+	}
+
+	if title == "" && len(summaryLines) >= 2 {
+		firstRunes := []rune(strings.TrimSpace(summaryLines[0]))
+		if len(firstRunes) >= 2 && len(firstRunes) <= 14 {
+			title = sanitizeGeneratedTitle(summaryLines[0])
+			summaryLines = summaryLines[1:]
+		}
+	}
+
+	summary = sanitizeGeneratedSummary(strings.Join(summaryLines, " "))
+	return title, summary
+}
+
+func syncNodeSummaryData(projectDB *sql.DB, nodeID string, summary string, newTitle string) {
+	var rawData string
+	err := projectDB.QueryRow("SELECT data FROM canvas_nodes WHERE id=?", nodeID).Scan(&rawData)
+	if err != nil {
+		return
+	}
+	dataMap := map[string]any{}
+	if strings.TrimSpace(rawData) != "" {
+		_ = json.Unmarshal([]byte(rawData), &dataMap)
+	}
+	if summary != "" {
+		dataMap["summary"] = summary
+		dataMap["preview"] = summary
+	}
+	if newTitle != "" {
+		dataMap["title"] = newTitle
+	}
+	b, err := json.Marshal(dataMap)
+	if err != nil {
+		return
+	}
+	if newTitle != "" {
+		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=?, data=? WHERE id=?", newTitle, string(b), nodeID)
+	} else {
+		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET data=? WHERE id=?", string(b), nodeID)
+	}
+}
+
 func (h *RouterHandler) handleAISummary(w http.ResponseWriter, r *http.Request) {
 	projectDB, err := getProjectDBFromRequest(r)
 	if err != nil {
@@ -1037,10 +1195,56 @@ func (h *RouterHandler) handleAISummary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	nodeID := r.PathValue("id")
+
+	var req struct {
+		Content string `json:"content"`
+		Title   string `json:"title"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
 	doc, _ := database.GetDocByNodeID(projectDB, nodeID)
-	if doc == nil || strings.TrimSpace(doc.Content) == "" {
+	isDocNode := doc != nil
+	rawContent := ""
+	currentTitle := strings.TrimSpace(req.Title)
+
+	if strings.TrimSpace(req.Content) != "" {
+		rawContent = req.Content
+		isDocNode = true
+	} else if doc != nil && strings.TrimSpace(doc.Content) != "" {
+		rawContent = doc.Content
+	} else {
+		conv, _ := database.GetConvByNodeID(projectDB, nodeID)
+		if conv != nil && strings.TrimSpace(conv.Messages) != "" && conv.Messages != "[]" {
+			rawContent = conv.Messages
+		}
+	}
+
+	cleanBody, _ := ai.StripSummaryMarkers(rawContent)
+	if strings.TrimSpace(cleanBody) == "" {
 		jsonErr(w, "文档没有正文内容", 400)
 		return
+	}
+
+	if currentTitle == "" && doc != nil {
+		currentTitle = strings.TrimSpace(doc.Title)
+	}
+	if currentTitle == "" {
+		_ = projectDB.QueryRow("SELECT title FROM canvas_nodes WHERE id=?", nodeID).Scan(&currentTitle)
+		currentTitle = strings.TrimSpace(currentTitle)
+	}
+
+	// 若文档中含有历史遗留的 <!--ai-summary--> 注释标签，或前端传入了最新正文，立即将纯净正文持久化落库
+	if isDocNode {
+		if doc != nil {
+			if doc.Content != cleanBody {
+				_, _ = database.ExecWrite(projectDB, "UPDATE docs SET content=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", cleanBody, doc.ID)
+			}
+		} else {
+			_, _ = database.ExecWrite(projectDB,
+				`INSERT INTO docs (node_id, title, content, html, updated_at) VALUES (?, ?, ?, '', CURRENT_TIMESTAMP)
+				 ON CONFLICT(node_id) DO UPDATE SET content=excluded.content, updated_at=CURRENT_TIMESTAMP`,
+				nodeID, currentTitle, cleanBody)
+		}
 	}
 
 	prov, _ := database.GetDefaultProvider()
@@ -1049,13 +1253,42 @@ func (h *RouterHandler) handleAISummary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	prompt := "请为以下剧本文档提炼一个不超过 20 字的精准一句话摘要：\n\n" + doc.Content
-	summary, err := ai.CallLLM(prov, []ai.LLMMessage{{Role: "user", Content: prompt}})
+	shouldGenerateTitle := isDocNode && isNewUntitledDocTitle(currentTitle)
+
+	var prompt string
+	if shouldGenerateTitle {
+		prompt = "请仔细阅读以下文档正文，用优美、规范的书面语完成两项任务：\n" +
+			"1. 标题：为文档拟定一个意境契合、富有文学美感且好听的标题（4～10个汉字，不加书名号或引号）。\n" +
+			"2. 提要：以流畅典雅的书面语撰写一段内容提要（约25～55字，句式完整通顺、表意凝练，切忌使用零碎词组罗列，严禁输出任何 HTML/XML 注释标签如 <!--ai-summary-->）。\n\n" +
+			"请严格按以下两行格式直接输出，不要输出任何额外解释：\n" +
+			"标题：<拟定的标题>\n" +
+			"提要：<书面语内容提要>\n\n" +
+			"文档正文：\n" + cleanBody
+	} else {
+		prompt = "请仔细阅读以下内容，以流畅、规范、典雅的书面语撰写一段内容提要（约25～55字，句式完整连贯、表意清晰准确，切忌使用电报式零碎短语，严禁输出任何 HTML/XML 注释标签如 <!--ai-summary-->，不要带“摘要：”等前缀，直接输出书面语正文）：\n\n" + cleanBody
+	}
+
+	llmOut, err := ai.CallLLM(prov, []ai.LLMMessage{{Role: "user", Content: prompt}})
 	if err != nil {
 		jsonErr(w, err.Error(), 500)
 		return
 	}
-	jsonOK(w, map[string]string{"summary": strings.TrimSpace(summary)})
+
+	newTitle, summary := parseSummaryAndTitle(llmOut, shouldGenerateTitle)
+	if !shouldGenerateTitle {
+		newTitle = ""
+	}
+
+	if isDocNode && newTitle != "" {
+		_, _ = database.ExecWrite(projectDB, "UPDATE docs SET title=?, updated_at=CURRENT_TIMESTAMP WHERE node_id=?", newTitle, nodeID)
+	}
+	syncNodeSummaryData(projectDB, nodeID, summary, newTitle)
+
+	resp := map[string]string{"summary": summary}
+	if newTitle != "" {
+		resp["title"] = newTitle
+	}
+	jsonOK(w, resp)
 }
 
 func (h *RouterHandler) handleAIExtractRoles(w http.ResponseWriter, r *http.Request) {

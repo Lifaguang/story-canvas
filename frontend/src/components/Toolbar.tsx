@@ -4,11 +4,6 @@ import {
   Upload,
   LogOut,
   ArrowLeft,
-  FileText,
-  MessageSquare,
-  Layers,
-  Image as ImageIcon,
-  UploadCloud,
   Search,
   Settings,
   Hand,
@@ -22,11 +17,10 @@ import {
   Pin,
   PinOff,
   ChevronDown,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { useStore, Theme } from '../store'
-import { useReactFlow } from 'reactflow'
 import { api } from '../api'
-import type { CanvasNodeData } from '../types'
 import ImportDialog from './ImportDialog'
 import WindowControls, { toggleMaximizeWindow } from './WindowControls'
 
@@ -36,7 +30,6 @@ export default function Toolbar() {
     toggleSearch,
     settingsOpen,
     searchOpen,
-    refresh,
     theme,
     setTheme,
     mode,
@@ -53,18 +46,28 @@ export default function Toolbar() {
     setCurrentProject,
   } = useStore()
 
-  const { screenToFlowPosition, setNodes } = useReactFlow()
-  const fileRef = useRef<HTMLInputElement>(null)
-  const imageFileRef = useRef<HTMLInputElement>(null)
+  const moreMenuRef = useRef<HTMLDivElement>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
 
   // ── 菜单栏自动隐藏与展开控制 ──
   const [isRevealed, setIsRevealed] = useState(!toolbarAutoHide)
   const hideTimerRef = useRef<any>(null)
   const isHoveredRef = useRef(false)
 
-  // 当外部弹窗打开（设置/搜索/导入）或非自动隐藏模式时，锁定保持展开
-  const isLockedOpen = !toolbarAutoHide || settingsOpen || searchOpen || importOpen
+  // 当外部弹窗打开（设置/搜索/导入/更多菜单）或非自动隐藏模式时，锁定保持展开
+  const isLockedOpen = !toolbarAutoHide || settingsOpen || searchOpen || importOpen || moreMenuOpen
+
+  useEffect(() => {
+    if (!moreMenuOpen) return
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [moreMenuOpen])
 
   const showToolbar = () => {
     isHoveredRef.current = true
@@ -77,7 +80,7 @@ export default function Toolbar() {
     if (isLockedOpen) return
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
     hideTimerRef.current = setTimeout(() => {
-      if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen) {
+      if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen && !moreMenuOpen) {
         setIsRevealed(false)
       }
     }, delay)
@@ -91,7 +94,7 @@ export default function Toolbar() {
 
     // 开启自动隐藏时，初始给用户短暂展示 1.2 秒后平滑收起
     const initTimer = setTimeout(() => {
-      if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen) {
+      if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen && !moreMenuOpen) {
         setIsRevealed(false)
       }
     }, 1200)
@@ -101,10 +104,10 @@ export default function Toolbar() {
       if (e.clientY <= 16) {
         if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
         setIsRevealed(true)
-      } else if (e.clientY > 64 && !isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen) {
+      } else if (e.clientY > 64 && !isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen && !moreMenuOpen) {
         if (!hideTimerRef.current) {
           hideTimerRef.current = setTimeout(() => {
-            if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen) {
+            if (!isHoveredRef.current && !settingsOpen && !searchOpen && !importOpen && !moreMenuOpen) {
               setIsRevealed(false)
             }
           }, 280)
@@ -132,175 +135,7 @@ export default function Toolbar() {
       window.removeEventListener('mousemove', handleGlobalMouseMove)
       window.removeEventListener('keydown', handleKeyDown)
     }
-  }, [toolbarAutoHide, settingsOpen, searchOpen, importOpen, toggleToolbarAutoHide])
-
-  // ── 创建节点 ──
-  const createAtCenter = async (type: string) => {
-    const pos = screenToFlowPosition({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2,
-    })
-    const id = `${type}-${Date.now()}`
-    const titles: Record<string, string> = {
-      document: '新文档',
-      chat: '新对话',
-      group: '新分组',
-    }
-    const widths: Record<string, number> = { document: 250, chat: 250, group: 400 }
-    const heights: Record<string, number> = { document: 100, chat: 100, group: 250 }
-    const dataStr = type === 'group' ? JSON.stringify({ color: 'var(--group-default)', opacity: 0.12 }) : '{}'
-
-    await api.createNode({
-      id,
-      type: type as CanvasNodeData['type'],
-      x: pos.x,
-      y: pos.y,
-      width: widths[type],
-      height: heights[type],
-      title: titles[type],
-      data: dataStr,
-      collapsed: false,
-      group_id: '',
-    })
-    refresh()
-  }
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    const text = await file.text()
-    const name = file.name.replace(/\.\w+$/, '')
-    const pos = screenToFlowPosition({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2,
-    })
-    const id = `document-${Date.now()}`
-    await api.createNode({
-      id,
-      type: 'document',
-      x: pos.x,
-      y: pos.y,
-      width: 250,
-      height: 100,
-      title: name,
-      data: '{}',
-      collapsed: false,
-      group_id: '',
-    })
-    const doc = await api.getDoc(id)
-    if (doc) {
-      await api.updateDoc(doc.id, { title: name, content: text })
-    } else {
-      await api.createDoc({ node_id: id, title: name, content: text, html: '' })
-    }
-    refresh()
-    e.target.value = ''
-  }
-
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    const autoTitle = file.name.replace(/\.[^/.]+$/, '')
-
-    // 1. 获取图片真实自然尺寸
-    let naturalWidth = 320
-    let naturalHeight = 240
-    try {
-      const img = new Image()
-      const objUrl = URL.createObjectURL(file)
-      await new Promise((resolve) => {
-        img.onload = resolve
-        img.onerror = resolve
-        img.src = objUrl
-      })
-      URL.revokeObjectURL(objUrl)
-      if (img.naturalWidth && img.naturalHeight) {
-        naturalWidth = img.naturalWidth
-        naturalHeight = img.naturalHeight
-      }
-    } catch {}
-
-    const ratio = naturalWidth / naturalHeight
-    const targetWidth = 320
-    const targetHeight = Math.round(targetWidth / ratio)
-
-    const pos = screenToFlowPosition({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2,
-    })
-
-    // 2. 优先通过后端文件流上传（资产落地存盘 + 512px 缩略图同步落盘）
-    try {
-      const formData = new FormData()
-      formData.append('file', file)
-      formData.append('x', pos.x.toString())
-      formData.append('y', pos.y.toString())
-      formData.append('width', targetWidth.toString())
-      formData.append('height', targetHeight.toString())
-      formData.append('type', 'image')
-      formData.append('title', autoTitle)
-
-      const newNode = await api.uploadAndCreateNode(formData)
-      if (newNode) {
-        const parsedData = typeof newNode.data === 'string' ? JSON.parse(newNode.data || '{}') : (newNode.data || {})
-        setNodes((nds) => nds.concat({
-          id: newNode.id,
-          type: newNode.type,
-          position: { x: newNode.x, y: newNode.y },
-          data: {
-            ...parsedData,
-            title: newNode.title,
-            collapsed: false,
-            group_id: '',
-          },
-          style: {
-            width: targetWidth,
-            height: targetHeight,
-          },
-        }))
-        e.target.value = ''
-        return
-      }
-    } catch (err) {
-      console.warn('[Toolbar] 后端上传失败，回退到 Base64 创建:', err)
-    }
-
-    // 3. Fallback: Base64 存储
-    const reader = new FileReader()
-    reader.onload = async (ev) => {
-      const b64 = ev.target?.result as string
-      const id = `image-${Date.now()}`
-      setNodes((nds) => nds.concat({
-        id,
-        type: 'image',
-        position: { x: pos.x, y: pos.y },
-        data: {
-          base64: b64,
-          title: autoTitle,
-          collapsed: false,
-          group_id: '',
-        },
-        style: {
-          width: targetWidth,
-          height: targetHeight,
-        },
-      }))
-      await api.createNode({
-        id,
-        type: 'image',
-        x: pos.x,
-        y: pos.y,
-        width: targetWidth,
-        height: targetHeight,
-        title: autoTitle,
-        data: JSON.stringify({ base64: b64 }),
-        collapsed: false,
-        group_id: '',
-      }).catch((err) => console.error('[Toolbar] 创建图片节点失败:', err))
-    }
-    reader.readAsDataURL(file)
-    e.target.value = ''
-  }
+  }, [toolbarAutoHide, settingsOpen, searchOpen, importOpen, moreMenuOpen, toggleToolbarAutoHide])
 
   const handleExportCanvas = async () => {
     try {
@@ -333,16 +168,21 @@ export default function Toolbar() {
         />
       )}
 
-      {/* 极简折叠微型指示器（悬停或点击即刻唤出） */}
+      {/* 极简折叠微型指示器 + 永久可见右上角窗口控制三键（即使自动隐藏收起也不会丢失窗口控制） */}
       {toolbarAutoHide && !isRevealed && !isLockedOpen && (
-        <div
-          className="toolbar-peek-pill"
-          onMouseEnter={showToolbar}
-          onClick={showToolbar}
-          title="菜单栏已自动折叠，悬停或点击展开 (快捷键 Ctrl+H)"
-        >
-          <ChevronDown size={13} strokeWidth={2.4} />
-        </div>
+        <>
+          <div
+            className="toolbar-peek-pill"
+            onMouseEnter={showToolbar}
+            onClick={showToolbar}
+            title="菜单栏已自动折叠，悬停或点击展开 (快捷键 Ctrl+H)"
+          >
+            <ChevronDown size={13} strokeWidth={2.4} />
+          </div>
+          <div className="floating-window-controls">
+            <WindowControls />
+          </div>
+        </>
       )}
 
       <header
@@ -363,10 +203,10 @@ export default function Toolbar() {
             title="返回项目列表"
           >
             <ArrowLeft size={14} />
-            <span>项目列表</span>
+            <span className="btn-label">项目列表</span>
           </button>
 
-          <div className="project-badge" title="当前创作项目">
+          <div className="project-badge" title={`当前创作项目：${currentProjectTitle || '创作白板'}`}>
             <BookOpen size={14} className="project-badge-icon" />
             <span className="project-badge-title">
               {currentProjectTitle || '创作白板'}
@@ -380,7 +220,7 @@ export default function Toolbar() {
               title="平移画布 (空格 / 拖拽)"
             >
               <Hand size={13} />
-              <span>平移</span>
+              <span className="seg-label">平移</span>
             </button>
             <button
               className={`segmented-item ${mode === 'select' ? 'active' : ''}`}
@@ -388,7 +228,7 @@ export default function Toolbar() {
               title="框选节点 (拖拽拉框)"
             >
               <MousePointer size={13} />
-              <span>框选</span>
+              <span className="seg-label">框选</span>
             </button>
           </div>
 
@@ -399,7 +239,7 @@ export default function Toolbar() {
               title="右侧侧栏编辑"
             >
               <PanelRight size={13} />
-              <span>侧栏</span>
+              <span className="seg-label">侧栏</span>
             </button>
             <button
               className={`segmented-item ${isWindowMode ? 'active' : ''}`}
@@ -407,74 +247,21 @@ export default function Toolbar() {
               title="多窗口浮动编辑"
             >
               <AppWindow size={13} />
-              <span>多窗口</span>
+              <span className="seg-label">多窗口</span>
             </button>
           </div>
         </div>
 
-        {/* ── 中间：核心创作停靠坞 (Dock) ── */}
-        <div className="toolbar-center-dock">
-          <button
-            className="dock-item doc"
-            onClick={() => createAtCenter('document')}
-            title="新建故事章节 / 设定文档"
-          >
-            <FileText size={15} />
-            <span>文档</span>
-          </button>
-
-          <button
-            className="dock-item chat"
-            onClick={() => createAtCenter('chat')}
-            title="新建灵感对话 / 设定讨论"
-          >
-            <MessageSquare size={15} />
-            <span>对话</span>
-          </button>
-
-          <button
-            className="dock-item group"
-            onClick={() => createAtCenter('group')}
-            title="新建容器分组 (框选归纳节点)"
-          >
-            <Layers size={15} />
-            <span>分组</span>
-          </button>
-
-          <button
-            className="dock-item image"
-            onClick={() => imageFileRef.current?.click()}
-            title="上传并插入参考图 / 角色图"
-          >
-            <ImageIcon size={15} />
-            <span>图片</span>
-          </button>
-          <input
-            ref={imageFileRef}
-            type="file"
-            accept="image/*"
-            style={{ display: 'none' }}
-            onChange={handleImageUpload}
-          />
-
-          <button
-            className="dock-item upload"
-            onClick={() => fileRef.current?.click()}
-            title="导入现本文档 (.txt / .md)"
-          >
-            <UploadCloud size={15} />
-            <span>上传文本</span>
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".txt,.md,.text"
-            style={{ display: 'none' }}
-            onChange={handleFileUpload}
-          />
+        {/* ── 中间：专属无遮挡窗口拖拽留白区（双击最大化/还原） ── */}
+        <div
+          className="toolbar-drag-spacer"
+          onDoubleClick={toggleMaximizeWindow}
+          title="按住此处拖动窗口 · 双击最大化或还原"
+        >
+          <div className="toolbar-drag-grip" />
         </div>
 
-        {/* ── 右侧：全局工具与外观定制 ── */}
+        {/* ── 右侧：全局工具、自适应收纳与固定窗口三键 ── */}
         <div className="toolbar-right-group">
           <button
             className="icon-tool-btn"
@@ -492,64 +279,155 @@ export default function Toolbar() {
             <Settings size={15} />
           </button>
 
-          <button
-            className="icon-tool-btn"
-            onClick={handleExportCanvas}
-            title="导出整板数据 (JSON)"
-          >
-            <Download size={15} />
-          </button>
+          {/* 宽屏直接展开工具组（窗口收缩时自动折叠进右侧更多菜单） */}
+          <div className="toolbar-collapsible-tools">
+            <button
+              className="icon-tool-btn"
+              onClick={handleExportCanvas}
+              title="导出整板数据 (JSON)"
+            >
+              <Download size={15} />
+            </button>
 
-          <button
-            className="icon-tool-btn"
-            onClick={() => setImportOpen(true)}
-            title="导入整板数据"
-          >
-            <Upload size={15} />
-          </button>
+            <button
+              className="icon-tool-btn"
+              onClick={() => setImportOpen(true)}
+              title="导入整板数据"
+            >
+              <Upload size={15} />
+            </button>
 
-          {/* 主题切换胶囊 */}
-          <div className="segmented-control theme-switcher" title="切换视觉主题">
-            <button
-              className={`segmented-item ${theme === 'dark' ? 'active' : ''}`}
-              onClick={() => setTheme('dark' as Theme)}
-              title="暗黑模式"
-            >
-              <Moon size={13} />
-            </button>
-            <button
-              className={`segmented-item ${theme === 'light' ? 'active' : ''}`}
-              onClick={() => setTheme('light' as Theme)}
-              title="纯白明亮模式"
-            >
-              <Sun size={13} />
-            </button>
-            <button
-              className={`segmented-item ${theme === 'warm' ? 'active' : ''}`}
-              onClick={() => setTheme('warm' as Theme)}
-              title="羊皮纸暖色模式"
-            >
-              <Coffee size={13} />
-            </button>
+            {/* 主题切换胶囊 */}
+            <div className="segmented-control theme-switcher" title="切换视觉主题">
+              <button
+                className={`segmented-item ${theme === 'dark' ? 'active' : ''}`}
+                onClick={() => setTheme('dark' as Theme)}
+                title="暗黑模式"
+              >
+                <Moon size={13} />
+              </button>
+              <button
+                className={`segmented-item ${theme === 'light' ? 'active' : ''}`}
+                onClick={() => setTheme('light' as Theme)}
+                title="纯白明亮模式"
+              >
+                <Sun size={13} />
+              </button>
+              <button
+                className={`segmented-item ${theme === 'warm' ? 'active' : ''}`}
+                onClick={() => setTheme('warm' as Theme)}
+                title="羊皮纸暖色模式"
+              >
+                <Coffee size={13} />
+              </button>
+            </div>
+
+            {/* 全局字号微调 */}
+            <div className="font-size-stepper" title="调整编辑器全局字号">
+              <button
+                className="font-step-btn"
+                onClick={() => setFontSize(Math.max(12, fontSize - 1))}
+                title="减小字号"
+              >
+                -
+              </button>
+              <span className="font-step-val">{fontSize}px</span>
+              <button
+                className="font-step-btn"
+                onClick={() => setFontSize(Math.min(24, fontSize + 1))}
+                title="增大字号"
+              >
+                +
+              </button>
+            </div>
           </div>
 
-          {/* 全局字号微调 */}
-          <div className="font-size-stepper" title="调整编辑器全局字号">
+          {/* 窄窗自适应收纳菜单（窗口收缩时自动显现，承载主题/字号/导入导出） */}
+          <div className="toolbar-more-wrap" ref={moreMenuRef}>
             <button
-              className="font-step-btn"
-              onClick={() => setFontSize(Math.max(12, fontSize - 1))}
-              title="减小字号"
+              className={`icon-tool-btn ${moreMenuOpen ? 'active' : ''}`}
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              title="外观、字号与数据导入导出"
             >
-              -
+              <SlidersHorizontal size={15} />
             </button>
-            <span className="font-step-val">{fontSize}px</span>
-            <button
-              className="font-step-btn"
-              onClick={() => setFontSize(Math.min(24, fontSize + 1))}
-              title="增大字号"
-            >
-              +
-            </button>
+            {moreMenuOpen && (
+              <div className="toolbar-more-popover">
+                <div className="more-popover-row">
+                  <span className="more-popover-label">视觉主题</span>
+                  <div className="segmented-control">
+                    <button
+                      className={`segmented-item ${theme === 'dark' ? 'active' : ''}`}
+                      onClick={() => setTheme('dark' as Theme)}
+                      title="暗黑模式"
+                    >
+                      <Moon size={13} />
+                      <span>暗黑</span>
+                    </button>
+                    <button
+                      className={`segmented-item ${theme === 'light' ? 'active' : ''}`}
+                      onClick={() => setTheme('light' as Theme)}
+                      title="纯白模式"
+                    >
+                      <Sun size={13} />
+                      <span>纯白</span>
+                    </button>
+                    <button
+                      className={`segmented-item ${theme === 'warm' ? 'active' : ''}`}
+                      onClick={() => setTheme('warm' as Theme)}
+                      title="暖色模式"
+                    >
+                      <Coffee size={13} />
+                      <span>暖色</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="more-popover-row">
+                  <span className="more-popover-label">全局字号</span>
+                  <div className="font-size-stepper">
+                    <button
+                      className="font-step-btn"
+                      onClick={() => setFontSize(Math.max(12, fontSize - 1))}
+                    >
+                      -
+                    </button>
+                    <span className="font-step-val">{fontSize}px</span>
+                    <button
+                      className="font-step-btn"
+                      onClick={() => setFontSize(Math.min(24, fontSize + 1))}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="more-popover-divider" />
+
+                <div className="more-popover-actions">
+                  <button
+                    className="more-action-btn"
+                    onClick={() => {
+                      setMoreMenuOpen(false)
+                      handleExportCanvas()
+                    }}
+                  >
+                    <Download size={14} />
+                    <span>导出整板 JSON</span>
+                  </button>
+                  <button
+                    className="more-action-btn"
+                    onClick={() => {
+                      setMoreMenuOpen(false)
+                      setImportOpen(true)
+                    }}
+                  >
+                    <Upload size={14} />
+                    <span>导入整板数据</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 菜单栏自动隐藏 / 锁定固定切换 */}
@@ -590,7 +468,7 @@ export default function Toolbar() {
             </button>
           )}
 
-          {/* 桌面原生级窗口控制按钮 */}
+          {/* 桌面原生级窗口控制按钮（永久锁死最右端，绝不被挤压消失） */}
           <WindowControls />
         </div>
       </header>

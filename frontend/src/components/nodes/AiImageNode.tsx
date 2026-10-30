@@ -84,8 +84,18 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
       // 图片来源：普通图片节点 (image) 或已出图的 AI 图片节点 (ai_image)
       if (upNode.type === 'image' || upNode.type === 'ai_image') {
-        const upSrc = upData.url ? `http://127.0.0.1:8088${upData.url}` : upData.base64
-        const upThumb = upData.url ? `http://127.0.0.1:8088${upData.url}?type=thumb` : upData.base64
+        const rawUpUrl = (upData.url || '').trim()
+        const cleanUpUrl = rawUpUrl.replace(/[?&]type=thumb\b/g, '').replace(/\?$/, '')
+        const upSrc = cleanUpUrl
+          ? (cleanUpUrl.startsWith('http://') || cleanUpUrl.startsWith('https://') || cleanUpUrl.startsWith('data:')
+              ? cleanUpUrl
+              : `http://127.0.0.1:8088${cleanUpUrl.startsWith('/') ? '' : '/'}${cleanUpUrl}`)
+          : upData.base64
+        const upThumb = cleanUpUrl
+          ? (cleanUpUrl.startsWith('http://') || cleanUpUrl.startsWith('https://')
+              ? (cleanUpUrl.includes('?') ? `${cleanUpUrl}&type=thumb` : `${cleanUpUrl}?type=thumb`)
+              : `http://127.0.0.1:8088${cleanUpUrl.startsWith('/') ? '' : '/'}${cleanUpUrl}?type=thumb`)
+          : upSrc
         if (upSrc) {
           images.push({
             nodeId: upNode.id,

@@ -4,14 +4,24 @@ import (
 	"bufio"
 	"bytes"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/png"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/webp"
 
 	"story-canvas/internal/database"
 	"story-canvas/internal/models"
@@ -129,7 +139,7 @@ func CollectContextAndImages(d *sql.DB, nodeID string, mode string, userMessage 
 					break
 				}
 			}
-			if !matched && nd.Type != "image" {
+			if !matched && nd.Type != "image" && nd.Type != "ai_image" {
 				continue
 			}
 		}
@@ -142,28 +152,24 @@ func CollectContextAndImages(d *sql.DB, nodeID string, mode string, userMessage 
 		switch nd.Type {
 		case "document":
 			if doc, _ := database.GetDocByNodeID(d, nd.ID); doc != nil && doc.Content != "" {
-				xmlBuilder.WriteString(fmt.Sprintf("  <node distance=\"%d\" relation=\"%s\" type=\"document\" title=\"%s\">\n    %s\n  </node>\n", cn.Depth, relation, doc.Title, doc.Content))
-				validTextNodes++
+				cleanContent, _ := StripSummaryMarkers(doc.Content)
+				if strings.TrimSpace(cleanContent) != "" {
+					xmlBuilder.WriteString(fmt.Sprintf("  <node distance=\"%d\" relation=\"%s\" type=\"document\" title=\"%s\">\n    %s\n  </node>\n", cn.Depth, relation, doc.Title, cleanContent))
+					validTextNodes++
+				}
 			}
 		case "chat":
 			if c, _ := database.GetConvByNodeID(d, nd.ID); c != nil && c.Messages != "[]" {
 				xmlBuilder.WriteString(fmt.Sprintf("  <node distance=\"%d\" relation=\"%s\" type=\"chat_history\" title=\"%s\">\n    %s\n  </node>\n", cn.Depth, relation, c.Title, c.Messages))
 				validTextNodes++
 			}
-		case "image":
+		case "image", "ai_image":
 			var imgData struct {
 				URL    string `json:"url"`
 				Base64 string `json:"base64"`
 			}
 			_ = json.Unmarshal([]byte(nd.Data), &imgData)
-			targetURL := imgData.URL
-			if targetURL == "" && imgData.Base64 != "" {
-				if !strings.HasPrefix(imgData.Base64, "data:") {
-					targetURL = "data:image/png;base64," + imgData.Base64
-				} else {
-					targetURL = imgData.Base64
-				}
-			}
+			targetURL := resolveNodeImageDataURI(imgData.URL, imgData.Base64)
 			if targetURL != "" {
 				imageMsgs = append(imageMsgs, LLMMessage{
 					Role: "user",
@@ -182,6 +188,98 @@ func CollectContextAndImages(d *sql.DB, nodeID string, mode string, userMessage 
 		return "", imageMsgs
 	}
 	return xmlBuilder.String(), imageMsgs
+}
+
+// StripSummaryMarkers 剥离正文中历史遗留的 <!--ai-summary-->...<!--/ai-summary--> 标签（支持多重嵌套/重复剥离），返回纯净正文与提取出的摘要
+func StripSummaryMarkers(raw string) (string, string) {
+	const markerStart = "<!--ai-summary-->"
+	const markerEnd = "<!--/ai-summary-->"
+	body := raw
+	extracted := ""
+	for {
+		sIdx := strings.Index(body, markerStart)
+		eIdx := strings.Index(body, markerEnd)
+		if sIdx >= 0 && eIdx > sIdx {
+			s := strings.TrimSpace(body[sIdx+len(markerStart) : eIdx])
+			if s != "" {
+				extracted = s
+			}
+			body = body[:sIdx] + body[eIdx+len(markerEnd):]
+			body = strings.TrimLeft(body, "\r\n")
+		} else {
+			break
+		}
+	}
+	return body, extracted
+}
+
+// resolveNodeImageDataURI 将节点的本地资产路径 (/api/projects/.../assets/...) 或 Base64 统一转换为
+// llama-server (libmtmd / stb_image) 100% 兼容的标准原图 data:image/<png|jpeg>;base64,... 格式。
+// 若原图为 WebP 等 stb_image 不支持的格式，自动在内存中无损转码为 PNG。
+func resolveNodeImageDataURI(rawURL string, rawBase64 string) string {
+	rawURL = strings.TrimSpace(rawURL)
+	rawBase64 = strings.TrimSpace(rawBase64)
+
+	var imgBytes []byte
+
+	// 1. 若 URL 本身就是 data:image/...;base64,...
+	if strings.HasPrefix(rawURL, "data:") {
+		rawBase64 = rawURL
+		rawURL = ""
+	}
+
+	// 2. 优先从本地资产目录读取原图文件（剥离 ?type=thumb 等查询参数，确保始终读取高清原图）
+	if rawURL != "" {
+		cleanURL := rawURL
+		if qIdx := strings.Index(cleanURL, "?"); qIdx != -1 {
+			cleanURL = cleanURL[:qIdx]
+		}
+		if idx := strings.Index(cleanURL, "/api/projects/"); idx != -1 {
+			sub := strings.TrimPrefix(cleanURL[idx:], "/api/projects/")
+			parts := strings.Split(sub, "/")
+			// 格式: {projectId}/assets/{fileName}
+			if len(parts) >= 3 && parts[1] == "assets" {
+				projectID := parts[0]
+				fileName := filepath.Base(parts[2])
+				// 防止误读 _thumb 缩略图文件，还原为原图文件名
+				assetPath := filepath.Join("data", "projects", projectID, "assets", fileName)
+				if data, err := os.ReadFile(assetPath); err == nil && len(data) > 0 {
+					imgBytes = data
+				}
+			}
+		}
+	}
+
+	// 3. 回退解析 Base64 字段
+	if len(imgBytes) == 0 && rawBase64 != "" {
+		b64Payload := rawBase64
+		if commaIdx := strings.Index(b64Payload, ","); commaIdx != -1 {
+			b64Payload = b64Payload[commaIdx+1:]
+		}
+		if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64Payload)); err == nil && len(decoded) > 0 {
+			imgBytes = decoded
+		}
+	}
+
+	if len(imgBytes) == 0 {
+		return ""
+	}
+
+	// 4. 检测真实图片 MIME 类型；若为 JPEG 或 PNG 直接封装，若为 WebP/BMP 等则转码为 PNG 以兼容 llama.cpp stb_image
+	mimeType := http.DetectContentType(imgBytes)
+	if mimeType == "image/jpeg" || mimeType == "image/png" || mimeType == "image/gif" {
+		return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(imgBytes)
+	}
+
+	// 尝试用 Go image 解码（支持 WebP / BMP 等）并转码为标准 PNG
+	if decodedImg, _, err := image.Decode(bytes.NewReader(imgBytes)); err == nil {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, decodedImg); err == nil {
+			return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+		}
+	}
+
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(imgBytes)
 }
 
 // ── 智能关键词提取 ──

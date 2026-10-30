@@ -23,98 +23,51 @@ import {
   Moon,
   Sun,
   Coffee,
+  LogOut,
 } from 'lucide-react'
 import { api } from '../api'
 import { useStore, Theme } from '../store'
 import type { ProjectData } from '../types'
 import WindowControls, { toggleMaximizeWindow } from './WindowControls'
 
-// ── 封面渐变色板 ──
-const COVER_GRADIENTS = [
-  'linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%)',
-  'linear-gradient(135deg, #581c87 0%, #8b5cf6 100%)',
-  'linear-gradient(135deg, #064e3b 0%, #10b981 100%)',
-  'linear-gradient(135deg, #78350f 0%, #d97706 100%)',
-  'linear-gradient(135deg, #831843 0%, #ec4899 100%)',
-  'linear-gradient(135deg, #134e4a 0%, #06b6d4 100%)',
+// ── 极简项目标识色板（Figma / Miro 风格微型点缀色） ──
+const PROJECT_ACCENT_COLORS = [
+  '#3b82f6',
+  '#8b5cf6',
+  '#10b981',
+  '#d97706',
+  '#ec4899',
+  '#06b6d4',
 ]
 
-function getProjectGradient(id: string, index: number) {
+function getProjectAccent(id: string, index: number) {
   let hash = 0
   for (let i = 0; i < id.length; i++) {
     hash = (hash << 5) - hash + id.charCodeAt(i)
   }
-  const idx = Math.abs(hash + index) % COVER_GRADIENTS.length
-  return COVER_GRADIENTS[idx]
+  const idx = Math.abs(hash + index) % PROJECT_ACCENT_COLORS.length
+  return PROJECT_ACCENT_COLORS[idx]
 }
 
-// ── 空间画布节点组件 ──
+// ── 空间画布节点组件（Figma / Miro 极简画布卡片） ──
 function ProjectNodeComponent({ id, data }: NodeProps) {
+  const accentColor = getProjectAccent(id, 0)
   return (
-    <div
-      style={{
-        backgroundColor: 'var(--surface)',
-        border: '1px solid var(--border)',
-        borderRadius: '14px',
-        overflow: 'hidden',
-        cursor: 'pointer',
-        minWidth: '220px',
-        maxWidth: '260px',
-        boxShadow: 'var(--shadow-md)',
-        transition: 'transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease',
-      }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.borderColor = 'var(--accent)'
-        e.currentTarget.style.transform = 'translateY(-3px)'
-        e.currentTarget.style.boxShadow = 'var(--shadow-lg)'
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.borderColor = 'var(--border)'
-        e.currentTarget.style.transform = 'none'
-        e.currentTarget.style.boxShadow = 'var(--shadow-md)'
-      }}
-    >
-      <div
-        style={{
-          height: '42px',
-          background: getProjectGradient(id, 0),
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 12px',
-          color: '#ffffff',
-        }}
-      >
-        <BookOpen size={16} />
-        <span style={{ fontSize: '11px', opacity: 0.9 }}>故事空间</span>
+    <div className="project-canvas-node">
+      <div className="project-canvas-node-top">
+        <span className="project-accent-dot" style={{ backgroundColor: accentColor }} />
+        <span className="project-canvas-node-badge">WORKSPACE</span>
+        <ArrowRight size={13} className="project-canvas-node-arrow" />
       </div>
-      <div style={{ padding: '12px 14px' }}>
-        <div
-          style={{
-            fontSize: '14px',
-            fontWeight: 600,
-            color: 'var(--text)',
-            wordBreak: 'break-word',
-            marginBottom: '6px',
-          }}
-        >
-          {data?.title || '未命名项目'}
+      <div className="project-canvas-node-title">
+        {data?.title || '未命名项目'}
+      </div>
+      {data?.created_at && (
+        <div className="project-canvas-node-meta">
+          <Clock size={11} />
+          <span>{new Date(data.created_at).toLocaleDateString('zh-CN')}</span>
         </div>
-        {data?.created_at && (
-          <div
-            style={{
-              fontSize: '11px',
-              color: 'var(--text-muted)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-            }}
-          >
-            <Clock size={11} />
-            {new Date(data.created_at).toLocaleDateString('zh-CN')}
-          </div>
-        )}
-      </div>
+      )}
     </div>
   )
 }
@@ -846,46 +799,13 @@ export default function ProjectList() {
           </div>
         </div>
 
-        {/* 快速检索框 */}
-        <div className="dashboard-search-box">
-          <Search
-            size={14}
-            color="var(--text-muted)"
-            style={{
-              position: 'absolute',
-              left: '10px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              pointerEvents: 'none',
-            }}
-          />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            placeholder="搜索故事项目… (Ctrl+K)"
-            className="dashboard-search-input"
-          />
-          {searchText && (
-            <button
-              onClick={() => setSearchText('')}
-              style={{
-                position: 'absolute',
-                right: '8px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                padding: '2px',
-                display: 'flex',
-                alignItems: 'center',
-              }}
-            >
-              <X size={13} color="var(--text-muted)" />
-            </button>
-          )}
+        {/* ── 中间：专属无遮挡窗口拖拽留白区（双击最大化/还原） ── */}
+        <div
+          className="toolbar-drag-spacer"
+          onDoubleClick={toggleMaximizeWindow}
+          title="按住此处拖动窗口 · 双击最大化或还原"
+        >
+          <div className="toolbar-drag-grip" />
         </div>
 
         {/* 右侧控制组 */}
@@ -895,16 +815,18 @@ export default function ProjectList() {
             <button
               className={`segmented-item ${viewMode === 'grid' ? 'active' : ''}`}
               onClick={() => setViewMode('grid')}
+              title="网格视图"
             >
               <LayoutGrid size={13} />
-              <span>网格</span>
+              <span className="seg-label">网格</span>
             </button>
             <button
               className={`segmented-item ${viewMode === 'canvas' ? 'active' : ''}`}
               onClick={() => setViewMode('canvas')}
+              title="画布视图"
             >
               <Network size={13} />
-              <span>画布</span>
+              <span className="seg-label">画布</span>
             </button>
           </div>
 
@@ -933,20 +855,22 @@ export default function ProjectList() {
             </button>
           </div>
 
-          <button onClick={handleCreateProject} className="btn-primary-gradient">
+          <button onClick={handleCreateProject} className="btn-primary-gradient" title="新建故事项目">
             <Plus size={15} />
-            <span>新建项目</span>
+            <span className="btn-label">新建项目</span>
           </button>
 
           <button
             onClick={logout}
             className="tool-btn-pill"
-            style={{ padding: '6px 12px', color: 'var(--text-muted)' }}
+            style={{ padding: '6px 10px', color: 'var(--text-muted)' }}
+            title="退出登录"
           >
-            退出登录
+            <LogOut size={14} />
+            <span className="btn-label">退出登录</span>
           </button>
 
-          {/* 桌面原生级窗口控制按钮 */}
+          {/* 桌面原生级窗口控制按钮（永久锁死最右端） */}
           <WindowControls />
         </div>
       </header>
@@ -955,14 +879,58 @@ export default function ProjectList() {
       {viewMode === 'grid' ? (
         <div className="dashboard-content-scroll">
           <div className="dashboard-subbar">
-            <div className="dashboard-subbar-title">
-              <span>所有创作项目</span>
-              <span className="dashboard-count-badge">
-                {filteredProjects.length}
-              </span>
+            <div className="dashboard-subbar-left">
+              <div className="dashboard-subbar-title">
+                <span>所有创作项目</span>
+                <span className="dashboard-count-badge">
+                  {filteredProjects.length}
+                </span>
+              </div>
+              <div className="dashboard-tips">
+                💡 提示：适用于小说、章节大纲、世界观与人物关系网等各类文字创作
+              </div>
             </div>
-            <div className="dashboard-tips">
-              💡 提示：适用于小说、章节大纲、世界观与人物关系网等各类文字创作
+
+            {/* 快速检索框（下移至副栏右侧，不再侵占顶部窗口拖拽区） */}
+            <div className="dashboard-search-box">
+              <Search
+                size={14}
+                color="var(--text-muted)"
+                style={{
+                  position: 'absolute',
+                  left: '10px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="搜索故事项目… (Ctrl+K)"
+                className="dashboard-search-input"
+              />
+              {searchText && (
+                <button
+                  onClick={() => setSearchText('')}
+                  style={{
+                    position: 'absolute',
+                    right: '8px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '2px',
+                    display: 'flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  <X size={13} color="var(--text-muted)" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -988,73 +956,62 @@ export default function ProjectList() {
                 title="点击快速新建故事项目"
               >
                 <div className="create-icon-ring">
-                  <Plus size={22} />
+                  <Plus size={18} />
                 </div>
-                <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '6px' }}>
-                  新建创作项目
-                </div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                  开启新的故事、小说或设定大纲
-                </div>
+                <div className="project-create-title">新建创作画布</div>
+                <div className="project-create-sub">空白故事空间 · 无限节点推演</div>
               </div>
 
-              {/* 项目列表卡片 */}
+              {/* 项目列表卡片（Figma / Miro 极简画布预览风） */}
               {filteredProjects.map((p, idx) => {
-                const gradient = getProjectGradient(p.id, idx)
+                const accentColor = getProjectAccent(p.id, idx)
                 return (
                   <div
                     key={p.id}
                     className="project-card"
                     onClick={() => handleOpenProject(p.id, p.name || '未命名项目')}
                   >
-                    <div className="project-card-cover" style={{ background: gradient }}>
-                      <BookOpen size={48} className="project-card-cover-watermark" />
-                      <span
-                        style={{
-                          fontSize: '11px',
-                          color: '#ffffff',
-                          backgroundColor: 'rgba(0,0,0,0.25)',
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          backdropFilter: 'blur(4px)',
-                        }}
-                      >
-                        本地独立 SQLite
-                      </span>
-                    </div>
-
-                    <div className="project-card-body">
-                      <div className="project-card-title">{p.name || '未命名项目'}</div>
-                      <div className="project-card-meta">
-                        <Clock size={12} />
-                        <span>
-                          {p.created_at
-                            ? new Date(p.created_at).toLocaleDateString('zh-CN', {
-                                year: 'numeric',
-                                month: '2-digit',
-                                day: '2-digit',
-                              })
-                            : '刚刚创建'}
-                        </span>
+                    {/* 顶部：微型无限画布缩略预览区 */}
+                    <div className="project-card-canvas-thumb">
+                      {/* 微缩节点示意（突出画布视觉） */}
+                      <div className="mini-canvas-topology">
+                        <div className="mini-node mini-node-a">
+                          <span className="mini-node-dot" style={{ background: accentColor }} />
+                          <span className="mini-node-line w-70" />
+                          <span className="mini-node-line w-45" />
+                        </div>
+                        <svg className="mini-edge-svg" viewBox="0 0 48 28" fill="none">
+                          <path
+                            d="M 2 14 C 20 14, 28 6, 46 6"
+                            stroke={accentColor}
+                            strokeWidth="1.2"
+                            strokeDasharray="2.5 2.5"
+                            strokeOpacity="0.55"
+                          />
+                          <path
+                            d="M 2 14 C 20 14, 28 22, 46 22"
+                            stroke="currentColor"
+                            strokeWidth="1.2"
+                            strokeOpacity="0.22"
+                          />
+                        </svg>
+                        <div className="mini-node-col">
+                          <div className="mini-node mini-node-b">
+                            <span className="mini-node-line w-80" />
+                          </div>
+                          <div className="mini-node mini-node-c">
+                            <span className="mini-node-line w-60" />
+                          </div>
+                        </div>
                       </div>
-                    </div>
 
-                    <div
-                      className="project-card-footer"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        className="btn-open-project"
-                        onClick={() => handleOpenProject(p.id, p.name || '未命名项目')}
+                      {/* 右上角悬停快捷操作栏 */}
+                      <div
+                        className="project-card-hover-actions"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <span>进入空间</span>
-                        <ArrowRight size={13} />
-                      </button>
-
-                      <div style={{ display: 'flex', gap: '4px' }}>
                         <button
-                          className="icon-tool-btn"
-                          style={{ width: '28px', height: '28px' }}
+                          className="card-hover-btn"
                           title="重命名项目"
                           onClick={() =>
                             setRenameDialog({
@@ -1064,11 +1021,10 @@ export default function ProjectList() {
                             })
                           }
                         >
-                          <Pencil size={13} />
+                          <Pencil size={12} />
                         </button>
                         <button
-                          className="icon-tool-btn"
-                          style={{ width: '28px', height: '28px' }}
+                          className="card-hover-btn danger"
                           title="删除项目"
                           onClick={() =>
                             setConfirmDialog({
@@ -1078,8 +1034,30 @@ export default function ProjectList() {
                             })
                           }
                         >
-                          <Trash2 size={13} color="var(--danger-light)" />
+                          <Trash2 size={12} />
                         </button>
+                      </div>
+                    </div>
+
+                    {/* 底部：高信息密度标题与元信息 */}
+                    <div className="project-card-body">
+                      <div className="project-card-title-row">
+                        <span className="project-accent-dot" style={{ backgroundColor: accentColor }} />
+                        <span className="project-card-title">{p.name || '未命名项目'}</span>
+                        <ArrowRight size={14} className="project-card-enter-arrow" />
+                      </div>
+                      <div className="project-card-meta">
+                        <span>
+                          {p.created_at
+                            ? new Date(p.created_at).toLocaleDateString('zh-CN', {
+                                year: 'numeric',
+                                month: '2-digit',
+                                day: '2-digit',
+                              })
+                            : '刚刚创建'}
+                        </span>
+                        <span className="meta-dot">·</span>
+                        <span>无限画布</span>
                       </div>
                     </div>
                   </div>
@@ -1090,6 +1068,59 @@ export default function ProjectList() {
         </div>
       ) : (
         <div style={{ flex: 1, position: 'relative' }}>
+          {/* 画布模式下左上角悬浮快速检索框（不占用顶部窗口拖拽区） */}
+          <div
+            className="dashboard-search-box no-drag"
+            style={{
+              position: 'absolute',
+              top: '16px',
+              left: '20px',
+              zIndex: 20,
+              width: '280px',
+              boxShadow: 'var(--shadow-md)',
+              borderRadius: 'var(--radius)',
+            }}
+          >
+            <Search
+              size={14}
+              color="var(--text-muted)"
+              style={{
+                position: 'absolute',
+                left: '10px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                pointerEvents: 'none',
+              }}
+            />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="搜索故事项目… (Ctrl+K)"
+              className="dashboard-search-input"
+            />
+            {searchText && (
+              <button
+                onClick={() => setSearchText('')}
+                style={{
+                  position: 'absolute',
+                  right: '8px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  padding: '2px',
+                  display: 'flex',
+                  alignItems: 'center',
+                }}
+              >
+                <X size={13} color="var(--text-muted)" />
+              </button>
+            )}
+          </div>
+
           <ReactFlow
             nodes={nodes}
             onNodesChange={onNodesChange}

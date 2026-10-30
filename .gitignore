@@ -1,10 +1,12 @@
 # Go
 bin/
+/story-canvas
 *.exe
 *.exe~
 *.dll
 *.so
 *.dylib
+/data/
 data/*.db*
 data/projects/*.db*
 

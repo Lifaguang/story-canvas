@@ -240,26 +240,25 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
 
   const [menu, setMenu] = useState<{ x: number; y: number; selectedText?: string; source: 'edit' | 'preview' } | null>(null)
 
-  // 🛡️ 从正文提取 <!--ai-summary--> 标记，展示纯净正文
+  // 🛡️ 兼容清理历史遗留的 <!--ai-summary--> 标记（支持多重嵌套剥离），确保正文始终纯净无代码标签
   const stripSummaryTag = (raw: string): { body: string; summary: string } => {
     const markerStart = '\x3c!--ai-summary--\x3e'
     const markerEnd = '\x3c!--/ai-summary--\x3e'
-    const sIdx = raw.indexOf(markerStart)
-    const eIdx = raw.indexOf(markerEnd)
-    if (sIdx >= 0 && eIdx > sIdx) {
-      const s = raw.slice(sIdx + markerStart.length, eIdx).trim()
-      let body = raw.slice(0, sIdx) + raw.slice(eIdx + markerEnd.length)
-      body = body.replace(/^\n\n/, '').replace(/^\n/, '')
-      return { body, summary: s }
+    let body = raw
+    let extracted = ''
+    while (true) {
+      const sIdx = body.indexOf(markerStart)
+      const eIdx = body.indexOf(markerEnd)
+      if (sIdx >= 0 && eIdx > sIdx) {
+        const s = body.slice(sIdx + markerStart.length, eIdx).trim()
+        if (s) extracted = s
+        body = body.slice(0, sIdx) + body.slice(eIdx + markerEnd.length)
+        body = body.replace(/^\r?\n\r?\n/, '').replace(/^\r?\n/, '')
+      } else {
+        break
+      }
     }
-    return { body: raw, summary: '' }
-  }
-
-  // 🛡️ 保存时将 summary 拼回正文首段
-  const prependSummary = (body: string, sum: string): string => {
-    if (!sum.trim()) return body
-    const tag = '\x3c!--ai-summary--\x3e\n' + sum.trim() + '\n\x3c!--/ai-summary--\x3e\n\n'
-    return tag + body
+    return { body, summary: extracted }
   }
 
   const scheduleSave = useCallback((newContent: string) => {
@@ -268,17 +267,16 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
 
     contentTimer.current = setTimeout(() => {
       const d = docRef.current
-      if (!d) return
+      const targetId = d?.id || nodeId
+      const { body: cleanContent } = stripSummaryTag(newContent)
 
       setSaveStatus('saving')
-      // 🛡️ 标记摘要拼回正文首段后再落库
-      const withSummary = prependSummary(newContent, summaryRef.current)
-      api.updateDoc(d.id, { content: withSummary })
+      api.updateDoc(targetId, { content: cleanContent })
         .then(() => {
           setSaveStatus('saved')
 
           // 本地优先：有摘要用摘要，无摘要取正文前60字
-          const previewText = summaryRef.current.trim() || (newContent.replace(/\n/g, ' ').slice(0, 60) + (newContent.length > 60 ? '...' : ''))
+          const previewText = summaryRef.current.trim() || (cleanContent.replace(/\n/g, ' ').slice(0, 60) + (cleanContent.length > 60 ? '...' : ''))
 
           setNodes((nds) =>
             nds.map((n) =>
@@ -548,15 +546,15 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
   useEffect(() => {
     return () => {
       clearTimeout(contentTimer.current)
-      // 组件卸载时串行 flush 未保存内容（标记摘要拼回正文）
+      // 组件卸载时串行 flush 未保存纯净正文（不向正文拼接任何 <!--ai-summary--> 标签）
       const d = docRef.current
       const c = latestContentRef.current
       const s = summaryRef.current
       if (d && c) {
-        const withSummary = prependSummary(c, s)
-        api.updateDoc(d.id, { content: withSummary })
+        const { body: cleanContent } = stripSummaryTag(c)
+        api.updateDoc(d.id || nodeId, { content: cleanContent })
           .then(() => {
-            const previewText = s.trim() || (c.replace(/\n/g, ' ').slice(0, 60) + (c.length > 60 ? '...' : ''))
+            const previewText = s.trim() || (cleanContent.replace(/\n/g, ' ').slice(0, 60) + (cleanContent.length > 60 ? '...' : ''))
             setNodes((nds) =>
               nds.map((n) =>
                 n.id === nodeId
@@ -571,6 +569,7 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
   }, [nodeId, setNodes])
 
   useEffect(() => {
+    setSummary('')
     api.getDoc(nodeId).then((d) => {
       if (d) {
         setDoc(d)
@@ -591,6 +590,7 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
         try {
           const data = JSON.parse(node.data || '{}')
           setRoles(data.roles || [])
+          if (data.summary) setSummary(data.summary)
         } catch { setRoles([]) }
       }
     })
@@ -615,7 +615,7 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
     )
 
     api.updateNode(nodeId, { title: newTitle }).catch(() => {})
-    if (doc) api.updateDoc(doc.id, { title: newTitle }).catch(() => {})
+    if (doc) api.updateDoc(doc.id || nodeId, { title: newTitle }).catch(() => {})
   }, [nodeId, doc, setNodes])
 
   const switchMode = useCallback((mode: ViewMode) => {
@@ -713,7 +713,8 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
       clearTimeout(contentTimer.current)
       if (doc) {
         setSaveStatus('saving')
-        api.updateDoc(doc.id, { content }).then(() => setSaveStatus('saved')).catch(() => setSaveStatus('unsaved'))
+        const { body: cleanContent } = stripSummaryTag(content)
+        api.updateDoc(doc.id || nodeId, { content: cleanContent }).then(() => setSaveStatus('saved')).catch(() => setSaveStatus('unsaved'))
       }
       return
     }
@@ -731,34 +732,48 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
   }, [content, doc, toggleWrap, scheduleSave])
 
   const doAISummary = useCallback(async () => {
-    if (!content.trim() || aiLoading) return
+    const { body: cleanBody } = stripSummaryTag(content)
+    if (!cleanBody.trim() || aiLoading) return
+    if (cleanBody !== content) {
+      setContent(cleanBody)
+      latestContentRef.current = cleanBody
+    }
     setAiLoading(true)
     try {
-      const resp = await api.aiSummary(nodeId)
+      const resp = await api.aiSummary(nodeId, { content: cleanBody, title })
       if (resp.summary) {
-        // 🛡️ 摘要存入 summary state，保存时由 prependSummary 自动拼回标记
         setSummary(resp.summary)
+        const nextTitle = resp.title?.trim() || ''
+        if (nextTitle) {
+          setTitle(nextTitle)
+          if (docRef.current) {
+            setDoc({ ...docRef.current, title: nextTitle })
+          }
+        }
 
-        // 🛡️ 即时本地刷新画布节点 preview → 摘要内容
+        // 即时刷新画布节点：更新书面提要 preview / summary，若为新文档则同步更新自动生成的标题
         setNodes((nds) =>
           nds.map((n) =>
             n.id === nodeId
-              ? { ...n, data: { ...(n.data || {}), preview: resp.summary } }
+              ? {
+                  ...n,
+                  ...(nextTitle ? { title: nextTitle } : {}),
+                  data: {
+                    ...(n.data || {}),
+                    ...(nextTitle ? { title: nextTitle } : {}),
+                    summary: resp.summary,
+                    preview: resp.summary,
+                  },
+                }
               : n
           )
         )
-        // 后台触发性落库：用 prependSummary 把摘要标记拼回正文
-        if (docRef.current && docRef.current.id) {
-          const withSummary = prependSummary(content, resp.summary)
-          api.updateDoc(docRef.current.id, { content: withSummary }).catch(() => {})
-          latestContentRef.current = withSummary
-        }
       }
     } catch (err: any) {
       alert('AI 摘要失败：' + err.message)
     }
     setAiLoading(false)
-  }, [nodeId, content, aiLoading, setNodes])
+  }, [nodeId, content, title, aiLoading, setNodes])
 
   // 🌟 重构提炼功能：由弹窗回调临时触发词传入，保持功能不变，不保存落库
   const doExtractRoles = useCallback(async (ruleText: string) => {
@@ -872,27 +887,28 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
   return (
     <>
       <div className="panel-header">
-        <span className="panel-title">文档</span>
-        <div className="panel-header-actions">
-          <span className={`save-status ${saveStatus}`}>
-            {saveStatus === 'saved' && '已保存'}
-            {saveStatus === 'saving' && '保存中...'}
-            {saveStatus === 'unsaved' && '未保存'}
-          </span>
-          <button className="panel-close" onClick={closePanel}>×</button>
-        </div>
-      </div>
-
-      <div className="doc-editor">
+        <span className="node-icon-badge doc" style={{ flexShrink: 0 }}>
+          <FileText size={12} />
+        </span>
         <input
-          className="doc-title-input"
+          className="panel-title-input"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={() => commitTitle(title)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitTitle(title) } }}
-          placeholder="标题..."
+          placeholder="未命名文档..."
         />
+        <div className="panel-header-actions">
+          <span className={`save-status ${saveStatus}`}>
+            {saveStatus === 'saved' && '已保存'}
+            {saveStatus === 'saving' && '保存中'}
+            {saveStatus === 'unsaved' && '未保存'}
+          </span>
+          <button className="panel-close" onClick={closePanel} title="关闭面板">×</button>
+        </div>
+      </div>
 
+      <div className="doc-editor">
         <div className="doc-toolbar">
           <div className="doc-toolbar-group">
             <button
@@ -973,6 +989,43 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
             {roles.map((role, i) => (
               <span key={i} className="doc-role-tag">{role}</span>
             ))}
+          </div>
+        )}
+
+        {summary && (
+          <div className="doc-summary">
+            <div className="doc-summary-label">
+              <span>内容提要</span>
+              <button
+                className="doc-summary-clear"
+                title="清除内容提要"
+                onClick={() => {
+                  setSummary('')
+                  const previewText = content.replace(/\n/g, ' ').slice(0, 60) + (content.length > 60 ? '...' : '')
+                  setNodes((nds) =>
+                    nds.map((n) =>
+                      n.id === nodeId
+                        ? { ...n, data: { ...(n.data || {}), summary: '', preview: previewText } }
+                        : n
+                    )
+                  )
+                  api.getCanvas().then((canvas) => {
+                    const node = canvas.nodes.find((n: any) => n.id === nodeId)
+                    if (node) {
+                      try {
+                        const data = JSON.parse(node.data || '{}')
+                        delete data.summary
+                        data.preview = previewText
+                        api.updateNode(nodeId, { data: JSON.stringify(data) })
+                      } catch {}
+                    }
+                  })
+                }}
+              >
+                ×
+              </button>
+            </div>
+            <div className="doc-summary-text">{summary}</div>
           </div>
         )}
 
@@ -1741,6 +1794,9 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
   return (
     <>
       <div className="panel-header">
+        <span className="node-icon-badge chat" style={{ flexShrink: 0 }}>
+          <Sparkles size={12} />
+        </span>
         <input
           className="panel-title-input"
           value={title}
@@ -1749,20 +1805,19 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitTitle(title) } }}
           placeholder="对话标题..."
         />
-        <button className="panel-close" onClick={closePanel}>×</button>
+        <button className="panel-close" onClick={closePanel} title="关闭面板">×</button>
       </div>
 
       <div className="chat-panel">
         <div className="chat-settings-bar">
-          {/* ── 🌟 修改点 1：下拉框强力合流控制舱 ── */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-            {/* 固死模型选择框宽度，保护其绝对不被拉伸变形 */}
+          {/* ── 🌟 修改点 1：下拉框紧凑合流控制舱 ── */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
             <select
               value={selectedProvider}
               onChange={(e) => commitProvider(e.target.value)}
-              style={{ width: '135px', flexShrink: 0, margin: 0 }}
+              style={{ width: '132px', flexShrink: 0, margin: 0 }}
             >
-              <option value="">跟随全局默认</option>
+              <option value="">默认模型</option>
               {providers.map(p => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.model || '未设置'})
@@ -1770,18 +1825,17 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
               ))}
             </select>
 
-            {/* 检索框完美对齐高度，且宽度缩减一半（定死 95px），精简字面 */}
             <select
               value={contextMode}
               onChange={(e) => setContextMode(e.target.value as 'static' | 'dynamic')}
-              style={{ width: '480px', flexShrink: 0, margin: 0 }}
+              style={{ width: '124px', flexShrink: 0, margin: 0 }}
+              title="切换上下文检索模式"
             >
-              <option value="static">精准推演 (按Y轴全量)</option>
-              <option value="dynamic">动态检索 (基于语义分段)</option>
+              <option value="static">精准推演 (Y轴)</option>
+              <option value="dynamic">动态检索 (语义)</option>
             </select>
           </div>
 
-          {/* 🌟 核心修改 1：弹性间距占位符，把右侧按钮彻底隔离推开 */}
           <div style={{ flex: 1 }} />
 
           <button

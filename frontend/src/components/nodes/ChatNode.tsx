@@ -16,6 +16,8 @@ function ChatNode({ id, data }: NodeProps) {
       ? data.preview.trim()
       : ''
 
+  const roles: string[] = Array.isArray(data?.roles) ? data.roles.slice(0, 3) : []
+
   const handleDoubleClick = () => {
     if (isWindowMode) {
       openModal('chat', id, title)
@@ -28,13 +30,23 @@ function ChatNode({ id, data }: NodeProps) {
     <div className="node-box node-chat" onDoubleClick={handleDoubleClick}>
       <Handle type="target" position={Position.Left} />
       <div className="node-header">
-        <span className="node-icon"><MessageSquare size={14} /></span>
+        <span className="node-icon-badge chat">
+          <MessageSquare size={12} />
+        </span>
         <span className="node-title">{title}</span>
+        <span className="node-type-pill chat">AI</span>
       </div>
       {preview ? (
         <div className="node-preview">{preview}</div>
       ) : (
-        <div className="node-preview empty">双击打开对话</div>
+        <div className="node-preview empty">双击开启灵感推演…</div>
+      )}
+      {roles.length > 0 && (
+        <div className="node-card-tags">
+          {roles.map((r, i) => (
+            <span key={i} className="node-card-tag">{r}</span>
+          ))}
+        </div>
       )}
       <Handle type="source" position={Position.Right} />
     </div>
