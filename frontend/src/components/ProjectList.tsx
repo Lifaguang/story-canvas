@@ -74,19 +74,19 @@ function ProjectNodeComponent({ id, data }: NodeProps) {
           </>
         )}
         <div className="project-dot-stats">
-          <span className="project-stat-chip" title={`总节点: ${totalNodes}`}>
+          <span className="project-stat-chip">
             <span className="stat-dot total" />
             {totalNodes}
           </span>
-          <span className="project-stat-chip" title={`文档节点: ${docCount}`}>
+          <span className="project-stat-chip">
             <span className="stat-dot doc" />
             {docCount}
           </span>
-          <span className="project-stat-chip" title={`图片节点: ${imageCount}`}>
+          <span className="project-stat-chip">
             <span className="stat-dot image" />
             {imageCount}
           </span>
-          <span className="project-stat-chip" title={`对话节点: ${chatCount}`}>
+          <span className="project-stat-chip">
             <span className="stat-dot chat" />
             {chatCount}
           </span>
@@ -917,9 +917,6 @@ export default function ProjectList() {
                   {filteredProjects.length}
                 </span>
               </div>
-              <div className="dashboard-tips">
-                💡 提示：适用于小说、章节大纲、世界观与人物关系网等各类文字创作
-              </div>
             </div>
 
             {/* 快速检索框（下移至副栏右侧，不再侵占顶部窗口拖拽区） */}
@@ -1089,19 +1086,19 @@ export default function ProjectList() {
                         </span>
                         <span className="meta-dot">·</span>
                         <div className="project-dot-stats">
-                          <span className="project-stat-chip" title={`总节点: ${p.node_count ?? 0}`}>
+                          <span className="project-stat-chip">
                             <span className="stat-dot total" />
                             {p.node_count ?? 0}
                           </span>
-                          <span className="project-stat-chip" title={`文档节点: ${p.doc_count ?? 0}`}>
+                          <span className="project-stat-chip">
                             <span className="stat-dot doc" />
                             {p.doc_count ?? 0}
                           </span>
-                          <span className="project-stat-chip" title={`图片节点: ${p.image_count ?? 0}`}>
+                          <span className="project-stat-chip">
                             <span className="stat-dot image" />
                             {p.image_count ?? 0}
                           </span>
-                          <span className="project-stat-chip" title={`对话节点: ${p.chat_count ?? 0}`}>
+                          <span className="project-stat-chip">
                             <span className="stat-dot chat" />
                             {p.chat_count ?? 0}
                           </span>
