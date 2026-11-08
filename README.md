@@ -194,3 +194,62 @@ wails build
 ./build/bin/Story Canvas
 ```
 直接运行该可执行文件即可启动桌面应用。
+
+---
+
+## 五、 AI Agent (Antigravity) 本地直连与跨机器部署
+
+Story Canvas 内置了面向本地 AI 编程助手（如 Antigravity）的免登录环回通道与实时画布同步机制，支持在对话中通过一句话直接读写项目、批量创建剧本/提示词节点、上传生成图片并自动排版聚焦。
+
+### 1. 架构与涉及文件
+1. **后端免密通道与 SSE 广播 (`internal/handlers/handlers.go`)**：
+   - 当请求来自本机环回地址 (`127.0.0.1`) 且携带 `X-Local-Agent: antigravity` 请求头时，自动豁免浏览器 JWT 校验。
+   - 任何携带 `X-Local-Agent` 的写操作（`POST` / `PUT` / `DELETE`）完成后，会自动通过 `/api/canvas/events` 向前端广播 `canvas_updated` 事件（若携带 `X-Highlight-Node: <nodeId>`，前端画布将自动平滑平移并高亮聚焦该节点）。
+2. **CLI 桥接脚本 (`scripts/sc-agent.mjs`)**：
+   - 基于原生 Node.js 编写（零第三方依赖），默认连接 `http://127.0.0.1:8088/api`（可通过环境变量 `SC_BASE_URL` 覆盖）。
+   - 支持直接按**项目名称**（如 `--project "国风"`）或项目 UUID 定向操作，并提供自动就近纵向排版。
+3. **Skill 技能定义备份 (`skills/story-canvas/SKILL.md`)**：
+   - 仓库内自带技能说明文件备份，供挂载到 AI 助手的全局或工作区技能目录中。
+
+### 2. 常用 CLI 命令速查
+```bash
+# 查看所有项目列表
+node ./scripts/sc-agent.mjs projects
+
+# 批量创建多个文档节点（支持直接传项目名称，自动在画布最右侧纵向排列并聚焦）
+node ./scripts/sc-agent.mjs batch-add-doc \
+  --project "国风" \
+  --json '[{"title":"标题1","summary":"提要1","roles":"角色A","content":"# 正文1"},{"title":"标题2","summary":"提要2","content":"# 正文2"}]'
+
+# 创建单个文档节点（可通过 --from 挂载到指定上游节点右侧并自动连线）
+node ./scripts/sc-agent.mjs add-doc \
+  --project "国风" \
+  --title "新场次" \
+  --summary "场次摘要" \
+  --content "# 正文内容" \
+  --from <上游节点ID> --edge-type inherit
+
+# 将本地图片（或 AI 工具生成的图片）上传为图片卡片并连线到上游节点
+node ./scripts/sc-agent.mjs add-image \
+  --project "AI生图实验项目" \
+  --file /path/to/image.jpg \
+  --title "分镜图 01" \
+  --from <上游节点ID> --edge-type inherit
+
+# 在画布创建 AI 生图卡片（加 --auto-gen 可立即触发本地生图微服务）
+node ./scripts/sc-agent.mjs add-ai-image \
+  --project "AI生图实验项目" \
+  --title "AI 分镜" \
+  --prompt "Cinematic cyberpunk..." \
+  --ratio 16:9 \
+  --from <上游节点ID>
+```
+
+### 3. 迁移到其他电脑部署时的配置步骤
+1. **克隆仓库与迁移数据**：
+   - 将本仓库克隆到新机器（若需保留原有项目画布数据与图片素材，将 `./data/` 目录一并拷贝过去即可）。
+   - 启动 Story Canvas 服务（确保后端监听在 `127.0.0.1:8088`）。
+2. **挂载 Skill 技能文件**：
+   - 将仓库内的 [`skills/story-canvas/SKILL.md`](./skills/story-canvas/SKILL.md) 复制或软链接到新机器对应 AI 助手的全局技能扫描目录（例如 Antigravity 默认全局技能目录为 `~/.gemini/config/skills/story-canvas/SKILL.md`）。
+   - 如果新机器上本项目的存放路径不是 `/home/guang/story-canvas`，只需将 `SKILL.md` 中的 `/home/guang/story-canvas` 替换为新机器上的实际绝对路径即可。
+
