@@ -48,35 +48,48 @@ async function req(method, endpoint, { projectId, highlightNodeId, body, isForm 
 }
 
 async function resolveProjectId(explicitId) {
-  if (explicitId) return explicitId
+  if (explicitId && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(explicitId)) {
+    return explicitId
+  }
   const projects = await req('GET', '/projects')
   if (!Array.isArray(projects) || projects.length === 0) {
     throw new Error('No projects found in Story Canvas')
   }
+  if (explicitId) {
+    const q = String(explicitId).trim().toLowerCase()
+    const exact = projects.find((p) => p.id === explicitId || String(p.name).trim().toLowerCase() === q)
+    if (exact) return exact.id
+    const partial = projects.find((p) => String(p.name).toLowerCase().includes(q))
+    if (partial) return partial.id
+    throw new Error(`Project "${explicitId}" not found. Available: ${projects.map((p) => `${p.name} (${p.id})`).join(', ')}`)
+  }
   return projects[0].id
 }
 
-async function calcPosition(projectId, fromNodeId, flags) {
+async function calcPosition(projectId, fromNodeId, flags, canvasCache = null, batchIndex = 0, batchTotal = 1) {
   if (flags.x !== undefined && flags.y !== undefined) {
-    return { x: Number(flags.x), y: Number(flags.y) }
+    return { x: Number(flags.x), y: Number(flags.y) + batchIndex * 240 }
   }
-  const canvas = await req('GET', '/canvas', { projectId })
+  const canvas = canvasCache || (await req('GET', '/canvas', { projectId }))
   const nodes = canvas.nodes || []
   if (fromNodeId) {
     const parent = nodes.find((n) => n.id === fromNodeId)
     if (parent) {
       const outEdges = (canvas.edges || []).filter((e) => e.source === fromNodeId)
-      const siblingOffset = outEdges.length * 190
+      const siblingOffset = (outEdges.length + batchIndex) * 210
       return {
         x: Math.round((parent.x || 0) + (parent.width || 260) + 120),
         y: Math.round((parent.y || 0) + siblingOffset),
       }
     }
   }
-  if (nodes.length === 0) return { x: 180, y: 180 }
+  if (nodes.length === 0) return { x: 180, y: 180 + batchIndex * 240 }
   const maxX = Math.max(...nodes.map((n) => (n.x || 0) + (n.width || 260)))
-  const avgY = Math.round(nodes.reduce((s, n) => s + (n.y || 0), 0) / nodes.length)
-  return { x: Math.round(maxX + 120), y: avgY }
+  const rightCluster = nodes.filter((n) => (n.x || 0) + (n.width || 260) >= maxX - 800)
+  const refNodes = rightCluster.length > 0 ? rightCluster : nodes
+  const avgY = Math.round(refNodes.reduce((s, n) => s + (n.y || 0), 0) / refNodes.length)
+  const startY = avgY - Math.floor((batchTotal - 1) * 120)
+  return { x: Math.round(maxX + 140), y: Math.round(startY + batchIndex * 240) }
 }
 
 const RATIO_SIZES = {
@@ -87,6 +100,71 @@ const RATIO_SIZES = {
   '3:4': { w: 240, h: 320 },
 }
 
+async function createSingleDoc(projectId, item, canvasCache, batchIndex = 0, batchTotal = 1) {
+  const title = item.title || '新文档'
+  const content = item.content || ''
+  const fromId = item.from || ''
+  const pos = await calcPosition(projectId, fromId, item, canvasCache, batchIndex, batchTotal)
+  const nodeId = item.id || `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+
+  const summary = item.summary || ''
+  const roles = Array.isArray(item.roles)
+    ? item.roles
+    : item.roles
+      ? String(item.roles).split(',').map((s) => s.trim()).filter(Boolean)
+      : []
+  const flatPreview = summary || content.replace(/\s+/g, ' ').trim().slice(0, 60)
+  const nodeData = { title, preview: flatPreview }
+  if (summary) nodeData.summary = summary
+  if (roles.length > 0) nodeData.roles = roles
+
+  await req('POST', '/nodes', {
+    projectId,
+    body: {
+      id: nodeId,
+      type: 'document',
+      x: pos.x,
+      y: pos.y,
+      width: Number(item.width || 260),
+      height: Number(item.height || 150),
+      title,
+      data: JSON.stringify(nodeData),
+      collapsed: false,
+      group_id: item.group || '',
+    },
+  })
+
+  await req('POST', '/docs', {
+    projectId,
+    highlightNodeId: nodeId,
+    body: { node_id: nodeId, title, content, html: '' },
+  })
+
+  if (summary || roles.length > 0) {
+    await req('PUT', `/nodes/${encodeURIComponent(nodeId)}`, {
+      projectId,
+      highlightNodeId: nodeId,
+      body: { title, data: JSON.stringify(nodeData) },
+    })
+  }
+
+  if (fromId) {
+    await req('POST', '/edges', {
+      projectId,
+      highlightNodeId: nodeId,
+      body: {
+        id: `e-${fromId}-${nodeId}-${Date.now()}`,
+        source: fromId,
+        target: nodeId,
+        type: item['edge-type'] || item.edgeType || 'inherit',
+        note: item['edge-note'] || item.edgeNote || '',
+      },
+    })
+  }
+
+  return { node_id: nodeId, title, x: pos.x, y: pos.y }
+}
+
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2))
   const cmd = positional[0]
@@ -95,15 +173,16 @@ async function main() {
     console.log(`Usage:
   node scripts/sc-agent.mjs projects
   node scripts/sc-agent.mjs create-project "<name>"
-  node scripts/sc-agent.mjs canvas [--project <id>]
-  node scripts/sc-agent.mjs get-doc <nodeId> [--project <id>]
-  node scripts/sc-agent.mjs context <nodeId> [--mode static|dynamic] [--message "<query>"] [--project <id>]
-  node scripts/sc-agent.mjs add-doc --title "<title>" --content "<md>" [--summary "<sum>"] [--roles "r1,r2"] [--from <nodeId>] [--edge-type inherit|reference|conflict|weak] [--edge-note "<note>"] [--x <num> --y <num>] [--project <id>]
-  node scripts/sc-agent.mjs update-doc <nodeId> [--title "<title>"] [--content "<md>"] [--summary "<sum>"] [--roles "r1,r2"] [--project <id>]
-  node scripts/sc-agent.mjs add-image --file <path> [--title "<title>"] [--from <nodeId>] [--edge-type reference|inherit] [--edge-note "<note>"] [--x <num> --y <num>] [--project <id>]
-  node scripts/sc-agent.mjs add-ai-image --prompt "<prompt>" [--ratio 16:9|9:16|1:1|4:3|3:4] [--title "<title>"] [--from <nodeId>] [--auto-gen] [--project <id>]
-  node scripts/sc-agent.mjs link <sourceId> <targetId> [--type inherit|reference|conflict|weak] [--note "<note>"] [--project <id>]
-  node scripts/sc-agent.mjs focus <nodeId> [--project <id>]`)
+  node scripts/sc-agent.mjs canvas [--project <nameOrId>]
+  node scripts/sc-agent.mjs get-doc <nodeId> [--project <nameOrId>]
+  node scripts/sc-agent.mjs context <nodeId> [--mode static|dynamic] [--message "<query>"] [--project <nameOrId>]
+  node scripts/sc-agent.mjs add-doc --title "<title>" --content "<md>" [--summary "<sum>"] [--roles "r1,r2"] [--from <nodeId>] [--edge-type inherit|reference|conflict|weak] [--edge-note "<note>"] [--x <num> --y <num>] [--project <nameOrId>]
+  node scripts/sc-agent.mjs batch-add-doc --json '<jsonArray>' [--project <nameOrId>]
+  node scripts/sc-agent.mjs update-doc <nodeId> [--title "<title>"] [--content "<md>"] [--summary "<sum>"] [--roles "r1,r2"] [--project <nameOrId>]
+  node scripts/sc-agent.mjs add-image --file <path> [--title "<title>"] [--from <nodeId>] [--edge-type reference|inherit] [--edge-note "<note>"] [--x <num> --y <num>] [--project <nameOrId>]
+  node scripts/sc-agent.mjs add-ai-image --prompt "<prompt>" [--ratio 16:9|9:16|1:1|4:3|3:4] [--title "<title>"] [--from <nodeId>] [--auto-gen] [--project <nameOrId>]
+  node scripts/sc-agent.mjs link <sourceId> <targetId> [--type inherit|reference|conflict|weak] [--note "<note>"] [--project <nameOrId>]
+  node scripts/sc-agent.mjs focus <nodeId> [--project <nameOrId>]`)
     return
   }
 
@@ -152,66 +231,25 @@ async function main() {
   }
 
   if (cmd === 'add-doc') {
-    const title = flags.title || '新文档'
-    const content = flags.content || ''
-    const fromId = flags.from || ''
-    const pos = await calcPosition(projectId, fromId, flags)
-    const nodeId = flags.id || `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const created = await createSingleDoc(projectId, flags, null, 0, 1)
+    console.log(JSON.stringify({ ok: true, project_id: projectId, ...created }, null, 2))
+    return
+  }
 
-    const summary = flags.summary || ''
-    const roles = flags.roles
-      ? String(flags.roles).split(',').map((s) => s.trim()).filter(Boolean)
-      : []
-    const flatPreview = summary || content.replace(/\s+/g, ' ').trim().slice(0, 60)
-    const nodeData = { title, preview: flatPreview }
-    if (summary) nodeData.summary = summary
-    if (roles.length > 0) nodeData.roles = roles
-
-    await req('POST', '/nodes', {
-      projectId,
-      body: {
-        id: nodeId,
-        type: 'document',
-        x: pos.x,
-        y: pos.y,
-        width: Number(flags.width || 260),
-        height: Number(flags.height || 150),
-        title,
-        data: JSON.stringify(nodeData),
-        collapsed: false,
-        group_id: flags.group || '',
-      },
-    })
-
-    await req('POST', '/docs', {
-      projectId,
-      highlightNodeId: nodeId,
-      body: { node_id: nodeId, title, content, html: '' },
-    })
-
-    if (summary || roles.length > 0) {
-      await req('PUT', `/nodes/${encodeURIComponent(nodeId)}`, {
-        projectId,
-        highlightNodeId: nodeId,
-        body: { title, data: JSON.stringify(nodeData) },
-      })
+  if (cmd === 'batch-add-doc') {
+    const rawJson = flags.json || (flags.file ? fs.readFileSync(flags.file, 'utf8') : '')
+    if (!rawJson) throw new Error('Missing --json or --file for batch-add-doc')
+    const items = JSON.parse(rawJson)
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('batch-add-doc expects a non-empty JSON array')
     }
-
-    if (fromId) {
-      await req('POST', '/edges', {
-        projectId,
-        highlightNodeId: nodeId,
-        body: {
-          id: `e-${fromId}-${nodeId}-${Date.now()}`,
-          source: fromId,
-          target: nodeId,
-          type: flags['edge-type'] || 'inherit',
-          note: flags['edge-note'] || '',
-        },
-      })
+    const canvasCache = await req('GET', '/canvas', { projectId })
+    const results = []
+    for (let i = 0; i < items.length; i++) {
+      const created = await createSingleDoc(projectId, items[i], canvasCache, i, items.length)
+      results.push(created)
     }
-
-    console.log(JSON.stringify({ ok: true, project_id: projectId, node_id: nodeId, x: pos.x, y: pos.y }, null, 2))
+    console.log(JSON.stringify({ ok: true, project_id: projectId, created: results }, null, 2))
     return
   }
 
