@@ -636,6 +636,9 @@ export default function ProjectList() {
 
   useEffect(() => {
     loadProjects()
+    const es = new EventSource('http://127.0.0.1:8088/api/canvas/events')
+    es.onmessage = () => { loadProjects() }
+    return () => es.close()
   }, [loadProjects])
 
   // 进入项目

@@ -526,6 +526,23 @@ export default function Canvas() {
   }, [loadCanvas, refreshKey, setViewport, fitView])
 
   useEffect(() => {
+    const es = new EventSource('http://127.0.0.1:8088/api/canvas/events')
+    es.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data || '{}')
+        const curPid = useStore.getState().currentProjectId
+        if (!msg.project_id || msg.project_id === curPid || msg.project_id === '*') {
+          useStore.getState().refresh()
+          if (msg.highlight_node_id) {
+            setTimeout(() => useStore.getState().setHighlighted(msg.highlight_node_id), 120)
+          }
+        }
+      } catch {}
+    }
+    return () => es.close()
+  }, [])
+
+  useEffect(() => {
     if (!highlightedNodeId) return
     const focusTimer = setTimeout(() => {
       const node = getNode(highlightedNodeId)

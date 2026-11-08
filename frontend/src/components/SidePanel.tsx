@@ -213,7 +213,7 @@ type SaveStatus = 'saved' | 'saving' | 'unsaved'
 
 export function DocEditor({ nodeId }: { nodeId: string }) {
   const [doc, setDoc] = useState<DocData | null>(null)
-  const { closePanel, refresh } = useStore() 
+  const { closePanel, refresh, refreshKey } = useStore() 
   const { setNodes, setEdges } = useReactFlow()
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
@@ -584,6 +584,19 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
   }, [nodeId])
 
   useEffect(() => {
+    if (!refreshKey || saveStatus !== 'saved') return
+    api.getDoc(nodeId).then((d) => {
+      if (d) {
+        setDoc(d)
+        setTitle(d.title || '')
+        const { body, summary: s } = stripSummaryTag(d.content || '')
+        setContent(body)
+        if (s) setSummary(s)
+      }
+    }).catch(() => {})
+  }, [refreshKey, nodeId, saveStatus])
+
+  useEffect(() => {
     api.getCanvas().then((canvas) => {
       const node = canvas.nodes.find((n: any) => n.id === nodeId)
       if (node) {
@@ -594,7 +607,7 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
         } catch { setRoles([]) }
       }
     })
-  }, [nodeId])
+  }, [nodeId, refreshKey])
 
   const commitTitle = useCallback((newTitle: string) => {
     if (!newTitle.trim()) return

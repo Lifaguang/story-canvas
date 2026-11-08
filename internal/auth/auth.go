@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -100,6 +101,15 @@ func ParseToken(tokenStr string) string {
 	return claims.Sub
 }
 
+func isLoopback(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // AuthMiddleware 校验 Authorization: Bearer <token>
 func AuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,12 +123,20 @@ func AuthMiddleware(next http.Handler) http.Handler {
 		// 公开路由白名单
 		if path == "/api/auth/login" ||
 			path == "/api/auth/register" ||
+			path == "/api/canvas/events" ||
 			strings.HasPrefix(path, "/api/projects/") && strings.Contains(path, "/assets/") {
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		if !strings.HasPrefix(path, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// 本地回环 Agent 免密直连通道（仅限 127.0.0.1 / ::1 进程）
+		if r.Header.Get("X-Local-Agent") != "" && isLoopback(r.RemoteAddr) {
+			r.Header.Set("X-User-ID", "local-agent")
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"story-canvas/internal/ai"
@@ -20,6 +21,26 @@ import (
 
 	"github.com/google/uuid"
 )
+
+var canvasEventClients sync.Map
+
+// BroadcastCanvasEvent 向所有已连接的前端画布推送实时刷新与聚焦事件
+func BroadcastCanvasEvent(projectID string, highlightNodeID string) {
+	msg, _ := json.Marshal(map[string]any{
+		"project_id":        projectID,
+		"highlight_node_id": highlightNodeID,
+		"ts":                time.Now().UnixMilli(),
+	})
+	payload := string(msg)
+	canvasEventClients.Range(func(key, _ any) bool {
+		ch := key.(chan string)
+		select {
+		case ch <- payload:
+		default:
+		}
+		return true
+	})
+}
 
 type RouterHandler struct {
 	storageMgr *storage.StorageManager
@@ -39,7 +60,7 @@ func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// CORS 兜底处理（主要支持开发模式直接浏览器调试）
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Project-ID")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Project-ID, X-Local-Agent, X-Highlight-Node")
 
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -47,6 +68,12 @@ func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.mux.ServeHTTP(w, r)
+
+	// 外部本地 Agent 修改画布后自动推送 SSE 实时同步事件
+	if r.Header.Get("X-Local-Agent") != "" && r.URL.Path != "/api/canvas/notify" &&
+		(r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) {
+		BroadcastCanvasEvent(r.Header.Get("X-Project-ID"), r.Header.Get("X-Highlight-Node"))
+	}
 }
 
 func jsonOK(w http.ResponseWriter, data any) {
@@ -134,9 +161,52 @@ func (h *RouterHandler) registerRoutes() {
 	m.HandleFunc("POST /api/chat", h.handleChat)
 	m.HandleFunc("POST /api/chat/preview", h.handlePreviewContext)
 
-	// 导入导出
+	// 导入导出与实时同步
 	m.HandleFunc("GET /api/canvas/export", h.handleExportCanvas)
 	m.HandleFunc("POST /api/canvas/import", h.handleImportCanvas)
+	m.HandleFunc("GET /api/canvas/events", h.handleCanvasEvents)
+	m.HandleFunc("POST /api/canvas/notify", h.handleCanvasNotify)
+}
+
+func (h *RouterHandler) handleCanvasEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "SSE unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch := make(chan string, 16)
+	canvasEventClients.Store(ch, struct{}{})
+	defer canvasEventClients.Delete(ch)
+
+	_, _ = fmt.Fprintf(w, ": connected\n\n")
+	flusher.Flush()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg := <-ch:
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", msg)
+			flusher.Flush()
+		}
+	}
+}
+
+func (h *RouterHandler) handleCanvasNotify(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProjectID       string `json:"project_id"`
+		HighlightNodeID string `json:"highlight_node_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.ProjectID == "" {
+		req.ProjectID = r.Header.Get("X-Project-ID")
+	}
+	BroadcastCanvasEvent(req.ProjectID, req.HighlightNodeID)
+	jsonOK(w, map[string]string{"status": "ok"})
 }
 
 // ── 认证逻辑 ──
@@ -811,6 +881,42 @@ func (h *RouterHandler) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, doc)
 }
 
+func syncDocPreviewToNode(projectDB *sql.DB, nodeID string, content string, newTitle string) {
+	if nodeID == "" {
+		return
+	}
+	var rawData string
+	err := projectDB.QueryRow("SELECT data FROM canvas_nodes WHERE id=?", nodeID).Scan(&rawData)
+	if err != nil {
+		return
+	}
+	dataMap := map[string]any{}
+	if strings.TrimSpace(rawData) != "" {
+		_ = json.Unmarshal([]byte(rawData), &dataMap)
+	}
+	if newTitle != "" {
+		dataMap["title"] = newTitle
+	}
+	existingSummary, _ := dataMap["summary"].(string)
+	if strings.TrimSpace(existingSummary) == "" && content != "" {
+		flat := strings.Join(strings.Fields(content), " ")
+		runes := []rune(flat)
+		if len(runes) > 60 {
+			flat = string(runes[:60]) + "..."
+		}
+		dataMap["preview"] = flat
+	}
+	b, err := json.Marshal(dataMap)
+	if err != nil {
+		return
+	}
+	if newTitle != "" {
+		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=?, data=? WHERE id=?", newTitle, string(b), nodeID)
+	} else {
+		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET data=? WHERE id=?", string(b), nodeID)
+	}
+}
+
 func (h *RouterHandler) handleCreateDoc(w http.ResponseWriter, r *http.Request) {
 	projectDB, err := getProjectDBFromRequest(r)
 	if err != nil {
@@ -831,9 +937,7 @@ func (h *RouterHandler) handleCreateDoc(w http.ResponseWriter, r *http.Request) 
 		jsonErr(w, err.Error(), 500)
 		return
 	}
-	if doc.Title != "" {
-		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=? WHERE id=?", doc.Title, doc.NodeID)
-	}
+	syncDocPreviewToNode(projectDB, doc.NodeID, doc.Content, doc.Title)
 	jsonOK(w, doc)
 }
 
@@ -888,9 +992,14 @@ func (h *RouterHandler) handleUpdateDoc(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	if t, ok := up["title"].(string); ok && t != "" {
-		_, _ = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET title=? WHERE id=? OR id=(SELECT node_id FROM docs WHERE id=?)", t, idParam, idParam)
+	var targetNodeID string
+	_ = projectDB.QueryRow("SELECT node_id FROM docs WHERE id=? OR node_id=? LIMIT 1", idParam, idParam).Scan(&targetNodeID)
+	if targetNodeID == "" {
+		targetNodeID = idParam
 	}
+	titleStr, _ := up["title"].(string)
+	contentStr, _ := up["content"].(string)
+	syncDocPreviewToNode(projectDB, targetNodeID, contentStr, titleStr)
 	jsonOK(w, map[string]string{"status": "ok"})
 }
 
