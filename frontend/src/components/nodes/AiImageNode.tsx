@@ -373,8 +373,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             willChange: 'transform',
           }}
         >
-          <Handle type="target" position={Position.Left} style={{ left: '-8px', top: '50%', transform: 'translateY(-50%)', zIndex: 50 }} />
-          <Handle type="source" position={Position.Right} style={{ right: '-8px', top: '50%', transform: 'translateY(-50%)', zIndex: 50 }} />
+          <Handle type="target" position={Position.Left} />
+          <Handle type="source" position={Position.Right} />
 
           <div
             style={{
@@ -803,7 +803,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             boxShadow: '0 0 16px rgba(200, 155, 94, 0.25)',
           }}
         >
-          <Handle type="target" position={Position.Left} style={{ left: '-8px', top: '50%', transform: 'translateY(-50%)', zIndex: 50 }} />
+          <Handle type="target" position={Position.Left} />
           <div className="node-header" style={{ cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
               <Sparkles size={14} className="spin-animate" style={{ color: 'var(--accent)' }} />
@@ -861,7 +861,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             </div>
           </div>
 
-          <Handle type="source" position={Position.Right} style={{ right: '-8px', top: '50%', transform: 'translateY(-50%)', zIndex: 50 }} />
+          <Handle type="source" position={Position.Right} />
         </div>
       ) : (
         /* ===== 未生图：AI 生图配置工作台 ===== */
@@ -879,7 +879,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             position: 'relative',
           }}
         >
-          <Handle type="target" position={Position.Left} style={{ left: '-8px', top: '50%', transform: 'translateY(-50%)', zIndex: 50 }} />
+          <Handle type="target" position={Position.Left} />
 
           <div className="node-header" style={{ cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
@@ -1026,7 +1026,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             )}
           </div>
 
-          <Handle type="source" position={Position.Right} style={{ right: '-8px', top: '50%', transform: 'translateY(-50%)', zIndex: 50 }} />
+          <Handle type="source" position={Position.Right} />
         </div>
       )}
     </>

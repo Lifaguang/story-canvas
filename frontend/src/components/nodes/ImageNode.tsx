@@ -209,26 +209,8 @@ export default memo(function ImageNode({ id, data, selected }: any) {
             willChange: 'transform',
           }}
         >
-          <Handle
-            type="target"
-            position={Position.Left}
-            style={{
-              left: '-8px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              zIndex: 50,
-            }}
-          />
-          <Handle
-            type="source"
-            position={Position.Right}
-            style={{
-              right: '-8px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              zIndex: 50,
-            }}
-          />
+          <Handle type="target" position={Position.Left} />
+          <Handle type="source" position={Position.Right} />
 
           <div style={{
             position: 'absolute',
@@ -385,16 +367,7 @@ export default memo(function ImageNode({ id, data, selected }: any) {
             position: 'relative',
           }}
         >
-          <Handle
-            type="target"
-            position={Position.Left}
-            style={{
-              left: '-8px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              zIndex: 50,
-            }}
-          />
+          <Handle type="target" position={Position.Left} />
 
           <div className="node-header" style={{ cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
@@ -459,16 +432,7 @@ export default memo(function ImageNode({ id, data, selected }: any) {
           </div>
 
           <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFileChange} />
-          <Handle
-            type="source"
-            position={Position.Right}
-            style={{
-              right: '-8px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              zIndex: 50,
-            }}
-          />
+          <Handle type="source" position={Position.Right} />
         </div>
       )}
     </>
