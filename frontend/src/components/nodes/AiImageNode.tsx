@@ -2,7 +2,7 @@ import { memo, useRef, useState, useEffect, useCallback } from 'react'
 import { Handle, Position, NodeResizer, useReactFlow, useStore as useReactFlowStore } from 'reactflow'
 import { Sparkles, Wand2, Loader2, X, Copy, Check, Palette, Layers } from 'lucide-react'
 import { useStore } from '../../store'
-import { api, imageGenApi } from '../../api'
+import { api, comfyApi, type ComfyWorkflowData } from '../../api'
 import {
   getStoredRatio,
   setStoredRatio,
@@ -47,15 +47,19 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameValue, setRenameValue] = useState('')
 
-  // AI 生图参数与运行态
+  // AI 生图参数与 ComfyUI 工作流运行态
   const [prompt, setPrompt] = useState<string>(parsedData.prompt || '')
   const [aspectRatio, setAspectRatio] = useState<string>(parsedData.aspect_ratio || getStoredRatio())
   const [resolutionTier, setResolutionTier] = useState<ResolutionTier>(
     parsedData.resolution_tier === '2k' ? '2k' : getStoredResolutionTier(),
   )
-  const [isTurbo, setIsTurbo] = useState<boolean | null>(null)
-  const [defaultSteps, setDefaultSteps] = useState<number>(40)
-  const [customSteps, setCustomSteps] = useState<number>(Number(parsedData.steps_used) || 40)
+  const [workflowId, setWorkflowId] = useState<string>(parsedData.workflow_id || 'auto')
+  const [workflows, setWorkflows] = useState<ComfyWorkflowData[]>([])
+  const [lastSeed, setLastSeed] = useState<number | null>(
+    typeof parsedData.seed_used === 'number' && parsedData.seed_used > 0 ? parsedData.seed_used : null,
+  )
+  const [seedLocked, setSeedLocked] = useState<boolean>(Boolean(parsedData.seed_locked))
+  const [progressText, setProgressText] = useState<string>('')
 
   const [generating, setGenerating] = useState<boolean>(
     Boolean(parsedData.autoGen && !parsedData.base64 && !parsedData.url),
@@ -71,21 +75,19 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const autoGenTriggeredRef = useRef(false)
 
-  // 探测本地生图服务的模型版本 (Turbo 8步 vs 标准 40步)
+  // 加载可用的 ComfyUI 工作流模板列表
   useEffect(() => {
     let alive = true
-    imageGenApi.health().then((h) => {
-      if (!alive || h.status === 'offline') return
-      if (typeof h.is_turbo === 'boolean') setIsTurbo(h.is_turbo)
-      if (typeof h.default_steps === 'number') {
-        setDefaultSteps(h.default_steps)
-        if (!parsedData.steps_used) setCustomSteps(h.default_steps)
-      }
-    })
+    comfyApi
+      .getWorkflows()
+      .then((list) => {
+        if (alive && Array.isArray(list)) setWorkflows(list)
+      })
+      .catch(() => {})
     return () => {
       alive = false
     }
-  }, [])
+  }, [selected, showPromptPanel])
 
   // 同步收集上游图片与文本节点
   useEffect(() => {
@@ -220,21 +222,35 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
     if (targetRatio !== 'original') setStoredRatio(targetRatio)
     setStoredResolutionTier(resolutionTier)
     setGenerating(true)
+    setProgressText('正在提交工作流到 ComfyUI...')
     setGenError('')
 
+    const taskId = `task_${id}_${Date.now()}`
+    const pollTimer = window.setInterval(async () => {
+      try {
+        const prog = await comfyApi.getProgress(taskId)
+        if (prog.max_steps > 0 && prog.step > 0) {
+          setProgressText(`ComfyUI 采样中 ${prog.step} / ${prog.max_steps} 步...`)
+        } else if (prog.message) {
+          setProgressText(prog.message)
+        }
+      } catch {
+        // ignore transient polling error
+      }
+    }, 500)
+
     try {
-      const res = await imageGenApi.generate({
+      const res = await comfyApi.generate({
+        task_id: taskId,
+        workflow_id: workflowId,
         prompt: targetPrompt,
-        aspect_ratio: targetRatio,
-        resolution_tier: resolutionTier,
-        ...(isTurbo === false ? { num_inference_steps: customSteps } : {}),
-        images: refSrcs,
+        aspect_ratio: targetRatio === 'original' ? '1:1' : targetRatio,
+        size: targetRatio === 'original' ? 'original' : resolutionTier,
+        seed: seedLocked && lastSeed ? lastSeed : -1,
+        image_urls: refSrcs,
       })
 
-      if (typeof res.is_turbo === 'boolean') setIsTurbo(res.is_turbo)
-      if (typeof res.steps_used === 'number') setCustomSteps(res.steps_used)
-
-      if (res && res.image) {
+      if (res && res.url) {
         const prefix = refSrcs.length > 1 ? '融合：' : refSrcs.length === 1 ? '编辑：' : ''
         const newTitle = prefix + targetPrompt.slice(0, 10) + (targetPrompt.length > 10 ? '...' : '')
 
@@ -243,15 +259,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
         const currentWidth = 320
         const adaptiveHeight = Math.max(120, Math.round(currentWidth / (imgWidth / imgHeight)))
 
-        // 优先通过后端独立资产接口落盘（并同步生成 512px 缩略图），SQLite 仅保存 url + asset_id
-        let savedUrl = ''
-        let savedAssetId = ''
-        try {
-          const asset = await api.uploadBase64Asset(res.image, `${newTitle}.png`)
-          savedUrl = asset.url
-          savedAssetId = asset.id
-        } catch {
-          // 兜底：若直传接口失败，走 updateNode 后端兜底清洗
+        if (typeof res.seed_used === 'number' && res.seed_used > 0) {
+          setLastSeed(res.seed_used)
         }
 
         const nextData: Record<string, any> = {
@@ -259,22 +268,21 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
           prompt: targetPrompt,
           aspect_ratio: targetRatio,
           resolution_tier: resolutionTier,
-          steps_used: res.steps_used ?? customSteps,
+          workflow_id: workflowId,
+          workflow_name: res.workflow_name,
+          seed_used: res.seed_used,
+          seed_locked: seedLocked,
           autoGen: false,
           ref_count: refSrcs.length,
           width: imgWidth,
           height: imgHeight,
           title: newTitle,
+          url: res.url,
+          asset_id: res.asset_id,
         }
         delete nextData.base64
-        if (savedUrl) {
-          nextData.url = savedUrl
-          nextData.asset_id = savedAssetId
-        } else {
-          nextData.base64 = res.image
-        }
 
-        const updateRes: any = await api
+        await api
           .updateNode(id, {
             title: newTitle,
             width: currentWidth,
@@ -283,19 +291,10 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
           })
           .catch((err: any) => {
             console.error('[AiImageNode] 保存失败:', err)
-            return null
           })
 
-        // 若走兜底路径，采用后端规范化返回的 url/asset_id
-        let finalData = nextData
-        if (updateRes?.data && typeof updateRes.data === 'string') {
-          try {
-            finalData = JSON.parse(updateRes.data)
-          } catch {}
-        }
-
-        setAssetUrl(finalData.url || '')
-        setBase64(finalData.base64 || '')
+        setAssetUrl(res.url)
+        setBase64('')
         setThumbFailed(false)
         setFullFailed(false)
         setTitle(newTitle)
@@ -306,7 +305,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             n.id === id
               ? {
                   ...n,
-                  data: finalData,
+                  data: nextData,
                   title: newTitle,
                   style: { ...n.style, width: currentWidth, height: adaptiveHeight },
                 }
@@ -315,10 +314,12 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
         )
       }
     } catch (err: any) {
-      console.error('[AiImageNode] 生图/编辑失败:', err)
-      setGenError(err.message || '生图/图片编辑失败，请确认 Qwen-Image 服务 (端口 8099) 已启动')
+      console.error('[AiImageNode] ComfyUI 生图/编辑失败:', err)
+      setGenError(err.message || 'ComfyUI 生图失败，请确认 ComfyUI 已启动并在设置中配置了工作流')
     } finally {
+      window.clearInterval(pollTimer)
       setGenerating(false)
+      setProgressText('')
     }
   }
 
@@ -339,12 +340,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
     }
   }, [parsedData.autoGen, parsedData.prompt, parsedData.url, base64])
 
-  const generatingHint =
-    isTurbo === true
-      ? `Turbo ${defaultSteps}步极速绘制中...`
-      : isTurbo === false
-      ? `标准版 ${customSteps}步精细绘制中...`
-      : 'AI 正在绘制配图...'
+  const generatingHint = progressText || 'ComfyUI 正在执行工作流...'
 
   return (
     <>
@@ -674,10 +670,12 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                   setResolutionTier(t)
                   setStoredResolutionTier(t)
                 }}
-                customSteps={customSteps}
-                onCustomStepsChange={setCustomSteps}
-                isTurbo={isTurbo}
-                defaultSteps={defaultSteps}
+                workflowId={workflowId}
+                onWorkflowIdChange={setWorkflowId}
+                workflows={workflows}
+                seedLocked={seedLocked}
+                onToggleSeedLock={() => setSeedLocked((prev) => !prev)}
+                lastSeed={lastSeed}
                 activeRefCount={activeRefImages.length}
                 promptEmpty={!prompt.trim()}
                 generating={generating}
@@ -1007,10 +1005,12 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 setResolutionTier(t)
                 setStoredResolutionTier(t)
               }}
-              customSteps={customSteps}
-              onCustomStepsChange={setCustomSteps}
-              isTurbo={isTurbo}
-              defaultSteps={defaultSteps}
+              workflowId={workflowId}
+              onWorkflowIdChange={setWorkflowId}
+              workflows={workflows}
+              seedLocked={seedLocked}
+              onToggleSeedLock={() => setSeedLocked((prev) => !prev)}
+              lastSeed={lastSeed}
               activeRefCount={activeRefImages.length}
               promptEmpty={!prompt.trim()}
               generating={generating}

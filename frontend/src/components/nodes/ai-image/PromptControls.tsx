@@ -1,16 +1,19 @@
 import { memo } from 'react'
-import { Layers, Loader2, Palette, RefreshCw, Sparkles, Wand2 } from 'lucide-react'
+import { Layers, Loader2, Palette, RefreshCw, Sparkles, Wand2, Lock, Dices } from 'lucide-react'
 import { IMAGE_RATIO_OPTIONS, getRatioDimensions, type ResolutionTier } from '../../../utils/imageGen'
+import type { ComfyWorkflowData } from '../../../api'
 
 interface PromptControlsProps {
   aspectRatio: string
   onAspectRatioChange: (ratio: string) => void
   resolutionTier: ResolutionTier
   onResolutionTierChange: (tier: ResolutionTier) => void
-  customSteps: number
-  onCustomStepsChange: (steps: number) => void
-  isTurbo: boolean | null
-  defaultSteps: number
+  workflowId?: string
+  onWorkflowIdChange?: (wfId: string) => void
+  workflows?: ComfyWorkflowData[]
+  seedLocked?: boolean
+  onToggleSeedLock?: () => void
+  lastSeed?: number | null
   activeRefCount: number
   promptEmpty: boolean
   generating: boolean
@@ -26,10 +29,12 @@ export default memo(function PromptControls({
   onAspectRatioChange,
   resolutionTier,
   onResolutionTierChange,
-  customSteps,
-  onCustomStepsChange,
-  isTurbo,
-  defaultSteps,
+  workflowId = 'auto',
+  onWorkflowIdChange,
+  workflows = [],
+  seedLocked = false,
+  onToggleSeedLock,
+  lastSeed = null,
   activeRefCount,
   promptEmpty,
   generating,
@@ -52,9 +57,76 @@ export default memo(function PromptControls({
       ? '重新生成'
       : '生成图片'
 
+  const autoModeHint =
+    activeRefCount > 1 ? '多图融合默认' : activeRefCount === 1 ? '单图编辑默认' : '文生图默认'
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-      {/* 第一行：比例 + 1K/2K 清晰度 + 步数(非Turbo时) */}
+      {/* 工作流选择栏（当存在可选工作流时显示） */}
+      {onWorkflowIdChange && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <select
+            value={workflowId || 'auto'}
+            onChange={(e) => onWorkflowIdChange(e.target.value)}
+            disabled={generating || polishing}
+            title="选择要执行的 ComfyUI 工作流模板（默认根据连线参考图数量自动匹配）"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border)',
+              color: 'var(--text)',
+              borderRadius: '4px',
+              fontSize: '10.5px',
+              padding: '3px 4px',
+              outline: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            <option value="auto">⚡ 自动匹配工作流 ({autoModeHint})</option>
+            {workflows.map((wf) => (
+              <option key={wf.id} value={wf.id}>
+                [{wf.category === 'multi' ? '多图' : wf.category === 'edit' ? '编辑' : '文生图'}] {wf.name}
+                {wf.is_default ? ' ★' : ''}
+              </option>
+            ))}
+          </select>
+
+          {onToggleSeedLock && (
+            <button
+              type="button"
+              disabled={generating || !lastSeed}
+              onClick={onToggleSeedLock}
+              title={
+                !lastSeed
+                  ? '生成一次后可锁定随机种子微调提示词'
+                  : seedLocked
+                  ? `已锁定种子: ${lastSeed}（点击切换为随机抽卡）`
+                  : `当前随机抽卡（点击锁定上次种子: ${lastSeed}）`
+              }
+              style={{
+                background: seedLocked ? 'rgba(200, 155, 94, 0.18)' : 'var(--surface-2)',
+                border: `1px solid ${seedLocked ? 'var(--accent)' : 'var(--border)'}`,
+                color: seedLocked ? 'var(--accent)' : 'var(--text-muted)',
+                borderRadius: '4px',
+                padding: '3px 6px',
+                fontSize: '10px',
+                cursor: generating || !lastSeed ? 'not-allowed' : 'pointer',
+                opacity: !lastSeed ? 0.5 : 1,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '3px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {seedLocked ? <Lock size={10} /> : <Dices size={10} />}
+              <span>{seedLocked ? '锁种' : '随机'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 第二行：比例 + 1K/2K 清晰度 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
         <select
           value={aspectRatio}
@@ -84,7 +156,7 @@ export default memo(function PromptControls({
           })}
         </select>
 
-        {/* 1K 快速 vs 2K 高精切换 */}
+        {/* 1K 标准 vs 2K 高清切换（ComfyUI 自带 Tiled VAE 防爆显存） */}
         <div
           style={{
             display: 'inline-flex',
@@ -93,7 +165,7 @@ export default memo(function PromptControls({
             overflow: 'hidden',
             background: 'var(--surface-2)',
           }}
-          title="1K 快速预览 / 2K 原生高清（2K 显存与耗时约 3~4 倍）"
+          title="1K 标准分辨率 / 2K 高清大图（由 ComfyUI 自动管理显存与 Tiled VAE 解码）"
         >
           {(['1k', '2k'] as ResolutionTier[]).map((tier) => {
             const active = resolutionTier === tier
@@ -105,7 +177,7 @@ export default memo(function PromptControls({
                 onClick={() => onResolutionTierChange(tier)}
                 style={{
                   border: 'none',
-                  padding: '2px 6px',
+                  padding: '2px 7px',
                   fontSize: '10px',
                   fontWeight: 600,
                   fontFamily: 'DM Mono, monospace',
@@ -119,49 +191,9 @@ export default memo(function PromptControls({
             )
           })}
         </div>
-
-        {/* 标准版模型开放步数档位；Turbo 模型显示锁定的 8 步标识 */}
-        {isTurbo === false ? (
-          <select
-            value={customSteps}
-            onChange={(e) => onCustomStepsChange(Number(e.target.value))}
-            disabled={generating}
-            title="标准版 Qwen-Image-2.1 支持自定义推理步数（默认 40 步）"
-            style={{
-              background: 'var(--surface-2)',
-              border: '1px solid var(--border)',
-              color: 'var(--text)',
-              borderRadius: '4px',
-              fontSize: '10px',
-              padding: '3px 4px',
-              outline: 'none',
-              cursor: 'pointer',
-            }}
-          >
-            <option value={20}>20步</option>
-            <option value={28}>28步</option>
-            <option value={40}>40步(标准)</option>
-            <option value={50}>50步(精绘)</option>
-          </select>
-        ) : isTurbo === true ? (
-          <span
-            title={`Turbo 蒸馏模型使用内置 ${defaultSteps} 步调度`}
-            style={{
-              fontSize: '9.5px',
-              padding: '2px 5px',
-              borderRadius: '4px',
-              background: 'var(--surface-2)',
-              border: '1px solid var(--border)',
-              color: 'var(--text-muted)',
-              fontFamily: 'DM Mono, monospace',
-            }}
-          >
-            {defaultSteps}步
-          </span>
-        ) : null}
       </div>
 
-      {/* 第二行：AI 润色提示词 + 返回/生成主按钮 */}
+      {/* 第三行：AI 润色提示词 + 返回/生成主按钮 */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
         <button
           type="button"
@@ -226,7 +258,7 @@ export default memo(function PromptControls({
             {generating ? (
               <>
                 <Loader2 size={11} className="spin-animate" />
-                <span>{activeRefCount > 0 ? '编辑中...' : '生图中...'}</span>
+                <span>{activeRefCount > 0 ? 'ComfyUI 编辑中...' : 'ComfyUI 采样中...'}</span>
               </>
             ) : (
               <>

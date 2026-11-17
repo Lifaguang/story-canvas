@@ -1,0 +1,926 @@
+import { useState, useEffect, useRef } from 'react'
+import {
+  Palette,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Upload,
+  Plus,
+  Trash2,
+  Sliders,
+  Star,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react'
+import {
+  comfyApi,
+  type ComfyWorkflowData,
+  type ComfyWorkflowMapping,
+  type ComfyNodeInfo,
+  type ComfyFieldRef,
+} from '../api'
+
+const CATEGORY_LABELS: Record<string, { label: string; color: string; bg: string }> = {
+  t2i: { label: '文生图 (T2I)', color: '#22c55e', bg: 'rgba(34, 197, 94, 0.14)' },
+  edit: { label: '单图参考/编辑', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.14)' },
+  multi: { label: '多图融合 (Multi)', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.14)' },
+}
+
+function encodeFieldRef(ref?: ComfyFieldRef | null): string {
+  if (!ref || !ref.node_id || !ref.field) return ''
+  return `${ref.node_id}:::${ref.field}`
+}
+
+function decodeFieldRef(val: string): ComfyFieldRef | undefined {
+  if (!val || !val.includes(':::')) return undefined
+  const [node_id, field] = val.split(':::')
+  if (!node_id || !field) return undefined
+  return { node_id, field }
+}
+
+export default function ComfySettingsSection() {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const [baseUrl, setBaseUrl] = useState('http://127.0.0.1:8188')
+  const [online, setOnline] = useState(false)
+  const [gpuName, setGpuName] = useState('')
+  const [vramFree, setVramFree] = useState<number>(0)
+  const [vramTotal, setVramTotal] = useState<number>(0)
+  const [comfyVersion, setComfyVersion] = useState('')
+  const [savingUrl, setSavingUrl] = useState(false)
+  const [workflows, setWorkflows] = useState<ComfyWorkflowData[]>([])
+  const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null)
+
+  // 工作流编辑器 & 可视化映射器状态
+  const [editingWf, setEditingWf] = useState<{
+    id?: string
+    name: string
+    category: 't2i' | 'edit' | 'multi'
+    is_default: boolean
+    workflow_json: string
+    mapping: ComfyWorkflowMapping
+  } | null>(null)
+  const [parsedNodes, setParsedNodes] = useState<ComfyNodeInfo[]>([])
+  const [parsing, setParsing] = useState(false)
+  const [savingWf, setSavingWf] = useState(false)
+  const [showRawJson, setShowRawJson] = useState(false)
+
+  const loadConfig = async () => {
+    try {
+      const cfg = await comfyApi.getConfig()
+      setBaseUrl(cfg.base_url || 'http://127.0.0.1:8188')
+      setOnline(Boolean(cfg.online))
+      setGpuName(cfg.gpu_name || cfg.gpu || '')
+      setVramFree(cfg.vram_free_gb || 0)
+      setVramTotal(cfg.vram_total_gb || 0)
+      setComfyVersion(cfg.comfy_version || '')
+      setWorkflows(cfg.workflows || [])
+    } catch (err: any) {
+      setOnline(false)
+    }
+  }
+
+  useEffect(() => {
+    loadConfig()
+  }, [])
+
+  const handleSaveBaseUrl = async () => {
+    setSavingUrl(true)
+    setFeedback(null)
+    try {
+      const res = await comfyApi.updateConfig(baseUrl.trim() || 'http://127.0.0.1:8188')
+      setBaseUrl(res.base_url)
+      setOnline(Boolean(res.online))
+      setGpuName(res.gpu_name || res.gpu || '')
+      setVramFree(res.vram_free_gb || 0)
+      setVramTotal(res.vram_total_gb || 0)
+      setComfyVersion(res.comfy_version || '')
+      setFeedback({
+        ok: true,
+        msg: res.online
+          ? `已连接 ComfyUI ${res.comfy_version ? `v${res.comfy_version}` : ''} (${res.gpu_name || 'GPU 就绪'})`
+          : 'ComfyUI 地址已保存（当前未检测到实例在线，请确认 ComfyUI 已启动）',
+      })
+    } catch (err: any) {
+      setFeedback({ ok: false, msg: err.message || '保存 ComfyUI 地址失败' })
+    } finally {
+      setSavingUrl(false)
+    }
+  }
+
+  const handleOpenEditor = async (wf?: ComfyWorkflowData) => {
+    setFeedback(null)
+    if (!wf) {
+      setEditingWf({
+        name: '新建 ComfyUI 工作流',
+        category: 't2i',
+        is_default: false,
+        workflow_json: '',
+        mapping: {},
+      })
+      setParsedNodes([])
+      setShowRawJson(true)
+      return
+    }
+
+    setEditingWf({
+      id: wf.id,
+      name: wf.name,
+      category: (wf.category as 't2i' | 'edit' | 'multi') || 't2i',
+      is_default: wf.is_default,
+      workflow_json: wf.workflow_json,
+      mapping: wf.mapping || {},
+    })
+    setShowRawJson(false)
+
+    // 自动解析节点列表以供可视化下拉选择
+    setParsing(true)
+    try {
+      const res = await comfyApi.parseWorkflow(wf.workflow_json)
+      setParsedNodes(res.nodes || [])
+    } catch {
+      setParsedNodes([])
+    } finally {
+      setParsing(false)
+    }
+  }
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    try {
+      const text = await file.text()
+      setParsing(true)
+      setFeedback(null)
+      const res = await comfyApi.parseWorkflow(text)
+      const baseName = file.name.replace(/\.json$/i, '')
+      setParsedNodes(res.nodes || [])
+      setEditingWf({
+        name: baseName || '导入的工作流',
+        category: res.suggested_category || 't2i',
+        is_default: true,
+        workflow_json: text,
+        mapping: res.suggested_mapping || {},
+      })
+      setShowRawJson(false)
+      setFeedback({
+        ok: true,
+        msg: `已解析「${file.name}」(${res.nodes.length} 个节点)，自动识别了核心参数映射，请核对后点击下方保存。`,
+      })
+    } catch (err: any) {
+      setFeedback({
+        ok: false,
+        msg: err.message || '解析工作流 JSON 失败，请确认使用 ComfyUI 的 Save (API Format) 导出',
+      })
+    } finally {
+      setParsing(false)
+    }
+  }
+
+  const handleAutoAnalyzeJson = async () => {
+    if (!editingWf?.workflow_json.trim()) {
+      setFeedback({ ok: false, msg: '请先粘贴或导入 ComfyUI API 格式的 JSON 内容' })
+      return
+    }
+    setParsing(true)
+    setFeedback(null)
+    try {
+      const res = await comfyApi.parseWorkflow(editingWf.workflow_json)
+      setParsedNodes(res.nodes || [])
+      setEditingWf((prev) =>
+        prev
+          ? {
+              ...prev,
+              category: res.suggested_category || prev.category,
+              mapping: res.suggested_mapping || prev.mapping,
+            }
+          : null,
+      )
+      setFeedback({
+        ok: true,
+        msg: `成功识别 ${res.nodes.length} 个 ComfyUI 节点，并已完成自动映射推导！`,
+      })
+    } catch (err: any) {
+      setFeedback({ ok: false, msg: err.message || 'JSON 解析失败' })
+    } finally {
+      setParsing(false)
+    }
+  }
+
+  const handleSaveWorkflow = async () => {
+    if (!editingWf) return
+    if (!editingWf.workflow_json.trim()) {
+      setFeedback({ ok: false, msg: '工作流 JSON 不能为空' })
+      return
+    }
+    setSavingWf(true)
+    setFeedback(null)
+    try {
+      if (editingWf.id) {
+        await comfyApi.updateWorkflow(editingWf.id, {
+          name: editingWf.name.trim() || '未命名工作流',
+          category: editingWf.category,
+          is_default: editingWf.is_default,
+          workflow_json: editingWf.workflow_json,
+          mapping: editingWf.mapping,
+        })
+      } else {
+        await comfyApi.createWorkflow({
+          name: editingWf.name.trim() || '未命名工作流',
+          category: editingWf.category,
+          is_default: editingWf.is_default,
+          workflow_json: editingWf.workflow_json,
+          mapping: editingWf.mapping,
+        })
+      }
+      const list = await comfyApi.getWorkflows()
+      setWorkflows(list)
+      setEditingWf(null)
+      setFeedback({ ok: true, msg: '工作流模板与参数映射已保存！' })
+    } catch (err: any) {
+      setFeedback({ ok: false, msg: err.message || '保存工作流失败' })
+    } finally {
+      setSavingWf(false)
+    }
+  }
+
+  const handleSetDefault = async (wf: ComfyWorkflowData) => {
+    try {
+      await comfyApi.updateWorkflow(wf.id, { is_default: true, category: wf.category })
+      const list = await comfyApi.getWorkflows()
+      setWorkflows(list)
+    } catch (err: any) {
+      setFeedback({ ok: false, msg: err.message || '设置默认模板失败' })
+    }
+  }
+
+  const handleDeleteWorkflow = async (wf: ComfyWorkflowData) => {
+    try {
+      await comfyApi.deleteWorkflow(wf.id)
+      const list = await comfyApi.getWorkflows()
+      setWorkflows(list)
+      if (editingWf?.id === wf.id) {
+        setEditingWf(null)
+      }
+    } catch (err: any) {
+      setFeedback({ ok: false, msg: err.message || '删除工作流失败' })
+    }
+  }
+
+  const handleResetPresets = async () => {
+    try {
+      const res = await comfyApi.resetPresets()
+      setWorkflows(res.workflows || [])
+      setFeedback({ ok: true, msg: '已恢复内置的文生图 / 单图编辑 / 多图融合标准预设模板' })
+    } catch (err: any) {
+      setFeedback({ ok: false, msg: err.message || '恢复预设失败' })
+    }
+  }
+
+  // 构建所有可选字段列表（供下拉映射器使用）
+  const buildFieldOptions = (filterType?: 'string' | 'number' | 'image') => {
+    const opts: Array<{ value: string; label: string }> = []
+    for (const n of parsedNodes) {
+      if (filterType === 'image') {
+        const isImageLoader =
+          n.class_type.toLowerCase().includes('loadimage') ||
+          n.fields.some((f) => f.name === 'image')
+        if (!isImageLoader) continue
+      }
+      for (const f of n.fields) {
+        if (filterType === 'string' && f.type !== 'string') continue
+        if (filterType === 'number' && f.type !== 'number') continue
+        if (filterType === 'image' && f.type !== 'string') continue
+        const previewText = f.preview ? ` = ${f.preview}` : ''
+        opts.push({
+          value: `${n.id}:::${f.name}`,
+          label: `#${n.id} ${n.title} [${n.class_type}] → .${f.name}${previewText}`,
+        })
+      }
+    }
+    return opts
+  }
+
+  const stringFieldOpts = buildFieldOptions('string')
+  const numberFieldOpts = buildFieldOptions('number')
+  const imageFieldOpts = buildFieldOptions('image')
+
+  return (
+    <div
+      style={{
+        background: 'rgba(99, 102, 241, 0.05)',
+        border: '1px solid rgba(99, 102, 241, 0.22)',
+        borderRadius: '8px',
+        padding: '14px 16px',
+        marginBottom: '20px',
+      }}
+    >
+      {/* 顶部标题栏 + 在线状态 */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <Palette size={16} color="var(--accent)" />
+          <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--text)' }}>
+            ComfyUI 生图与工作流引擎
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span
+            style={{
+              fontSize: '11px',
+              padding: '2px 8px',
+              borderRadius: '999px',
+              fontWeight: 600,
+              background: online ? 'rgba(34, 197, 94, 0.15)' : 'rgba(148, 163, 184, 0.15)',
+              color: online ? '#22c55e' : 'var(--text-muted)',
+              border: `1px solid ${online ? 'rgba(34, 197, 94, 0.3)' : 'rgba(148, 163, 184, 0.2)'}`,
+            }}
+          >
+            {online
+              ? `🟢 ComfyUI 在线${gpuName ? ` · ${gpuName}` : ''}${vramTotal > 0 ? ` (${vramFree}/${vramTotal}GB 空闲)` : ''}`
+              : '⚪ ComfyUI 未连接'}
+          </span>
+          <button
+            className="btn-sm"
+            onClick={loadConfig}
+            title="刷新检测 ComfyUI 状态"
+            style={{ padding: '3px 6px', display: 'flex', alignItems: 'center' }}
+          >
+            <RefreshCw size={12} />
+          </button>
+        </div>
+      </div>
+
+      <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px', lineHeight: 1.45 }}>
+        直接复用本地或局域网 ComfyUI 的极致显存管理（Tiled VAE / 自动卸载防爆显存），支持导入任意自定义工作流 JSON（Qwen-Image / Flux / SDXL / ControlNet 等）。
+      </p>
+
+      {/* ComfyUI 服务地址栏 */}
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+        <input
+          type="text"
+          value={baseUrl}
+          onChange={(e) => setBaseUrl(e.target.value)}
+          placeholder="ComfyUI 地址，默认 http://127.0.0.1:8188"
+          style={{
+            flex: 1,
+            padding: '7px 10px',
+            fontSize: '12.5px',
+            background: 'var(--bg-input, var(--surface))',
+            border: '1px solid var(--border)',
+            borderRadius: '4px',
+            color: 'var(--text)',
+            fontFamily: 'var(--font-mono)',
+          }}
+        />
+        <button
+          className="btn-sm primary"
+          onClick={handleSaveBaseUrl}
+          disabled={savingUrl}
+          style={{ display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}
+        >
+          {savingUrl ? <Loader2 size={13} className="spin" /> : null}
+          <span>{savingUrl ? '检测中...' : '测试并保存地址'}</span>
+        </button>
+      </div>
+
+      {/* 反馈提示条 */}
+      {feedback && (
+        <div
+          style={{
+            padding: '8px 12px',
+            borderRadius: '5px',
+            fontSize: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            marginBottom: '12px',
+            background: feedback.ok ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+            color: feedback.ok ? '#22c55e' : '#ef4444',
+            border: `1px solid ${feedback.ok ? 'rgba(34, 197, 94, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
+          }}
+        >
+          {feedback.ok ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+          <span style={{ flex: 1, lineHeight: 1.35 }}>{feedback.msg}</span>
+        </div>
+      )}
+
+      {/* 工作流模板列表头部 */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
+        <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text)' }}>
+          已配置的工作流模板 ({workflows.length})
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImportFile}
+            style={{ display: 'none' }}
+          />
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={() => fileInputRef.current?.click()}
+            style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11.5px' }}
+          >
+            <Upload size={12} />
+            <span>导入 API JSON</span>
+          </button>
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={() => handleOpenEditor()}
+            style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11.5px' }}
+          >
+            <Plus size={12} />
+            <span>粘贴新建</span>
+          </button>
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={handleResetPresets}
+            title="恢复内置的标准文生图、单图编辑、多图融合预设模板"
+            style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11.5px' }}
+          >
+            <RotateCcw size={12} />
+            <span>恢复预设</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 工作流卡片列表 */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: editingWf ? '14px' : '4px' }}>
+        {workflows.map((wf) => {
+          const catMeta = CATEGORY_LABELS[wf.category] || CATEGORY_LABELS.t2i
+          const isEditingThis = editingWf?.id === wf.id
+          return (
+            <div
+              key={wf.id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '8px 10px',
+                borderRadius: '6px',
+                background: isEditingThis ? 'rgba(99, 102, 241, 0.12)' : 'var(--surface, rgba(255,255,255,0.03))',
+                border: `1px solid ${isEditingThis ? 'var(--accent)' : 'var(--border)'}`,
+                gap: '8px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1, flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    fontSize: '10.5px',
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    fontWeight: 600,
+                    color: catMeta.color,
+                    background: catMeta.bg,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {catMeta.label}
+                </span>
+                <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {wf.name}
+                </span>
+                {wf.is_default && (
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                      background: 'rgba(234, 179, 8, 0.16)',
+                      color: '#eab308',
+                      fontWeight: 600,
+                    }}
+                  >
+                    ★ 默认
+                  </span>
+                )}
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                  {[
+                    wf.mapping?.prompt ? `词:#${wf.mapping.prompt.node_id}` : null,
+                    wf.mapping?.width ? `尺寸:#${wf.mapping.width.node_id}` : null,
+                    wf.mapping?.seed ? `种:#${wf.mapping.seed.node_id}` : null,
+                    wf.mapping?.images?.length ? `参考图×${wf.mapping.images.length}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                {!wf.is_default && (
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() => handleSetDefault(wf)}
+                    title="设为该类型的默认工作流"
+                    style={{ padding: '3px 6px', fontSize: '11px' }}
+                  >
+                    <Star size={11} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => handleOpenEditor(wf)}
+                  style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '3px 8px', fontSize: '11px' }}
+                >
+                  <Sliders size={11} />
+                  <span>映射/编辑</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-sm danger"
+                  onClick={() => handleDeleteWorkflow(wf)}
+                  title="删除此工作流模板"
+                  style={{ padding: '3px 6px', fontSize: '11px' }}
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {/* 可视化节点/字段映射器弹窗面版 */}
+      {editingWf && (
+        <div
+          style={{
+            marginTop: '10px',
+            padding: '12px',
+            borderRadius: '6px',
+            background: 'var(--surface)',
+            border: '1px solid var(--accent)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent)' }}>
+              {editingWf.id ? `配置工作流映射：${editingWf.name}` : '导入 / 新建 ComfyUI 工作流'}
+            </span>
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => setEditingWf(null)}
+              style={{ fontSize: '11px', padding: '2px 8px' }}
+            >
+              收起
+            </button>
+          </div>
+
+          {/* 基本信息：名称 + 分类 + 默认勾选 */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '8px', alignItems: 'center' }}>
+            <input
+              type="text"
+              value={editingWf.name}
+              onChange={(e) => setEditingWf({ ...editingWf, name: e.target.value })}
+              placeholder="工作流名称（如：Flux Dev 2K 文生图）"
+              style={{
+                padding: '6px 8px',
+                fontSize: '12px',
+                background: 'var(--bg-input, var(--surface-2))',
+                border: '1px solid var(--border)',
+                borderRadius: '4px',
+                color: 'var(--text)',
+              }}
+            />
+            <select
+              value={editingWf.category}
+              onChange={(e) =>
+                setEditingWf({ ...editingWf, category: e.target.value as 't2i' | 'edit' | 'multi' })
+              }
+              style={{
+                padding: '6px 8px',
+                fontSize: '12px',
+                background: 'var(--bg-input, var(--surface-2))',
+                border: '1px solid var(--border)',
+                borderRadius: '4px',
+                color: 'var(--text)',
+              }}
+            >
+              <option value="t2i">文生图 (无参考图时自动匹配)</option>
+              <option value="edit">单图参考/编辑 (1张参考图时匹配)</option>
+              <option value="multi">多图融合 (≥2张参考图时匹配)</option>
+            </select>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', color: 'var(--text)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+              <input
+                type="checkbox"
+                checked={editingWf.is_default}
+                onChange={(e) => setEditingWf({ ...editingWf, is_default: e.target.checked })}
+              />
+              设为默认
+            </label>
+          </div>
+
+          {/* 展开/收起原始 JSON 输入框 */}
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+              <button
+                type="button"
+                onClick={() => setShowRawJson(!showRawJson)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--text-muted)',
+                  fontSize: '11.5px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: 0,
+                }}
+              >
+                {showRawJson ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                <span>ComfyUI API 格式 JSON ({editingWf.workflow_json.length} 字符)</span>
+              </button>
+              <button
+                type="button"
+                className="btn-sm"
+                onClick={handleAutoAnalyzeJson}
+                disabled={parsing}
+                style={{ fontSize: '11px', padding: '2px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
+              >
+                {parsing ? <Loader2 size={11} className="spin" /> : <RefreshCw size={11} />}
+                <span>重新解析节点与自动映射</span>
+              </button>
+            </div>
+
+            {showRawJson && (
+              <textarea
+                value={editingWf.workflow_json}
+                onChange={(e) => setEditingWf({ ...editingWf, workflow_json: e.target.value })}
+                placeholder='在此粘贴从 ComfyUI 菜单「Workflow -> Export (API)」导出的 JSON...'
+                rows={6}
+                style={{
+                  width: '100%',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: '11px',
+                  padding: '8px',
+                  background: 'var(--bg-input, var(--surface-2))',
+                  border: '1px solid var(--border)',
+                  borderRadius: '4px',
+                  color: 'var(--text)',
+                  boxSizing: 'border-box',
+                }}
+              />
+            )}
+          </div>
+
+          {/* 可视化节点与字段绑定表格 */}
+          {parsedNodes.length > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                padding: '10px',
+                borderRadius: '6px',
+                background: 'rgba(255, 255, 255, 0.02)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text)' }}>
+                🎯 节点字段绑定（已为您自动推导，如工作流较特殊可在此手动指定）：
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '6px 10px', alignItems: 'center', fontSize: '12px' }}>
+                <span style={{ color: 'var(--text-muted)' }}>正向提示词 (Prompt):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.prompt)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, prompt: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 不注入正向提示词 --</option>
+                  {stringFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>反向提示词 (Neg):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.negative_prompt)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, negative_prompt: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 使用工作流内置反向词 --</option>
+                  {stringFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>画幅宽度 (Width):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.width)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, width: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 使用工作流固定宽度 --</option>
+                  {numberFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>画幅高度 (Height):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.height)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, height: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 使用工作流固定高度 --</option>
+                  {numberFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>随机种子 (Seed):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.seed)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, seed: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 不注入随机种子 --</option>
+                  {numberFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>采样步数 (Steps):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.steps)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, steps: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 使用工作流默认步数 --</option>
+                  {numberFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>输出图片节点:</span>
+                <select
+                  value={editingWf.mapping.output_node_id || ''}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, output_node_id: e.target.value },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 自动取首个输出图片节点 --</option>
+                  {parsedNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      #{n.id} {n.title} [{n.class_type}]
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 参考图槽位列表 */}
+              <div style={{ marginTop: '4px', borderTop: '1px dashed var(--border)', paddingTop: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                    连线参考图注入槽位 (LoadImage 节点，按连线顺序依次填入):
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() => {
+                      const cur = editingWf.mapping.images || []
+                      const firstCandidate = decodeFieldRef(imageFieldOpts[0]?.value || stringFieldOpts[0]?.value || '')
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: {
+                          ...editingWf.mapping,
+                          images: [...cur, firstCandidate || { node_id: '', field: 'image' }],
+                        },
+                      })
+                    }}
+                    style={{ fontSize: '11px', padding: '1px 6px' }}
+                  >
+                    + 添加参考图槽位
+                  </button>
+                </div>
+
+                {(editingWf.mapping.images || []).map((imgRef, idx) => (
+                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                    <span style={{ fontSize: '11.5px', color: 'var(--accent)', width: '76px' }}>
+                      参考图 #{idx + 1}:
+                    </span>
+                    <select
+                      value={encodeFieldRef(imgRef)}
+                      onChange={(e) => {
+                        const decoded = decodeFieldRef(e.target.value)
+                        const nextImgs = [...(editingWf.mapping.images || [])]
+                        if (decoded) nextImgs[idx] = decoded
+                        setEditingWf({
+                          ...editingWf,
+                          mapping: { ...editingWf.mapping, images: nextImgs },
+                        })
+                      }}
+                      style={{ flex: 1, padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                    >
+                      <option value="">-- 选择 LoadImage 节点的 image 字段 --</option>
+                      {(imageFieldOpts.length > 0 ? imageFieldOpts : stringFieldOpts).map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-sm danger"
+                      onClick={() => {
+                        const nextImgs = (editingWf.mapping.images || []).filter((_, i) => i !== idx)
+                        setEditingWf({
+                          ...editingWf,
+                          mapping: { ...editingWf.mapping, images: nextImgs },
+                        })
+                      }}
+                      style={{ padding: '2px 6px', fontSize: '11px' }}
+                    >
+                      移除
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => setEditingWf(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn-sm primary"
+              onClick={handleSaveWorkflow}
+              disabled={savingWf}
+              style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+            >
+              {savingWf ? <Loader2 size={12} className="spin" /> : null}
+              <span>保存工作流与映射</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

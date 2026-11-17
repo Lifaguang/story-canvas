@@ -95,11 +95,23 @@ func createGlobalTables() {
 			key TEXT PRIMARY KEY,
 			value TEXT
 		)`,
+		`CREATE TABLE IF NOT EXISTS comfy_workflows (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			category TEXT DEFAULT 't2i',
+			description TEXT DEFAULT '',
+			workflow_json TEXT NOT NULL,
+			mapping_json TEXT NOT NULL DEFAULT '{}',
+			is_default INTEGER DEFAULT 0,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
 	}
 	for _, s := range stmts {
 		mustExec(GlobalDB, s)
 	}
 	_, _ = GlobalDB.Exec(`INSERT OR IGNORE INTO system_settings (key, value) VALUES ('max_upstream_nodes', '30')`)
+	_, _ = GlobalDB.Exec(`INSERT OR IGNORE INTO system_settings (key, value) VALUES ('comfy_base_url', 'http://127.0.0.1:8188')`)
 }
 
 func ensureDefaultProvider() {

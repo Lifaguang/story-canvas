@@ -127,8 +127,18 @@ func (h *RouterHandler) registerRoutes() {
 	// 设置
 	m.HandleFunc("GET /api/settings/max-nodes", h.handleGetMaxNodes)
 	m.HandleFunc("PUT /api/settings/max-nodes", h.handleUpdateMaxNodes)
-	m.HandleFunc("GET /api/settings/image-model", h.handleGetImageModel)
-	m.HandleFunc("PUT /api/settings/image-model", h.handleUpdateImageModel)
+
+	// ComfyUI 工作流与生图引擎
+	m.HandleFunc("GET /api/comfy/config", h.handleGetComfyConfig)
+	m.HandleFunc("PUT /api/comfy/config", h.handleUpdateComfyConfig)
+	m.HandleFunc("POST /api/comfy/parse-workflow", h.handleParseComfyWorkflow)
+	m.HandleFunc("GET /api/comfy/workflows", h.handleListComfyWorkflows)
+	m.HandleFunc("POST /api/comfy/workflows", h.handleCreateComfyWorkflow)
+	m.HandleFunc("PUT /api/comfy/workflows/{id}", h.handleUpdateComfyWorkflow)
+	m.HandleFunc("DELETE /api/comfy/workflows/{id}", h.handleDeleteComfyWorkflow)
+	m.HandleFunc("POST /api/comfy/workflows/reset-presets", h.handleResetComfyPresets)
+	m.HandleFunc("GET /api/comfy/progress/{taskId}", h.handleGetComfyProgress)
+	m.HandleFunc("POST /api/comfy/generate", h.handleComfyGenerate)
 
 	// 搜索
 	m.HandleFunc("GET /api/search", h.handleSearch)

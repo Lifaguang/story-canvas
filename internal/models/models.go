@@ -124,3 +124,51 @@ type Asset struct {
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// ComfyFieldRef 指向 ComfyUI API Workflow JSON 中具体节点的具体输入字段
+type ComfyFieldRef struct {
+	NodeID string `json:"node_id"`
+	Field  string `json:"field"`
+}
+
+// ComfyWorkflowMapping 定义画布参数到 ComfyUI 工作流节点字段的显式绑定关系
+type ComfyWorkflowMapping struct {
+	Prompt         *ComfyFieldRef  `json:"prompt,omitempty"`
+	NegativePrompt *ComfyFieldRef  `json:"negative_prompt,omitempty"`
+	Width          *ComfyFieldRef  `json:"width,omitempty"`
+	Height         *ComfyFieldRef  `json:"height,omitempty"`
+	Seed           *ComfyFieldRef  `json:"seed,omitempty"`
+	Steps          *ComfyFieldRef  `json:"steps,omitempty"`
+	CFG            *ComfyFieldRef  `json:"cfg,omitempty"`
+	Images         []ComfyFieldRef `json:"images,omitempty"`
+	OutputNodeID   string          `json:"output_node_id,omitempty"`
+}
+
+// ComfyWorkflow 存储于全局数据库的 ComfyUI 工作流模板
+type ComfyWorkflow struct {
+	ID           string               `json:"id"`
+	Name         string               `json:"name"`
+	Category     string               `json:"category"` // "t2i" | "edit" | "multi"
+	Description  string               `json:"description"`
+	WorkflowJSON string               `json:"workflow_json"`
+	Mapping      ComfyWorkflowMapping `json:"mapping"`
+	IsDefault    bool                 `json:"is_default"`
+	CreatedAt    string               `json:"created_at"`
+	UpdatedAt    string               `json:"updated_at"`
+}
+
+// ComfyNodeFieldInfo 供前端可视化绑定器展示的单个输入字段描述
+type ComfyNodeFieldInfo struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"` // "string" | "number" | "boolean" | "link"
+	Preview string `json:"preview"`
+}
+
+// ComfyNodeInfo 供前端可视化绑定器展示的单个工作流节点信息
+type ComfyNodeInfo struct {
+	ID        string               `json:"id"`
+	Title     string               `json:"title"`
+	ClassType string               `json:"class_type"`
+	Fields    []ComfyNodeFieldInfo `json:"fields"`
+}
+

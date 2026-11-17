@@ -5,15 +5,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"story-canvas/internal/ai"
 	"story-canvas/internal/database"
 	"story-canvas/internal/models"
-	"story-canvas/internal/paths"
 
 	"github.com/google/uuid"
 )
@@ -309,69 +306,3 @@ func (h *RouterHandler) handleUpdateMaxNodes(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-func (h *RouterHandler) handleGetImageModel(w http.ResponseWriter, r *http.Request) {
-	var modelPath, precisionMode string
-	_ = database.GlobalDB.QueryRow("SELECT value FROM system_settings WHERE key = 'image_model_path'").Scan(&modelPath)
-	_ = database.GlobalDB.QueryRow("SELECT value FROM system_settings WHERE key = 'image_precision_mode'").Scan(&precisionMode)
-
-	cfgPath := paths.ImageGenConfigPath()
-	if configBytes, err := os.ReadFile(cfgPath); err == nil {
-		var cfg map[string]any
-		if json.Unmarshal(configBytes, &cfg) == nil {
-			if modelPath == "" {
-				modelPath, _ = cfg["model_path"].(string)
-			}
-			if precisionMode == "" {
-				precisionMode, _ = cfg["precision_mode"].(string)
-			}
-		}
-	}
-	if precisionMode != "cpu_bfloat16" && precisionMode != "gpu_8bit" {
-		precisionMode = "gpu_8bit"
-	}
-	jsonOK(w, map[string]string{
-		"model_path":     modelPath,
-		"precision_mode": precisionMode,
-	})
-}
-
-func (h *RouterHandler) handleUpdateImageModel(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ModelPath     string `json:"model_path"`
-		PrecisionMode string `json:"precision_mode"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	req.ModelPath = strings.TrimSpace(req.ModelPath)
-	req.PrecisionMode = strings.TrimSpace(req.PrecisionMode)
-
-	if req.ModelPath != "" {
-		_, _ = database.ExecWrite(database.GlobalDB, "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('image_model_path', ?)", req.ModelPath)
-	}
-	if req.PrecisionMode == "gpu_8bit" || req.PrecisionMode == "cpu_bfloat16" {
-		_, _ = database.ExecWrite(database.GlobalDB, "INSERT OR REPLACE INTO system_settings (key, value) VALUES ('image_precision_mode', ?)", req.PrecisionMode)
-	}
-
-	cfgPath := paths.ImageGenConfigPath()
-	_ = os.MkdirAll(filepath.Dir(cfgPath), 0755)
-
-	// 先读取已有 config.json 再合并写回，绝不覆盖擦除 precision_mode 等已有字段
-	merged := map[string]any{}
-	if existingBytes, err := os.ReadFile(cfgPath); err == nil {
-		_ = json.Unmarshal(existingBytes, &merged)
-	}
-	if req.ModelPath != "" {
-		merged["model_path"] = req.ModelPath
-	}
-	if req.PrecisionMode == "gpu_8bit" || req.PrecisionMode == "cpu_bfloat16" {
-		merged["precision_mode"] = req.PrecisionMode
-	}
-
-	cfgData, _ := json.MarshalIndent(merged, "", "  ")
-	_ = os.WriteFile(cfgPath, cfgData, 0644)
-
-	jsonOK(w, map[string]any{
-		"ok":             true,
-		"model_path":     merged["model_path"],
-		"precision_mode": merged["precision_mode"],
-	})
-}

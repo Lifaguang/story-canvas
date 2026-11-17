@@ -252,16 +252,6 @@ export const api = {
       body: { max_upstream_nodes: maxNodes, max_nodes: maxNodes },
     }),
 
-  getImageModel: () => req<{ model_path: string; precision_mode?: 'gpu_8bit' | 'cpu_bfloat16' }>('/settings/image-model'),
-
-  updateImageModel: (params: string | { model_path: string; precision_mode?: string }) => {
-    const body = typeof params === 'string' ? { model_path: params } : params
-    return req<{ ok: boolean; model_path: string; precision_mode?: string }>('/settings/image-model', {
-      method: 'PUT',
-      body,
-    })
-  },
-
   uploadBase64Asset: (base64: string, filename = '') =>
     req<{ id: string; url: string; width?: number; height?: number; size: number }>('/assets/from-base64', {
       method: 'POST',
@@ -298,7 +288,7 @@ export const api = {
   deleteProject: (id: string) =>
     req<{ ok: true }>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-// 👁️ 透视眼：预览上下文
+  // 👁️ 透视眼：预览上下文
   previewContext: (nodeId: string, message: string, contextMode: 'static' | 'dynamic') =>
     req<{ xml: string }>('/chat/preview', {
       method: 'POST',
@@ -306,106 +296,149 @@ export const api = {
     }),
 }
 
-// 🎨 Qwen-Image-2.1 本地生图/图生图/图像编辑服务客户端
-export const imageGenApi = {
-  health: async (): Promise<{
-    status: string
-    model_path?: string
-    configured_path?: string
-    precision_mode?: 'gpu_8bit' | 'cpu_bfloat16'
-    is_turbo?: boolean
-    default_steps?: number
-    gpu?: string
-  }> => {
-    try {
-      const res = await fetch('http://127.0.0.1:8099/health', { method: 'GET' })
-      if (!res.ok) throw new Error('Service unavailable')
-      return await res.json()
-    } catch {
-      return { status: 'offline' }
-    }
-  },
-  getConfig: async (): Promise<{
-    status: string
-    model_path?: string
-    configured_path?: string
-    precision_mode?: 'gpu_8bit' | 'cpu_bfloat16'
-    is_turbo?: boolean
-    default_steps?: number
-    exists?: boolean
-    gpu?: string
-    text_encoder_dtype?: string
-    candidate_paths?: string[]
-  }> => {
-    try {
-      const res = await fetch('http://127.0.0.1:8099/config', { method: 'GET' })
-      if (!res.ok) throw new Error('Service unavailable')
-      return await res.json()
-    } catch {
-      return { status: 'offline' }
-    }
-  },
-  updateConfig: async (params: { model_path?: string; precision_mode?: string } | string): Promise<{
-    ok: boolean
-    model_path?: string
-    precision_mode?: 'gpu_8bit' | 'cpu_bfloat16'
-    is_turbo?: boolean
-    default_steps?: number
-    message?: string
-  }> => {
-    const body = typeof params === 'string' ? { model_path: params } : params
-    const res = await fetch('http://127.0.0.1:8099/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: res.statusText }))
-      throw new Error(err.detail || '更新模型配置失败')
-    }
-    return await res.json()
-  },
-  generate: async (params: {
-    prompt: string
-    aspect_ratio?: string
-    resolution_tier?: '1k' | '2k'
-    num_inference_steps?: number
-    negative_prompt?: string
-    true_cfg_scale?: number
-    seed?: number
-    images?: string[]
-  }): Promise<{
-    success: boolean
-    image: string
-    width: number
-    height: number
-    is_edit?: boolean
-    ref_images_count?: number
-    is_turbo?: boolean
-    steps_used?: number
-    resolution_tier?: string
-  }> => {
-    const res = await fetch('http://127.0.0.1:8099/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        prompt: params.prompt,
-        aspect_ratio: params.aspect_ratio || '1:1',
-        resolution_tier: params.resolution_tier || '1k',
-        ...(params.num_inference_steps ? { num_inference_steps: params.num_inference_steps } : {}),
-        ...(params.negative_prompt ? { negative_prompt: params.negative_prompt } : {}),
-        ...(params.true_cfg_scale ? { true_cfg_scale: params.true_cfg_scale } : {}),
-        seed: params.seed ?? -1,
-        images: params.images || [],
-      }),
-    })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: res.statusText }))
-      throw new Error(err.detail || '生图/图片编辑失败')
-    }
-    return await res.json()
-  },
+export interface ComfyFieldRef {
+  node_id: string
+  field: string
 }
 
+export interface ComfyWorkflowMapping {
+  prompt?: ComfyFieldRef
+  negative_prompt?: ComfyFieldRef
+  width?: ComfyFieldRef
+  height?: ComfyFieldRef
+  seed?: ComfyFieldRef
+  steps?: ComfyFieldRef
+  cfg?: ComfyFieldRef
+  images?: ComfyFieldRef[]
+  output_node_id?: string
+}
+
+export interface ComfyWorkflowData {
+  id: string
+  name: string
+  category: 't2i' | 'edit' | 'multi' | string
+  description?: string
+  workflow_json: string
+  mapping: ComfyWorkflowMapping
+  is_default: boolean
+  created_at?: string
+  updated_at?: string
+}
+
+export interface ComfyNodeFieldInfo {
+  name: string
+  type: string
+  preview: string
+}
+
+export interface ComfyNodeInfo {
+  id: string
+  class_type: string
+  title: string
+  fields: ComfyNodeFieldInfo[]
+}
+
+export interface ComfyConfigResponse {
+  base_url: string
+  status: 'ready' | 'offline' | string
+  online: boolean
+  gpu?: string
+  gpu_name?: string
+  vram_total_gb?: number
+  vram_free_gb?: number
+  comfy_version?: string
+  workflows: ComfyWorkflowData[]
+}
+
+export interface ComfyTaskProgress {
+  task_id: string
+  status: 'idle' | 'queued' | 'running' | 'completed' | 'error' | string
+  step: number
+  max_steps: number
+  node_id?: string
+  message?: string
+}
+
+// 🎨 ComfyUI 工作流与生图引擎客户端
+export const comfyApi = {
+  getConfig: () => req<ComfyConfigResponse>('/comfy/config'),
+
+  updateConfig: (baseUrl: string) =>
+    req<Omit<ComfyConfigResponse, 'workflows'> & { ok: boolean }>('/comfy/config', {
+      method: 'PUT',
+      body: { base_url: baseUrl },
+    }),
+
+  parseWorkflow: (workflowJson: string) =>
+    req<{
+      ok: boolean
+      nodes: ComfyNodeInfo[]
+      suggested_mapping: ComfyWorkflowMapping
+      suggested_category: 't2i' | 'edit' | 'multi'
+    }>('/comfy/parse-workflow', {
+      method: 'POST',
+      body: { workflow_json: workflowJson },
+    }),
+
+  getWorkflows: () => req<ComfyWorkflowData[]>('/comfy/workflows'),
+
+  createWorkflow: (wf: Partial<ComfyWorkflowData>) =>
+    req<{ workflow: ComfyWorkflowData; nodes: ComfyNodeInfo[] }>('/comfy/workflows', {
+      method: 'POST',
+      body: wf,
+    }),
+
+  updateWorkflow: (id: string, patch: Partial<ComfyWorkflowData>) =>
+    req<ComfyWorkflowData>(`/comfy/workflows/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: patch,
+    }),
+
+  deleteWorkflow: (id: string) =>
+    req<{ status: string }>(`/comfy/workflows/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  resetPresets: () =>
+    req<{ ok: boolean; workflows: ComfyWorkflowData[] }>('/comfy/workflows/reset-presets', {
+      method: 'POST',
+    }),
+
+  getProgress: (taskId: string) =>
+    req<ComfyTaskProgress>(`/comfy/progress/${encodeURIComponent(taskId)}`),
+
+  generate: (params: {
+    task_id?: string
+    workflow_id?: string
+    prompt: string
+    negative_prompt?: string
+    aspect_ratio?: string
+    size?: '1k' | '2k' | 'original' | string
+    width?: number
+    height?: number
+    steps?: number
+    cfg?: number
+    seed?: number
+    image_urls?: string[]
+    image_base64?: string
+  }) =>
+    req<{
+      success: boolean
+      url: string
+      asset_id: string
+      width: number
+      height: number
+      seed_used: number
+      workflow_id: string
+      workflow_name: string
+    }>('/comfy/generate', {
+      method: 'POST',
+      body: params,
+    }),
+}
+
+export const imageGenApi = comfyApi
+
 export default api
+
 

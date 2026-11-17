@@ -222,29 +222,107 @@ func TestExportAndImportCrossProjectPreservesAssets(t *testing.T) {
 	}
 }
 
-func TestConfigMergeAndMaxNodesCompatibility(t *testing.T) {
+func TestComfyWorkflowsAndEndToEndGenerate(t *testing.T) {
 	router, tmp := setupTestEnv(t)
 
-	// 预写入包含 precision_mode 的 config.json
-	cfgPath := filepath.Join(tmp, "services", "image_gen", "config.json")
-	_ = os.MkdirAll(filepath.Dir(cfgPath), 0755)
-	_ = os.WriteFile(cfgPath, []byte(`{"model_path":"/old/path","precision_mode":"cpu_bfloat16"}`), 0644)
+	// 1. 启动模拟 ComfyUI 服务端
+	mockComfy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/system_stats":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"system":{"comfyui_version":"0.3.12"},"devices":[{"name":"NVIDIA RTX 4090","vram_total":25769803776,"vram_free":21474836480}]}`))
+		case r.URL.Path == "/upload/image" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"name":"uploaded_ref.png","subfolder":"","type":"input"}`))
+		case r.URL.Path == "/prompt" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"prompt_id":"pid-e2e-1"}`))
+		case r.URL.Path == "/history/pid-e2e-1":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"pid-e2e-1": {
+					"status": {"completed": true},
+					"outputs": {
+						"8": {
+							"images": [{"filename":"comfy_out.png","subfolder":"","type":"output"}]
+						}
+					}
+				}
+			}`))
+		case r.URL.Path == "/view":
+			img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+			img.SetNRGBA(10, 10, color.NRGBA{R: 20, G: 200, B: 120, A: 255})
+			w.Header().Set("Content-Type", "image/png")
+			_ = png.Encode(w, img)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockComfy.Close()
 
-	// 仅更新 model_path，不应抹掉 precision_mode
-	uRec := doJSONReq(t, router, "PUT", "/api/settings/image-model", "", map[string]string{
-		"model_path": "/new/path",
+	// 2. 更新 ComfyUI 地址并验证在线探活
+	cfgRec := doJSONReq(t, router, "PUT", "/api/comfy/config", "", map[string]string{
+		"base_url": mockComfy.URL,
 	})
-	if uRec.Code != 200 {
-		t.Fatalf("update image-model status=%d", uRec.Code)
-	}
-	rawCfg, _ := os.ReadFile(cfgPath)
-	if !strings.Contains(string(rawCfg), `"cpu_bfloat16"`) || !strings.Contains(string(rawCfg), `"/new/path"`) {
-		t.Fatalf("expected merged config preserving precision_mode, got: %s", string(rawCfg))
+	if cfgRec.Code != 200 || !strings.Contains(cfgRec.Body.String(), `"online":true`) {
+		t.Fatalf("expected comfy config online=true, got status=%d body=%s", cfgRec.Code, cfgRec.Body.String())
 	}
 
-	// max_nodes 与 max_upstream_nodes 双字段兼容
+	// 3. 验证内置预设工作流已自动初始化
+	wfRec := doJSONReq(t, router, "GET", "/api/comfy/workflows", "", nil)
+	if wfRec.Code != 200 || !strings.Contains(wfRec.Body.String(), "preset-t2i-standard") {
+		t.Fatalf("expected builtin workflows, got status=%d body=%s", wfRec.Code, wfRec.Body.String())
+	}
+
+	// 4. 验证 UI 格式 JSON 被友好拦截
+	badParse := doJSONReq(t, router, "POST", "/api/comfy/parse-workflow", "", map[string]string{
+		"workflow_json": `{"nodes":[{"id":1}],"links":[]}`,
+	})
+	if badParse.Code != 400 {
+		t.Fatalf("expected 400 for non-API workflow JSON, got %d", badParse.Code)
+	}
+
+	// 5. 创建项目并测试端到端 /api/comfy/generate（含参考图上传 + 资产自动落盘）
+	pRec := doJSONReq(t, router, "POST", "/api/projects", "", map[string]string{"name": "Comfy测试项目"})
+	var proj struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(pRec.Body.Bytes(), &proj)
+
+	genRec := doJSONReq(t, router, "POST", "/api/comfy/generate", proj.ID, map[string]any{
+		"prompt":       "电影感赛博朋克雨夜特写",
+		"aspect_ratio": "16:9",
+		"size":         "2k",
+		"image_urls":   []string{makeSampleDataURI()},
+	})
+	if genRec.Code != 200 {
+		t.Fatalf("comfy generate failed status=%d body=%s", genRec.Code, genRec.Body.String())
+	}
+	var genResp struct {
+		Success      bool   `json:"success"`
+		URL          string `json:"url"`
+		AssetID      string `json:"asset_id"`
+		Width        int    `json:"width"`
+		Height       int    `json:"height"`
+		WorkflowID   string `json:"workflow_id"`
+		WorkflowName string `json:"workflow_name"`
+	}
+	_ = json.Unmarshal(genRec.Body.Bytes(), &genResp)
+	if !genResp.Success || genResp.AssetID == "" || !strings.Contains(genResp.URL, "/api/projects/"+proj.ID+"/assets/") {
+		t.Fatalf("unexpected generate response: %+v", genResp)
+	}
+	if genResp.WorkflowID != "preset-edit-single" {
+		t.Fatalf("expected auto-selected edit workflow for 1 reference image, got %s", genResp.WorkflowID)
+	}
+	assetOnDisk := filepath.Join(tmp, "data", "projects", proj.ID, "assets", genResp.AssetID)
+	if _, err := os.Stat(assetOnDisk); err != nil {
+		t.Fatalf("expected generated comfy image saved to project assets: %v", err)
+	}
+
+	// 6. max_nodes 与 max_upstream_nodes 双字段兼容
 	mRec := doJSONReq(t, router, "PUT", "/api/settings/max-nodes", "", map[string]int{"max_nodes": 42})
 	if mRec.Code != 200 || !strings.Contains(mRec.Body.String(), "42") {
 		t.Fatalf("unexpected max-nodes response: %s", mRec.Body.String())
 	}
 }
+

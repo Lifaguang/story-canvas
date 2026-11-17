@@ -7,24 +7,23 @@
 
 ## 一、 核心架构与升级亮点
 
-本项目在**完整保留丰富创作业务逻辑与全量功能**（Markdown 三栏视图、正文选区直接分化子节点、BFS 上游语境追溯、动态提炼、世界观/角色设定提炼舱、双模窗口/侧栏、剪刀断线、快照撤销/重做、含资产画布导入导出、暗黑/纯白/暖色三主题、桌面端重启重新验证隐私锁）的前提下，完成了底层性能、多模态视觉创作、资产闭环与工程化测试的全面升级：
+本项目在**完整保留丰富创作业务逻辑与全量功能**（Markdown 三栏视图、正文选区直接分化子节点、BFS 上游语境追溯、动态提炼、世界观/角色设定提炼舱、双模窗口/侧栏、剪刀断线、快照撤销/重做、含资产画布导入导出、暗黑/纯白/暖色三主题、桌面端重启重新验证隐私锁）的前提下，完成了底层性能、**原生 ComfyUI 工作流生图引擎**、资产闭环与工程化测试的全面升级：
 
 | 模块 | 架构与特性 | 说明与收益 |
 | :--- | :--- | :--- |
-| **生图双运行模式** | **⚡ GPU 8-bit 极速模式 + 💎 CPU bfloat16 纯血模式（支持热切换）** | **GPU 8-bit**：文本编码器 INT8 显存常驻 + VAE Tiling/Slicing 防爆显存；<br>**CPU bfloat16**：100% bfloat16 零量化常驻 CPU 计算词嵌入 + GPU 原生整图全局 VAE 解码；通过 `_wrap_cpu_prompt_embeds` 钩子完整保留 `image_pad_mask` 与条件图缩放，两种模式均完美支持图编辑与多图融合 |
-| **Turbo / 40步 & 1K / 2K** | **模型调度自动识别 + 1K/2K 清晰度分级 + 步数/CFG 参数开放** | 根据 `model_index.json` 是否包含 `sample_sigmas` 自动识别 **🚀 Turbo（8 步快画）** 或 **🎨 标准版（默认 40 步，支持 20/28/40/50 步自定义）**；前端支持 **1K 快速预览 / 2K 原生精绘** 一键切换 |
-| **生图提示词润色** | **AI 润色扩写 (`POST /api/ai/rewrite-image-prompt`)** | 参考官方 Qwen-Image-2.1 PE 规范，支持一键调用默认 LLM 将简短小说片段扩写为高细节视觉描述，并在多图融合时自动规范 `<image1>` / `<image2>` 指代标签 |
-| **模型路径与配置合并** | **GUI 设置面板自定义路径 + 合并持久化** | 在设置面板随时指定磁盘路径与精度模式；Go 端 `config.json` 写入前先读取合并已有字段，服务离线保存也不会抹除 `precision_mode` |
+| **ComfyUI 原生工作流接入** | **零额外 Python 进程 + 复用 ComfyUI 极致显存优化 (`internal/comfy`)** | 彻底移除独立 Diffusers 常驻脚本，直接对接本地或局域网 ComfyUI (`http://127.0.0.1:8188`)；天然享受 ComfyUI 的 **Smart Memory Management / Tiled VAE / FP8 / GGUF**，生成 **2K 高清大图**再无爆显存顾虑 |
+| **三层工作流 JSON 映射** | **拓扑连线穿透推导 + 可视化节点/字段绑定器 + `SC_*` 标题约定** | 针对不同工作流结构差异：<br>1. **启发式拓扑与连线穿透**：自动逆向追踪采样器 `positive`/`negative` 连线（哪怕经过 `PrimitiveNode`/`ShowText` 中转也能穿透定位原始文本槽位）；<br>2. **设置面板可视化映射器**：导入任意 `Export (API)` JSON 后直接下拉绑定正反向词、宽高、种子、步数与多张 `LoadImage` 槽位，配置一次永久生效；<br>3. **`SC_*` 标题标记**：支持在 ComfyUI 内将节点标题改名为 `SC_PROMPT`、`SC_IMAGE_1` 等实现 100% 零配置精准识别 |
+| **多模态生图与实时步进** | **自动上传参考图 (`/upload/image`) + WebSocket 实时采样步数 + 锁种微调** | 根据画布上游连线参考图数量自动匹配 **文生图 (`t2i`) / 单图编辑 (`edit`) / 多图融合 (`multi`)** 模板；支持节点内实时显示 `ComfyUI 采样中 X / Y 步...`、随机抽卡与一键锁定种子 (`Seed Lock`) |
+| **生图提示词润色** | **AI 润色扩写 (`POST /api/ai/rewrite-image-prompt`)** | 支持一键调用默认 LLM 将简短小说片段扩写为高细节视觉描述，并在多图融合时自动规范 `<image1>` / `<image2>` 指代标签 |
 | **划选快速配图** | **选区气泡比例控制 (`AiImageGenMenuButton`) + 同步上游引用** | 划选正文直接选择 `1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3` 触发出图；`autoGen` 同步采集上游连线参考图，彻底消除首帧挂载竞态 |
-| **提示词框交互** | **三重滚轮事件隔离 (`nowheel` + `stopPropagation` + `overscroll-behavior: contain`)** | 提示词框内滚轮仅垂直滚动文字，与画布缩放彻底解耦 |
+| **提示词框与连接点交互** | **三重滚轮事件隔离 + 近距感应精致锚点** | 提示词框内滚轮仅垂直滚动文字；节点左右连接点默认完全隐形（含选中态），仅在鼠标靠近或拖线时浮现，且与节点边缘 0 缝隙贴合 |
 | **多图剪贴板导入** | **系统剪贴板文本/图片兼容提取 (`clipboard.ts`)** | Wails 原生 Runtime + 标准 Web API 双通道安全剪贴板读写 |
 | **双轨缩略图 LOD** | **512px PNG/JPEG 缩略图缓存 (`storage/thumbnail.go`)** | 含透明通道输出 PNG、不透明图像输出高质量 JPEG；远景平移加载缩略图，选中放大 ≥1.5x 平滑切换高清原图 |
-| **媒体资产闭环** | **全量独立资产落盘 + 安全 GC + 删项目物理清理** | 无论是本地上传图片还是 AI 生图结果，均按 SHA-256 哈希去重落盘并生成缩略图（后端 `sanitizeImageNodeData` 自动拦截清洗历史/内联 Base64）；删节点保留资产以支撑 `Ctrl+Z` 撤销，支持 `POST /api/assets/gc` 回收孤儿文件；删项目彻底清理 `.db*` 与 `assets/` |
+| **媒体资产闭环** | **全量独立资产落盘 + 安全 GC + 删项目物理清理** | 无论是本地上传图片还是 ComfyUI 生成结果，均由 Go 后端直接按 SHA-256 哈希去重落盘并同步生成 512px 缩略图；删节点保留资产以支撑 `Ctrl+Z` 撤销，支持 `POST /api/assets/gc` 回收孤儿文件；删项目彻底清理 `.db*` 与 `assets/` |
 | **跨项目导入导出** | **内嵌资产包导出 + `merge` / `replace` / `append` 三模式导入** | 导出自动打包引用图片资产，导入自动落盘并重写节点内 `url`/`asset_id` 至目标项目，同时兼容扁平（v2）与旧版嵌套格式 |
 | **AI 检索与上下文** | **二维拓扑排序 + 快速探针 + 全文/对话检索** | 修复同深度 Y 轴排序；动态模式大小写不敏感匹配且收敛间接图片注入；本地 Provider 增加 250ms TCP 探针与 30s 冷却避免阻塞；全局搜索同时覆盖节点标题、文档正文与 AI 对话历史（按 UTF-8 rune 安全截取） |
-| **路径环境无关性** | **统一基准路径探测 (`internal/paths`)** | 支持 `SC_DATA_DIR` / `SC_IMAGE_CONFIG` 环境变量与可执行文件相对目录自动探测，从任意工作目录启动二进制都能正确读写同一份数据与生图配置 |
+| **路径环境无关性** | **统一基准路径探测 (`internal/paths`)** | 支持 `SC_DATA_DIR` 环境变量与可执行文件相对目录自动探测，从任意工作目录启动二进制都能正确读写同一份数据 |
 | **并发与通信链路** | **SQLite WAL + 写互斥退避 + 127.0.0.1:8088 私有网络 CORS 直通** | 彻底消除 `database is locked` 与 Linux WebKitGTK 私网拦截问题 |
-| **AI 推理流与桌面态** | **SSE `<think>` 推理流分离 + 桌面启动密码锁 + 无边框自适应描边** | 思考链与正文分离落库；保留启动/刷新重新登录验证的轻量本地隐私锁 |
 
 ---
 
@@ -38,17 +37,15 @@ story-canvas/
 ├── wails.json                        # Wails 项目配置
 ├── dev.sh / build.sh                 # 开发启动与一键构建脚本
 │
-├── services/image_gen/               # Qwen-Image-2.1 本地生图与图像编辑微服务 (端口 8099)
-│   ├── server.py                     # FastAPI + Diffusers (GPU 8-bit / CPU bfloat16 双模式, 1K/2K, Turbo/40步识别)
-│   ├── test_server.py                # Python 单元测试 (调度识别 / 分辨率解析 / cpu_bfloat16 参考图链路)
-│   ├── config.json                   # 模型路径与精度模式持久化配置 (被 .gitignore 忽略)
-│   ├── start.sh                      # 生图服务启动脚本
-│   └── requirements.txt              # Python 依赖清单 (含 torch / bitsandbytes / diffusers)
-│
 ├── internal/                         # 模块化 Go 后端核心
-│   ├── paths/paths.go                # CWD 无关的数据目录与生图配置路径探测
-│   ├── models/models.go              # 数据模型定义 (Node, Edge, Doc, Conversation, Asset 等)
-│   ├── database/db.go                # 全局库 + 项目隔离库管理器 (WAL + 写锁 + DeleteProjectFiles)
+│   ├── paths/paths.go                # CWD 无关的数据目录自动探测
+│   ├── models/models.go              # 数据模型定义 (Node, Edge, Doc, Conversation, Asset, ComfyWorkflow 等)
+│   ├── database/db.go                # 全局库 + 项目隔离库管理器 (WAL + 写锁 + comfy_workflows 表)
+│   ├── comfy/                        # ComfyUI 原生工作流解析与执行引擎
+│   │   ├── parser.go                 # API JSON 校验、三层启发式字段推导、连线穿透注入
+│   │   ├── client.go                 # /system_stats 探活、/upload/image、WS 进度监听、/prompt 与 /view 下载
+│   │   ├── presets.go                # 内置标准文生图 / 单图编辑 / 多图融合预设工作流模板
+│   │   └── comfy_test.go             # 解析器、连线穿透与模拟 ComfyUI 服务端端到端单测
 │   ├── storage/                      # SHA-256 去重资产分发、512px PNG/JPEG 缩略图、清理与单测
 │   │   ├── storage.go
 │   │   ├── thumbnail.go
@@ -63,6 +60,7 @@ story-canvas/
 │       ├── project_handlers.go       # 项目 CRUD 与物理文件删除
 │       ├── canvas_handlers.go        # 节点/连线 CRUD、上传、Base64 自动转存与 /api/assets/gc
 │       ├── doc_chat_handlers.go      # 文档、对话、上下文预览、摘要、实体提取与 Prompt 润色
+│       ├── comfy_handlers.go         # ComfyUI 配置、工作流解析/CRUD、实时进度与端到端生图落盘
 │       ├── provider_settings_handlers.go # LLM Provider 管理与系统设置
 │       ├── search_export_handlers.go # 全局搜索 (含对话) 与含资产导入导出
 │       └── handlers_test.go          # 端到端控制器单元测试
@@ -72,17 +70,18 @@ story-canvas/
 │
 └── frontend/                         # Vite + React 18 + TypeScript + ReactFlow 11 + Zustand
     └── src/
-        ├── api.ts                    # HTTP 客户端 (8088 业务 API + 8099 生图 API)
+        ├── api.ts                    # HTTP 客户端 (8088 业务 API + /api/comfy/* 工作流生图 API)
         ├── store.ts                  # Zustand 全局状态管理
         ├── types.ts                  # TypeScript 类型定义
         ├── utils/                    # imageGen (1K/2K)、export、clipboard、position、retry 等工具
         └── components/
             ├── Canvas.tsx / Toolbar.tsx / SidePanel.tsx / NodeModal.tsx
-            ├── ContextMenu.tsx / EdgeContextMenu.tsx / ImportDialog.tsx / SearchPanel.tsx / SettingsPanel.tsx
+            ├── ContextMenu.tsx / EdgeContextMenu.tsx / ImportDialog.tsx / SearchPanel.tsx
+            ├── SettingsPanel.tsx / ComfySettingsSection.tsx # 设置面板与 ComfyUI 可视化工作流映射器
             ├── AiImageGenMenuButton.tsx / ExtractModal.tsx / PromptModal.tsx / ProjectList.tsx / LoginPage.tsx
             └── nodes/
                 ├── DocumentNode.tsx / ChatNode.tsx / ImageNode.tsx / GroupNode.tsx / ActionNode.tsx
-                ├── AiImageNode.tsx   # AI 配图工作台主节点
+                ├── AiImageNode.tsx   # AI 配图工作台主节点 (支持工作流选择、实时步数、锁种微调)
                 └── ai-image/         # AiImageNode 模块化子组件与同步上下文解析
                     ├── upstream.ts
                     ├── RefImagesBar.tsx
@@ -91,43 +90,35 @@ story-canvas/
 
 ---
 
-## 三、 本地 AI 生图与多模态图像编辑
+## 三、 ComfyUI 工作流接入与多模态生图指南
 
-Story Canvas 内置基于 **Qwen-Image-2.1 / Qwen-Image-2.1-Turbo** 的本地推理微服务（`services/image_gen/server.py`，监听 `127.0.0.1:8099`）。
+Story Canvas 通过 Go 后端直接驱动 **ComfyUI**（默认地址 `http://127.0.0.1:8188`），支持任意自定义工作流（Flux、Qwen-Image、SDXL、SD3.5、ControlNet、IPAdapter 等）。
 
-### 1. 模型版本自动识别（Turbo 8 步 vs 标准版 40 步）与 1K / 2K 清晰度
-* **自动识别调度模式**：加载模型时自动读取 `model_index.json`。若包含 `sample_sigmas` 则识别为 **🚀 Turbo（8 步快画）**；否则识别为 **🎨 标准版（默认 40 步）**，并在前端 `AiImageNode` 与设置面板展示对应状态；标准版开放 `20 / 28 / 40 / 50` 步数档位选择。
-* **1K / 2K 分辨率分级**：
-  * **1K 快速模式**（默认）：`1024×1024`、`1344×768`、`1248×832` 等，适合高频草图与分镜排版；
-  * **2K 原生高清**：`2048×2048`、`2752×1536`、`2528×1696` 等，对齐 Qwen-Image-2.1 官方原生 2K 尺寸。
+### 1. 如何导出 ComfyUI API 格式 JSON
+1. 在 ComfyUI 网页端点击右上角设置齿轮 ⚙️，勾选 **「Enable Dev mode Options（启用开发模式选项）」**；
+2. 点击菜单中的 **「Save (API Format)」** 或 **「Workflow -> Export (API)」** 导出 `.json` 文件；
+3. 打开 Story Canvas 右上角 **「⚙️ 设置」** → **「ComfyUI 生图与工作流引擎」** → 点击 **「导入 API JSON」**。
 
-### 2. 计算运行双模式与动态热切换
+> 若不慎导入了普通 UI 格式的 JSON（含 `nodes`/`links` 数组），系统会自动拦截并给出清晰的导出指引。
 
-| 维度 | ⚡ **GPU 8-bit 极速高精度模式** (推荐) | 💎 **CPU bfloat16 纯血全精度模式** |
-| :--- | :--- | :--- |
-| **文本编码器位置** | **GPU (CUDA:0)**，BitsAndBytes INT8 量化 | **CPU 内存**，100% 原生 `bfloat16`（通过实例钩子返回 `cuda`，完整支持参考图编辑） |
-| **DiT 生成核心** | GPU `bfloat16` | GPU `bfloat16` |
-| **VAE 解码机制** | 开启 `Tiling & Slicing` 防爆显存 | 禁用 `Tiling/Slicing`，原生整图全局单次解码 |
-| **热切换机制** | 设置面板保存时即时释放旧显存并重载，也可离线写入合并保存至 `config.json` | 同左 |
+### 2. 三层字段映射机制（兼容任意千奇百怪的工作流）
+* **第一层：自动拓扑与连线穿透推导（零配置）**  
+  导入 API JSON 时，后端会自动分析 `KSampler` / `SamplerCustom` 的 `positive` 与 `negative` 输入链，即使提示词节点上游串联了 `PrimitiveString` 或文本拼接节点，也会**逆向穿透连线**定位真正的文本输入框；同时自动识别 `EmptyLatentImage` 宽高、`LoadImage` 参考图槽位与 `SaveImage` 输出节点。
+* **第二层：设置面板可视化节点/字段绑定器（一劳永逸）**  
+  在设置面板点击任意工作流的 **「映射/编辑」**，即可通过下拉菜单直观看到工作流内所有节点的 `#ID 标题 [ClassType] → .字段名 = 当前值`，手动指定正反向提示词、宽高、种子、步数、多张参考图槽位与输出节点。
+* **第三层：ComfyUI 节点标题标记约定（高阶玩家可选）**  
+  在 ComfyUI 中将对应节点右键改名为以下标记，导入时 100% 最高优先级自动绑定：
+  * `SC_PROMPT`：正向提示词节点
+  * `SC_NEG_PROMPT`：反向提示词节点
+  * `SC_SIZE`：宽高尺寸节点
+  * `SC_SAMPLER`：采样器节点（注入 `seed` / `steps` / `cfg`）
+  * `SC_IMAGE_1`、`SC_IMAGE_2`、`SC_IMAGE_3`：第 1、2、3 张参考图 `LoadImage` 节点
+  * `SC_OUTPUT`：最终保存/预览输出节点
 
-### 3. 模型路径配置与启动
-* **推荐方式**：右上角 **「⚙️ 设置」** → **「本地 AI 生图模型」** → 选择计算模式与模型目录（支持一键点击候选路径）→ **「保存并生效」**。
-* **环境变量覆盖**：
-  ```bash
-  export QWEN_MODEL_PATH="/path/to/your/Qwen-Image-2.1"
-  export PRECISION_MODE="gpu_8bit"  # 或 "cpu_bfloat16"
-  export QWEN_MODEL_CANDIDATES="/dir1:/dir2"  # 可选自定义候选扫描目录
-  ```
-* **启动生图服务**：
-  ```bash
-  chmod +x ./services/image_gen/start.sh
-  ./services/image_gen/start.sh
-  ```
-
-### 4. 核心图像创作能力
-1. **划选正文快速配图**：在文档编辑器中划选段落即可通过悬浮菜单选择比例触发出图，或直接在节点内点击 **「✨ AI 润色」** 扩写提示词。
-2. **单图指令编辑**：上游连入任意图片节点即可二创编辑，并支持 `original`（保持参考图比例）。
-3. **多参考图融合**：连入多张上游图片节点，界面自动标注 `<image1>`、`<image2>` 等引用标签（兼容 `"图1"` 指代），支持单张参考图临时排除/恢复。
+### 3. 画布多模态图像创作能力
+1. **自动匹配与手动指定工作流**：无参考图连线时自动选用 `文生图 (T2I)` 默认模板，连入 1 张参考图自动切换 `单图编辑`，连入 ≥2 张参考图自动切换 `多图融合`；也可在节点下拉框手动指定任意工作流。
+2. **1K / 2K 分辨率切换与保持原图比例**：支持一键切换 `1K` / `2K`（自动对齐 16 的整数倍像素）或 `original`（读取首张参考图真实宽高）。
+3. **锁种微调 (`Seed Lock`) 与随机抽卡**：生成满意构图后，点击节点上的 **「🎲 随机 / 🔒 锁种」** 按钮即可锁定当前 `seed_used` 微调提示词。
 
 ---
 
@@ -137,11 +128,8 @@ Story Canvas 内置基于 **Qwen-Image-2.1 / Qwen-Image-2.1-Turbo** 的本地推
 ```bash
 cd /home/guang/story-canvas
 
-# 启动 Wails 桌面开发模式
+# 启动 Wails 桌面开发模式 (确保本机或局域网 ComfyUI 已在 8188 端口运行)
 ./dev.sh
-
-# 如需使用本地生图功能，在另一终端启动生图微服务
-./services/image_gen/start.sh
 ```
 
 ### 2. 仅调试后端 API（无桌面窗口）
@@ -158,18 +146,15 @@ go run -tags desktop .
 wails build
 ```
 
-> 可通过 `SC_DATA_DIR` 与 `SC_IMAGE_CONFIG` 环境变量显式指定数据目录和生图配置文件路径；未指定时程序会自动探测仓库根目录或可执行文件同级目录，摆脱工作目录（CWD）限制。
+> 可通过 `SC_DATA_DIR` 环境变量显式指定数据目录路径；未指定时程序会自动探测仓库根目录或可执行文件同级目录，摆脱工作目录（CWD）限制。
 
 ### 4. 运行自动化测试
 ```bash
-# Go 后端核心单测 (上下文排序与过滤 / 资产落盘与缩略图 / 导入导出 / GC / 配置合并 / 搜索)
-go test -v ./...
-
-# Python 生图服务单测 (Turbo 与 40 步识别 / 1K & 2K 分辨率 / cpu_bfloat16 参考图 mask 保留)
-./services/image_gen/.venv/bin/python -m unittest discover -s services/image_gen -p "test_*.py" -v
+# Go 后端全量单测 (ComfyUI 拓扑穿透与模拟生图 / 上下文排序 / 资产落盘与缩略图 / 导入导出 / GC / 搜索)
+go test -v -count=1 ./...
 
 # 前端 TypeScript 类型检查与生产构建
-cd frontend && bun run build
+cd frontend && npm run build
 ```
 
 ---
@@ -203,7 +188,7 @@ node ./scripts/sc-agent.mjs add-image \
   --title "分镜图 01" \
   --from <上游节点ID> --edge-type reference
 
-# 创建 AI 生图卡片（若带 --from 与 --auto-gen，会先确保连线建立再触发前端自动生图）
+# 创建 AI 生图卡片（若带 --from 与 --auto-gen，会先确保连线建立再触发前端自动调用 ComfyUI 生图）
 node ./scripts/sc-agent.mjs add-ai-image \
   --project "AI生图实验项目" \
   --title "AI 分镜" \
