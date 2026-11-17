@@ -1283,14 +1283,16 @@ a,
   box-shadow: 0 0 0 1px var(--border), 0 2px 4px rgba(0, 0, 0, 0.25) !important;
   border-radius: 50% !important;
   cursor: crosshair !important;
-  pointer-events: all !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
   z-index: 50 !important;
-  transition: transform 0.18s cubic-bezier(0.175, 0.885, 0.32, 1.275),
+  transition: opacity 0.16s ease,
+              transform 0.18s cubic-bezier(0.175, 0.885, 0.32, 1.275),
               box-shadow 0.18s ease,
               background-color 0.18s ease !important;
 }
 
-/* 扩展点击与拖拽连线热区：从原本的 9px 扩大到 32px，再也不用像素级对准微小圆点 */
+/* 扩展点击与拖拽连线热区：继承父级 pointer-events，仅在显现时可交互 */
 .react-flow__handle::after {
   content: '';
   position: absolute;
@@ -1300,8 +1302,20 @@ a,
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  pointer-events: all;
+  pointer-events: inherit;
   cursor: crosshair;
+}
+
+/* 鼠标靠近/悬停节点、靠近端点或正在拖线寻找目标时显现（选中节点本身不主动常驻） */
+.react-flow__node:not(.react-flow__node-group):hover .react-flow__handle,
+.react-flow__node.node-near:not(.react-flow__node-group) .react-flow__handle,
+.react-flow__handle.handle-grow,
+.react-flow__handle.connecting,
+.react-flow__handle.valid,
+.canvas-wrap.connecting-from-source .react-flow__node:not(.react-flow__node-group) .react-flow__handle.target,
+.canvas-wrap.connecting-from-target .react-flow__node:not(.react-flow__node-group) .react-flow__handle.source {
+  opacity: 1 !important;
+  pointer-events: all !important;
 }
 
 /* 基础定位：端点圆心向外凸显，不再被卡在框内 */

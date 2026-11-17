@@ -558,23 +558,66 @@ export default function Canvas() {
   }, [highlightedNodeId, getNode, setCenter, setNodes, setHighlighted])
 
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+    let rafId = 0
+    let lastX = 0
+    let lastY = 0
+
+    const updateProximity = () => {
+      rafId = 0
+      const x = lastX
+      const y = lastY
+      const NODE_PROXIMITY = 44
+      const HANDLE_GROW_DIST = 56
+
+      document.querySelectorAll('.react-flow__node').forEach(el => {
+        const nodeEl = el as HTMLElement
+        if (nodeEl.classList.contains('react-flow__node-group')) {
+          nodeEl.classList.remove('node-near')
+          return
+        }
+        const nr = nodeEl.getBoundingClientRect()
+        const near =
+          x >= nr.left - NODE_PROXIMITY &&
+          x <= nr.right + NODE_PROXIMITY &&
+          y >= nr.top - NODE_PROXIMITY &&
+          y <= nr.bottom + NODE_PROXIMITY
+        nodeEl.classList.toggle('node-near', near)
+      })
+
       document.querySelectorAll('.react-flow__handle').forEach(h => {
         const handle = h as HTMLElement
         const r = handle.getBoundingClientRect()
+        if (r.width === 0 && r.height === 0) {
+          handle.classList.remove('handle-grow')
+          return
+        }
         const dist = Math.hypot(
-          e.clientX - (r.left + r.width / 2),
-          e.clientY - (r.top + r.height / 2),
+          x - (r.left + r.width / 2),
+          y - (r.top + r.height / 2),
         )
-        handle.classList.toggle('handle-grow', dist <= 120)
+        handle.classList.toggle('handle-grow', dist <= HANDLE_GROW_DIST)
       })
     }
+
+    const onMove = (e: MouseEvent) => {
+      lastX = e.clientX
+      lastY = e.clientY
+      if (!rafId) {
+        rafId = requestAnimationFrame(updateProximity)
+      }
+    }
     const onLeave = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+      document.querySelectorAll('.react-flow__node.node-near').forEach(n => n.classList.remove('node-near'))
       document.querySelectorAll('.handle-grow').forEach(h => h.classList.remove('handle-grow'))
     }
     document.addEventListener('mousemove', onMove)
     document.documentElement.addEventListener('mouseleave', onLeave)
     return () => {
+      if (rafId) cancelAnimationFrame(rafId)
       document.removeEventListener('mousemove', onMove)
       document.documentElement.removeEventListener('mouseleave', onLeave)
     }
@@ -1063,11 +1106,21 @@ export default function Canvas() {
     didConnectRef.current = false
     connectingNodeId.current = params?.nodeId || null
     connectingHandleType.current = params?.handleType || null
-   }, [enablePerfMode])
+    const wrap = containerRef.current
+    if (wrap) {
+      wrap.classList.remove('connecting-from-source', 'connecting-from-target')
+      if (params?.handleType === 'target') {
+        wrap.classList.add('connecting-from-target')
+      } else if (params?.handleType === 'source') {
+        wrap.classList.add('connecting-from-source')
+      }
+    }
+  }, [enablePerfMode])
 
   const onConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
     disablePerfMode()
-     if (didConnectRef.current) {
+    containerRef.current?.classList.remove('connecting-from-source', 'connecting-from-target')
+    if (didConnectRef.current) {
       didConnectRef.current = false
       connectingNodeId.current = null
       connectingHandleType.current = null
