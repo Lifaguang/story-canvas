@@ -1,21 +1,43 @@
 import { useState, useCallback, useEffect } from 'react'
 import {
-  Download, Upload, FileText, MessageSquare, Image, AlertTriangle, X,
+  Download, Upload, FileText, MessageSquare, Image, Sparkles, AlertTriangle, X,
 } from 'lucide-react'
 import { useStore } from '../store'
 import { api } from '../api'
 
-// Go 后端 handleExportCanvas 实际输出的格式
-interface CanvasExportPayload {
+// 同时兼容后端平铺格式 (version: 2) 与旧版嵌套格式 (canvas.nodes)
+interface NormalizedExportPayload {
   version: number
   exportedAt: string
-  canvas: {
-    nodes: Array<{ id: string; type: string; title?: string; [key: string]: any }>
-    edges: Array<{ id: string; source: string; target: string; type?: string; note?: string; [key: string]: any }>
-  }
-  content?: {
-    docs?: Record<string, { title?: string; content?: string; html?: string }>
-    conversations?: Record<string, { title?: string; messages?: string; system_prompt?: string; provider_id?: string }>
+  raw: any
+  nodes: Array<{ id: string; type: string; title?: string; [key: string]: any }>
+  edges: Array<{ id: string; source: string; target: string; type?: string; note?: string; [key: string]: any }>
+  assetCount: number
+}
+
+function normalizeExportPayload(parsed: any): NormalizedExportPayload | null {
+  if (!parsed || typeof parsed !== 'object') return null
+  const nodes = Array.isArray(parsed.nodes)
+    ? parsed.nodes
+    : Array.isArray(parsed.canvas?.nodes)
+    ? parsed.canvas.nodes
+    : null
+  if (!nodes) return null
+
+  const edges = Array.isArray(parsed.edges)
+    ? parsed.edges
+    : Array.isArray(parsed.canvas?.edges)
+    ? parsed.canvas.edges
+    : []
+
+  const assetsObj = parsed.assets && typeof parsed.assets === 'object' ? parsed.assets : {}
+  return {
+    version: Number(parsed.version || 2),
+    exportedAt: String(parsed.exported_at || parsed.exportedAt || ''),
+    raw: parsed,
+    nodes,
+    edges,
+    assetCount: Object.keys(assetsObj).length,
   }
 }
 
@@ -27,13 +49,12 @@ interface Props {
 export default function ImportDialog({ isOpen, onClose }: Props) {
   const refresh = useStore((s) => s.refresh)
   const [file, setFile] = useState<File | null>(null)
-  const [payload, setPayload] = useState<CanvasExportPayload | null>(null)
+  const [payload, setPayload] = useState<NormalizedExportPayload | null>(null)
   const [mode, setMode] = useState<'merge' | 'replace' | 'append'>('merge')
   const [importing, setImporting] = useState(false)
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
 
-  // 每次打开弹窗时重置状态，避免上次的 payload 残留导致文件选择器不显示
   useEffect(() => {
     if (isOpen) {
       setFile(null)
@@ -52,13 +73,14 @@ export default function ImportDialog({ isOpen, onClose }: Props) {
     const reader = new FileReader()
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(reader.result as string) as CanvasExportPayload
-        if (!parsed.version || !parsed.canvas?.nodes) {
+        const parsed = JSON.parse(reader.result as string)
+        const normalized = normalizeExportPayload(parsed)
+        if (!normalized) {
           setError('无效的导出文件格式')
           setPayload(null)
           return
         }
-        setPayload(parsed)
+        setPayload(normalized)
       } catch {
         setError('JSON 解析失败，请检查文件')
         setPayload(null)
@@ -74,8 +96,8 @@ export default function ImportDialog({ isOpen, onClose }: Props) {
     setError('')
 
     try {
-      setProgress('正在导入...')
-      await api.importCanvas(payload, mode)
+      setProgress('正在导入节点与资产...')
+      await api.importCanvas(payload.raw, mode)
       refresh()
       onClose()
     } catch (err: any) {
@@ -92,10 +114,11 @@ export default function ImportDialog({ isOpen, onClose }: Props) {
     document: <FileText size={14} />,
     chat: <MessageSquare size={14} />,
     image: <Image size={14} />,
+    ai_image: <Sparkles size={14} />,
   }
 
-  const nodeCount = payload?.canvas?.nodes?.length || 0
-  const edgeCount = payload?.canvas?.edges?.length || 0
+  const nodeCount = payload?.nodes?.length || 0
+  const edgeCount = payload?.edges?.length || 0
 
   return (
     <div
@@ -204,7 +227,7 @@ export default function ImportDialog({ isOpen, onClose }: Props) {
                 导出时间: {payload.exportedAt?.slice(0, 19)}
               </div>
               <div style={{ color: 'var(--text-muted)' }}>
-                节点数: {nodeCount} | 连线数: {edgeCount}
+                节点数: {nodeCount} | 连线数: {edgeCount}{payload.assetCount > 0 ? ` | 图片资产: ${payload.assetCount}` : ''}
               </div>
             </div>
 
@@ -213,11 +236,11 @@ export default function ImportDialog({ isOpen, onClose }: Props) {
                 导入模式
               </div>
               {[
-                { value: 'append', label: '追加模式（ID 加前缀，不会覆盖）' },
-                { value: 'merge', label: '合并模式（冲突时自动重命名）' },
+                { value: 'append', label: '追加模式（保留原有节点并追加导入）' },
+                { value: 'merge', label: '合并模式（同名节点自动加导入标记）' },
                 {
                   value: 'replace',
-                  label: '替换模式',
+                  label: '替换模式（清空当前画布后导入）',
                   warning: true,
                 },
               ].map((opt) => (
@@ -249,7 +272,7 @@ export default function ImportDialog({ isOpen, onClose }: Props) {
               ))}
             </div>
 
-            {payload.canvas.nodes.length > 0 && (
+            {payload.nodes.length > 0 && (
               <div style={{ marginBottom: '20px' }}>
                 <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '8px', color: 'var(--text-muted)' }}>
                   预览
@@ -261,7 +284,7 @@ export default function ImportDialog({ isOpen, onClose }: Props) {
                   borderRadius: '6px',
                   padding: '8px 12px',
                 }}>
-                  {payload.canvas.nodes.slice(0, 5).map((n) => (
+                  {payload.nodes.slice(0, 5).map((n) => (
                     <div
                       key={n.id}
                       style={{
@@ -278,9 +301,9 @@ export default function ImportDialog({ isOpen, onClose }: Props) {
                       </span>
                     </div>
                   ))}
-                  {payload.canvas.nodes.length > 5 && (
+                  {payload.nodes.length > 5 && (
                     <div style={{ fontSize: '12px', color: 'var(--text-muted)', paddingTop: '4px' }}>
-                      ... 还有 {payload.canvas.nodes.length - 5} 个节点
+                      ... 还有 {payload.nodes.length - 5} 个节点
                     </div>
                   )}
                 </div>

@@ -76,8 +76,14 @@ export async function collectExportData(
       } catch {
         // 获取失败时跳过
       }
-    } else if (node.type === 'image') {
+    } else if (node.type === 'image' || node.type === 'ai_image') {
       item.base64 = parsedData.base64 || ''
+      if (parsedData.url) {
+        ;(item as any).url = parsedData.url
+      }
+      if (parsedData.prompt) {
+        ;(item as any).prompt = parsedData.prompt
+      }
     }
 
     result.push(item)

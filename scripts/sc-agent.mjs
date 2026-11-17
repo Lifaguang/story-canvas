@@ -357,12 +357,12 @@ async function main() {
       title,
       prompt,
       aspect_ratio: ratio,
-      autoGen,
+      autoGen: fromId ? false : autoGen,
     }
 
     await req('POST', '/nodes', {
       projectId,
-      highlightNodeId: nodeId,
+      highlightNodeId: fromId && autoGen ? '' : nodeId,
       body: {
         id: nodeId,
         type: 'ai_image',
@@ -380,13 +380,23 @@ async function main() {
     if (fromId) {
       await req('POST', '/edges', {
         projectId,
-        highlightNodeId: nodeId,
+        highlightNodeId: autoGen ? '' : nodeId,
         body: {
           id: `e-${fromId}-${nodeId}-${Date.now()}`,
           source: fromId,
           target: nodeId,
           type: flags['edge-type'] || 'reference',
           note: flags['edge-note'] || 'AI 配图',
+        },
+      })
+    }
+
+    if (fromId && autoGen) {
+      await req('PUT', `/nodes/${encodeURIComponent(nodeId)}`, {
+        projectId,
+        highlightNodeId: nodeId,
+        body: {
+          data: JSON.stringify({ ...nodeData, autoGen: true }),
         },
       })
     }

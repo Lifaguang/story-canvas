@@ -238,20 +238,40 @@ export const api = {
       body: { custom_rule: customRule },
     }),
 
-  getMaxNodes: () => req<{ max_nodes: number }>('/settings/max-nodes'),
+  getMaxNodes: async () => {
+    const res = await req<{ max_upstream_nodes?: number; max_nodes?: number }>('/settings/max-nodes')
+    return {
+      max_upstream_nodes: res.max_upstream_nodes ?? res.max_nodes ?? 30,
+      max_nodes: res.max_nodes ?? res.max_upstream_nodes ?? 30,
+    }
+  },
 
   updateMaxNodes: (maxNodes: number) =>
-    req<{ ok: string; msg: string }>('/settings/max-nodes', {
+    req<{ ok: boolean; max_upstream_nodes: number; max_nodes: number }>('/settings/max-nodes', {
       method: 'PUT',
-      body: { max_nodes: maxNodes },
+      body: { max_upstream_nodes: maxNodes, max_nodes: maxNodes },
     }),
 
-  getImageModel: () => req<{ model_path: string }>('/settings/image-model'),
+  getImageModel: () => req<{ model_path: string; precision_mode?: 'gpu_8bit' | 'cpu_bfloat16' }>('/settings/image-model'),
 
-  updateImageModel: (modelPath: string) =>
-    req<{ ok: boolean; model_path: string }>('/settings/image-model', {
+  updateImageModel: (params: string | { model_path: string; precision_mode?: string }) => {
+    const body = typeof params === 'string' ? { model_path: params } : params
+    return req<{ ok: boolean; model_path: string; precision_mode?: string }>('/settings/image-model', {
       method: 'PUT',
-      body: { model_path: modelPath },
+      body,
+    })
+  },
+
+  uploadBase64Asset: (base64: string, filename = '') =>
+    req<{ id: string; url: string; width?: number; height?: number; size: number }>('/assets/from-base64', {
+      method: 'POST',
+      body: { base64, filename },
+    }),
+
+  rewriteImagePrompt: (prompt: string, mode: 't2i' | 'edit' = 't2i', refCount = 0) =>
+    req<{ prompt: string }>('/ai/rewrite-image-prompt', {
+      method: 'POST',
+      body: { prompt, mode, ref_count: refCount },
     }),
 
   // 画布导入导出
@@ -288,7 +308,15 @@ export const api = {
 
 // 🎨 Qwen-Image-2.1 本地生图/图生图/图像编辑服务客户端
 export const imageGenApi = {
-  health: async (): Promise<{ status: string; model_path?: string; configured_path?: string; gpu?: string }> => {
+  health: async (): Promise<{
+    status: string
+    model_path?: string
+    configured_path?: string
+    precision_mode?: 'gpu_8bit' | 'cpu_bfloat16'
+    is_turbo?: boolean
+    default_steps?: number
+    gpu?: string
+  }> => {
     try {
       const res = await fetch('http://127.0.0.1:8099/health', { method: 'GET' })
       if (!res.ok) throw new Error('Service unavailable')
@@ -301,7 +329,9 @@ export const imageGenApi = {
     status: string
     model_path?: string
     configured_path?: string
-    precision_mode?: string
+    precision_mode?: 'gpu_8bit' | 'cpu_bfloat16'
+    is_turbo?: boolean
+    default_steps?: number
     exists?: boolean
     gpu?: string
     text_encoder_dtype?: string
@@ -318,7 +348,9 @@ export const imageGenApi = {
   updateConfig: async (params: { model_path?: string; precision_mode?: string } | string): Promise<{
     ok: boolean
     model_path?: string
-    precision_mode?: string
+    precision_mode?: 'gpu_8bit' | 'cpu_bfloat16'
+    is_turbo?: boolean
+    default_steps?: number
     message?: string
   }> => {
     const body = typeof params === 'string' ? { model_path: params } : params
@@ -336,6 +368,10 @@ export const imageGenApi = {
   generate: async (params: {
     prompt: string
     aspect_ratio?: string
+    resolution_tier?: '1k' | '2k'
+    num_inference_steps?: number
+    negative_prompt?: string
+    true_cfg_scale?: number
     seed?: number
     images?: string[]
   }): Promise<{
@@ -345,6 +381,9 @@ export const imageGenApi = {
     height: number
     is_edit?: boolean
     ref_images_count?: number
+    is_turbo?: boolean
+    steps_used?: number
+    resolution_tier?: string
   }> => {
     const res = await fetch('http://127.0.0.1:8099/generate', {
       method: 'POST',
@@ -352,6 +391,10 @@ export const imageGenApi = {
       body: JSON.stringify({
         prompt: params.prompt,
         aspect_ratio: params.aspect_ratio || '1:1',
+        resolution_tier: params.resolution_tier || '1k',
+        ...(params.num_inference_steps ? { num_inference_steps: params.num_inference_steps } : {}),
+        ...(params.negative_prompt ? { negative_prompt: params.negative_prompt } : {}),
+        ...(params.true_cfg_scale ? { true_cfg_scale: params.true_cfg_scale } : {}),
         seed: params.seed ?? -1,
         images: params.images || [],
       }),

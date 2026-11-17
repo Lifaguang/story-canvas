@@ -25,6 +25,8 @@ export default function SettingsPanel() {
   const [activeLoadedPath, setActiveLoadedPath] = useState('')
   const [precisionMode, setPrecisionMode] = useState<'gpu_8bit' | 'cpu_bfloat16'>('gpu_8bit')
   const [activeLoadedMode, setActiveLoadedMode] = useState<'gpu_8bit' | 'cpu_bfloat16'>('gpu_8bit')
+  const [imageGenIsTurbo, setImageGenIsTurbo] = useState<boolean | null>(null)
+  const [imageGenDefaultSteps, setImageGenDefaultSteps] = useState<number>(40)
   const [imageGenStatus, setImageGenStatus] = useState<'ready' | 'standby' | 'offline'>('offline')
   const [imageGenGpu, setImageGenGpu] = useState('')
   const [imageGenCandidates, setImageGenCandidates] = useState<string[]>([])
@@ -35,8 +37,11 @@ export default function SettingsPanel() {
     if (settingsOpen) {
       loadProviders()
       loadImageModelConfig()
-      setShowRestartWarning(false) 
-      setLocalMaxUndo(useStore.getState().maxUndoSteps) // 每次打开同步全局撤销设置
+      api.getMaxNodes()
+        .then((res) => setMaxNodes(res.max_upstream_nodes))
+        .catch(() => {})
+      setShowRestartWarning(false)
+      setLocalMaxUndo(useStore.getState().maxUndoSteps)
     }
   }, [settingsOpen])
 
@@ -47,15 +52,24 @@ export default function SettingsPanel() {
   const loadImageModelConfig = async () => {
     setImageModelFeedback(null)
     try {
-      const mainRes = await api.getImageModel().catch(() => ({ model_path: '' }))
+      const mainRes = await api.getImageModel().catch(() => ({ model_path: '', precision_mode: undefined }))
       if (mainRes.model_path) {
         setImageModelPath(mainRes.model_path)
+      }
+      if (mainRes.precision_mode === 'cpu_bfloat16' || mainRes.precision_mode === 'gpu_8bit') {
+        setPrecisionMode(mainRes.precision_mode)
       }
 
       const imgConfig = await imageGenApi.getConfig()
       if (imgConfig.status !== 'offline') {
         setImageGenStatus(imgConfig.status as any)
         setActiveLoadedPath(imgConfig.model_path || '')
+        if (typeof imgConfig.is_turbo === 'boolean') {
+          setImageGenIsTurbo(imgConfig.is_turbo)
+        }
+        if (typeof imgConfig.default_steps === 'number') {
+          setImageGenDefaultSteps(imgConfig.default_steps)
+        }
         if (imgConfig.precision_mode === 'cpu_bfloat16' || imgConfig.precision_mode === 'gpu_8bit') {
           setPrecisionMode(imgConfig.precision_mode)
           setActiveLoadedMode(imgConfig.precision_mode)
@@ -67,9 +81,11 @@ export default function SettingsPanel() {
         if (imgConfig.candidate_paths) setImageGenCandidates(imgConfig.candidate_paths)
       } else {
         setImageGenStatus('offline')
+        setImageGenIsTurbo(null)
       }
     } catch {
       setImageGenStatus('offline')
+      setImageGenIsTurbo(null)
     }
   }
 
@@ -84,10 +100,10 @@ export default function SettingsPanel() {
     setImageModelFeedback(null)
 
     try {
-      // 1. 同步保存到系统配置 SQLite + config.json
-      await api.updateImageModel(trimmed)
+      // 1. 同步保存到系统配置 SQLite + config.json（同时保留 precision_mode，离线也不丢失）
+      await api.updateImageModel({ model_path: trimmed, precision_mode: precisionMode })
 
-      // 2. 若生图服务在线，通知服务加载/重载模型与精度模式
+      // 2. 若生图服务在线，通知服务热加载新模型与精度模式
       if (imageGenStatus !== 'offline') {
         const res = await imageGenApi.updateConfig({
           model_path: trimmed,
@@ -96,6 +112,8 @@ export default function SettingsPanel() {
         if (res.ok) {
           setImageGenStatus('ready')
           setActiveLoadedPath(res.model_path || trimmed)
+          if (typeof res.is_turbo === 'boolean') setImageGenIsTurbo(res.is_turbo)
+          if (typeof res.default_steps === 'number') setImageGenDefaultSteps(res.default_steps)
           if (res.precision_mode === 'cpu_bfloat16' || res.precision_mode === 'gpu_8bit') {
             setPrecisionMode(res.precision_mode)
             setActiveLoadedMode(res.precision_mode)
@@ -108,7 +126,7 @@ export default function SettingsPanel() {
       } else {
         setImageModelFeedback({
           ok: true,
-          msg: '模型路径与模式已保存！启动生图服务 start.sh 时将自动生效。',
+          msg: '模型路径与精度模式已保存！启动生图服务 start.sh 时将自动生效。',
         })
       }
     } catch (err: any) {
@@ -371,6 +389,21 @@ export default function SettingsPanel() {
                     >
                       {activeLoadedMode === 'gpu_8bit' ? '⚡ GPU 8-bit 极速高精度' : '💎 CPU bfloat16 纯血全精度'}
                     </span>
+                    {imageGenIsTurbo !== null && (
+                      <span
+                        style={{
+                          padding: '1px 6px',
+                          borderRadius: '4px',
+                          fontSize: '10px',
+                          fontWeight: 600,
+                          background: imageGenIsTurbo ? 'rgba(200, 155, 94, 0.16)' : 'rgba(168, 85, 247, 0.15)',
+                          color: imageGenIsTurbo ? 'var(--accent)' : '#a855f7',
+                          border: `1px solid ${imageGenIsTurbo ? 'rgba(200, 155, 94, 0.35)' : 'rgba(168, 85, 247, 0.3)'}`,
+                        }}
+                      >
+                        {imageGenIsTurbo ? `🚀 Turbo (${imageGenDefaultSteps}步快画)` : `🎨 标准精绘 (${imageGenDefaultSteps}步)`}
+                      </span>
+                    )}
                   </div>
                 )}
 

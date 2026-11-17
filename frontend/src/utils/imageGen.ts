@@ -90,8 +90,21 @@ export const IMAGE_RATIO_OPTIONS: ImageRatioOption[] = [
   },
 ]
 
+export type ResolutionTier = '1k' | '2k'
+
+export const IMAGE_RATIO_2K_SIZES: Record<string, { width: number; height: number }> = {
+  '1:1': { width: 2048, height: 2048 },
+  '16:9': { width: 2752, height: 1536 },
+  '9:16': { width: 1536, height: 2752 },
+  '4:3': { width: 2400, height: 1792 },
+  '3:4': { width: 1792, height: 2400 },
+  '3:2': { width: 2528, height: 1696 },
+  '2:3': { width: 1696, height: 2528 },
+}
+
 export const DEFAULT_RATIO_KEY = '1:1'
 const STORAGE_KEY = 'story_canvas_ai_image_ratio'
+const TIER_STORAGE_KEY = 'story_canvas_ai_image_tier'
 
 export function getStoredRatio(): string {
   try {
@@ -107,6 +120,28 @@ export function setStoredRatio(ratio: string): void {
   } catch {}
 }
 
+export function getStoredResolutionTier(): ResolutionTier {
+  try {
+    return localStorage.getItem(TIER_STORAGE_KEY) === '2k' ? '2k' : '1k'
+  } catch {
+    return '1k'
+  }
+}
+
+export function setStoredResolutionTier(tier: ResolutionTier): void {
+  try {
+    localStorage.setItem(TIER_STORAGE_KEY, tier)
+  } catch {}
+}
+
 export function getRatioConfig(ratio: string): ImageRatioOption {
   return IMAGE_RATIO_OPTIONS.find((r) => r.key === ratio) || IMAGE_RATIO_OPTIONS[0]
+}
+
+export function getRatioDimensions(ratio: string, tier: ResolutionTier): { width: number; height: number } {
+  if (tier === '2k' && IMAGE_RATIO_2K_SIZES[ratio]) {
+    return IMAGE_RATIO_2K_SIZES[ratio]
+  }
+  const cfg = getRatioConfig(ratio)
+  return { width: cfg.width, height: cfg.height }
 }
