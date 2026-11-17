@@ -209,3 +209,26 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 	http.ServeFile(w, r, assetPath)
 	_ = stat
 }
+
+// BaseDir 返回资产根目录
+func (s *StorageManager) BaseDir() string {
+	return s.baseDir
+}
+
+// DeleteAssetFile 删除指定项目的某个资产文件及其关联缩略图
+func (s *StorageManager) DeleteAssetFile(projectID string, fileName string) {
+	if projectID == "" || fileName == "" {
+		return
+	}
+	cleanProj := filepath.Base(projectID)
+	cleanName := filepath.Base(fileName)
+	assetDir := filepath.Join(s.baseDir, "projects", cleanProj, "assets")
+	assetPath := filepath.Join(assetDir, cleanName)
+	_ = os.Remove(assetPath)
+
+	ext := filepath.Ext(cleanName)
+	base := strings.TrimSuffix(cleanName, ext)
+	for _, thumbName := range []string{base + "_thumb.jpg", base + "_thumb.png", base + "_thumb" + ext} {
+		_ = os.Remove(filepath.Join(assetDir, thumbName))
+	}
+}

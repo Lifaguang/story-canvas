@@ -9,6 +9,7 @@ import (
 	"story-canvas/internal/auth"
 	"story-canvas/internal/database"
 	"story-canvas/internal/handlers"
+	"story-canvas/internal/paths"
 	"story-canvas/internal/storage"
 
 	"github.com/wailsapp/wails/v2"
@@ -18,14 +19,16 @@ import (
 )
 
 func main() {
+	dataDir := paths.DataDir()
+
 	// 1. 初始化 SQLite 存储与系统配置
-	if err := database.InitDatabase("data"); err != nil {
+	if err := database.InitDatabase(dataDir); err != nil {
 		log.Fatalf("[DB] 数据库初始化失败: %v", err)
 	}
 	ai.LoadSystemSettings(database.GlobalDB)
 
 	// 2. 初始化本地独立资产分发器（彻底告别 Base64）
-	storageMgr := storage.NewStorageManager("data")
+	storageMgr := storage.NewStorageManager(dataDir)
 
 	// 3. 构建 API 路由与鉴权拦截器
 	router := handlers.NewRouterHandler(storageMgr)

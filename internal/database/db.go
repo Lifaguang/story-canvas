@@ -206,6 +206,22 @@ func (m *ProjectDBManager) CloseProjectDB(projectID string) {
 	}
 }
 
+// DeleteProjectFiles 关闭项目数据库连接并彻底清理磁盘上的项目库文件与资产目录
+func (m *ProjectDBManager) DeleteProjectFiles(projectID string) error {
+	if projectID == "" {
+		return nil
+	}
+	m.CloseProjectDB(projectID)
+
+	safeID := filepath.Base(projectID)
+	dbBase := filepath.Join(m.baseDir, "projects", safeID+".db")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(dbBase + suffix)
+	}
+	assetRoot := filepath.Join(m.baseDir, "projects", safeID)
+	return os.RemoveAll(assetRoot)
+}
+
 func EnsureProjectExists(projectID string) bool {
 	var exists int
 	err := GlobalDB.QueryRow("SELECT 1 FROM projects WHERE id = ?", projectID).Scan(&exists)

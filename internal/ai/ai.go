@@ -12,12 +12,15 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "golang.org/x/image/bmp"
@@ -25,6 +28,7 @@ import (
 
 	"story-canvas/internal/database"
 	"story-canvas/internal/models"
+	"story-canvas/internal/paths"
 )
 
 var MaxUpstreamNodes = 30
@@ -57,6 +61,15 @@ func LoadSystemSettings(d *sql.DB) {
 
 // CollectContextAndImages 收集上游上下文（二维拓扑排序 + 双轨制过滤 + 视觉分桶）
 func CollectContextAndImages(d *sql.DB, nodeID string, mode string, userMessage string) (string, []LLMMessage) {
+	var keywords []string
+	if mode == "dynamic" {
+		keywords = ExtractKeywordsWithAI(userMessage)
+	}
+	return CollectContextWithKeywords(d, nodeID, mode, keywords)
+}
+
+// CollectContextWithKeywords 使用指定关键词集合收集上游上下文（便于无外部 LLM 依赖的确定性测试）
+func CollectContextWithKeywords(d *sql.DB, nodeID string, mode string, dynamicKeywords []string) (string, []LLMMessage) {
 	edges, _ := database.GetAllEdges(d)
 	nodes, _ := database.GetAllNodes(d)
 	nmap := map[string]models.CanvasNode{}
@@ -98,7 +111,7 @@ func CollectContextAndImages(d *sql.DB, nodeID string, mode string, userMessage 
 		if collected[i].Depth != collected[j].Depth {
 			return collected[i].Depth > collected[j].Depth
 		}
-		return collected[i].Node.Y < collected[i].Node.Y
+		return collected[i].Node.Y < collected[j].Node.Y
 	})
 
 	var xmlBuilder strings.Builder
@@ -106,11 +119,6 @@ func CollectContextAndImages(d *sql.DB, nodeID string, mode string, userMessage 
 
 	var imageMsgs []LLMMessage
 	validTextNodes := 0
-
-	var dynamicKeywords []string
-	if mode == "dynamic" {
-		dynamicKeywords = ExtractKeywordsWithAI(userMessage)
-	}
 
 	for _, cn := range collected {
 		nd := cn.Node
@@ -128,18 +136,24 @@ func CollectContextAndImages(d *sql.DB, nodeID string, mode string, userMessage 
 
 		// 🔍 核心 2：动态知识库检索 (Dynamic 模式)
 		if mode == "dynamic" {
+			lowerSearch := strings.ToLower(searchText)
 			matched := false
 			for _, kw := range dynamicKeywords {
-				kw = strings.TrimSpace(kw)
+				kw = strings.ToLower(strings.TrimSpace(kw))
 				if kw == "" {
 					continue
 				}
-				if strings.Contains(searchText, kw) {
+				if strings.Contains(lowerSearch, kw) {
 					matched = true
 					break
 				}
 			}
-			if !matched && nd.Type != "image" && nd.Type != "ai_image" {
+			// 图片节点在动态模式下：仅保留直接上游 (Depth == 1) 或标题/提示词命中关键词的节点，避免无关参考图挤爆视觉上下文
+			if nd.Type == "image" || nd.Type == "ai_image" {
+				if cn.Depth > 1 && !matched {
+					continue
+				}
+			} else if !matched {
 				continue
 			}
 		}
@@ -242,7 +256,7 @@ func resolveNodeImageDataURI(rawURL string, rawBase64 string) string {
 				projectID := parts[0]
 				fileName := filepath.Base(parts[2])
 				// 防止误读 _thumb 缩略图文件，还原为原图文件名
-				assetPath := filepath.Join("data", "projects", projectID, "assets", fileName)
+				assetPath := filepath.Join(paths.DataDir(), "projects", projectID, "assets", fileName)
 				if data, err := os.ReadFile(assetPath); err == nil && len(data) > 0 {
 					imgBytes = data
 				}
@@ -284,8 +298,57 @@ func resolveNodeImageDataURI(rawURL string, rawBase64 string) string {
 
 // ── 智能关键词提取 ──
 
+var (
+	localProvCooldownMu sync.Mutex
+	localProvCooldown   = map[string]time.Time{}
+)
+
+func isLocalEndpointReachable(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Host
+	if !strings.Contains(host, ":") {
+		if u.Scheme == "https" {
+			host += ":443"
+		} else {
+			host += ":80"
+		}
+	}
+
+	localProvCooldownMu.Lock()
+	until, cooling := localProvCooldown[host]
+	localProvCooldownMu.Unlock()
+	if cooling && time.Now().Before(until) {
+		return false
+	}
+
+	conn, err := net.DialTimeout("tcp", host, 250*time.Millisecond)
+	if err != nil {
+		localProvCooldownMu.Lock()
+		localProvCooldown[host] = time.Now().Add(30 * time.Second)
+		localProvCooldownMu.Unlock()
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func markLocalEndpointFailed(baseURL string) {
+	if u, err := url.Parse(strings.TrimSpace(baseURL)); err == nil && u.Host != "" {
+		host := u.Host
+		if !strings.Contains(host, ":") {
+			host += ":80"
+		}
+		localProvCooldownMu.Lock()
+		localProvCooldown[host] = time.Now().Add(30 * time.Second)
+		localProvCooldownMu.Unlock()
+	}
+}
+
 func ExtractKeywordsWithAI(message string) []string {
-	if len([]rune(message)) <= 2 {
+	if len([]rune(message)) <= 2 || database.GlobalDB == nil {
 		return strings.Fields(message)
 	}
 
@@ -313,8 +376,8 @@ func ExtractKeywordsWithAI(message string) []string {
 	var cloudProv *models.APIProvider
 
 	for i := range providers {
-		url := strings.ToLower(providers[i].BaseURL)
-		if strings.Contains(url, "localhost") || strings.Contains(url, "127.0.0.1") || strings.Contains(url, "0.0.0.0") {
+		rawURL := strings.ToLower(providers[i].BaseURL)
+		if strings.Contains(rawURL, "localhost") || strings.Contains(rawURL, "127.0.0.1") || strings.Contains(rawURL, "0.0.0.0") {
 			localProv = &providers[i]
 		} else if cloudProv == nil {
 			cloudProv = &providers[i]
@@ -323,8 +386,8 @@ func ExtractKeywordsWithAI(message string) []string {
 
 	defProv, _ := database.GetDefaultProvider()
 	if defProv != nil {
-		url := strings.ToLower(defProv.BaseURL)
-		if !strings.Contains(url, "localhost") && !strings.Contains(url, "127.0.0.1") && !strings.Contains(url, "0.0.0.0") {
+		rawURL := strings.ToLower(defProv.BaseURL)
+		if !strings.Contains(rawURL, "localhost") && !strings.Contains(rawURL, "127.0.0.1") && !strings.Contains(rawURL, "0.0.0.0") {
 			cloudProv = defProv
 		}
 	}
@@ -332,13 +395,15 @@ func ExtractKeywordsWithAI(message string) []string {
 	prompt := "请提取以下句子中的核心名词和机制动词（如人名、设定、动作等），用于知识库搜索。只需返回一个纯净的 JSON 字符串数组，绝对不要任何多余的解释，不要包含语气词。例如：[\"主角\", \"闪避\"]。\n句子：" + message
 	msgs := []LLMMessage{{Role: "user", Content: prompt}}
 
-	if localProv != nil && localProv.Model != "" {
+	if localProv != nil && localProv.Model != "" && isLocalEndpointReachable(localProv.BaseURL) {
 		res, err := CallLLMFastFail(localProv, msgs)
 		if err == nil {
 			keywords := parseJSONArray(res)
 			if len(keywords) > 0 {
 				return keywords
 			}
+		} else {
+			markLocalEndpointFailed(localProv.BaseURL)
 		}
 	}
 
@@ -640,3 +705,73 @@ func ExtractRolesAndScenes(content string, customRule string, prov *models.APIPr
 
 	return &resp, nil
 }
+
+// StripThinkTags 剥离模型输出中的 <think>...</think> 推理块
+func StripThinkTags(raw string) string {
+	s := raw
+	for {
+		tStart := strings.Index(s, "<think>")
+		if tStart == -1 {
+			break
+		}
+		tEnd := strings.Index(s[tStart:], "</think>")
+		if tEnd >= 0 {
+			s = s[:tStart] + s[tStart+tEnd+len("</think>"):]
+		} else {
+			s = s[:tStart]
+			break
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+// RewriteImagePrompt 参考 Qwen-Image-2.1 官方 PE 规范，将简短创作描述或小说片段扩写为高细节生图/编辑指令
+func RewriteImagePrompt(prompt string, mode string, refCount int, prov *models.APIProvider) (string, error) {
+	if strings.TrimSpace(prompt) == "" {
+		return "", fmt.Errorf("提示词不能为空")
+	}
+	if prov == nil || prov.Model == "" {
+		return "", fmt.Errorf("未配置可用的 AI 模型")
+	}
+
+	var sysPrompt string
+	if refCount > 0 || mode == "edit" {
+		refRule := "当前为单图编辑模式（1张参考图），请用自然的语言指代原图（如“画面中”、“图中角色”），明确指出需要改变的属性与风格，并声明保持未修改主体的身份与核心结构一致。"
+		if refCount > 1 {
+			refRule = fmt.Sprintf("当前为多图融合模式（共 %d 张参考图），必须严格使用 <image1>、<image2> ... 等标签指代各参考图（例如：将 <image1> 中的人物置于 <image2> 的场景中），禁止使用“图1”“第一张图”等口语替代。", refCount)
+		}
+		sysPrompt = "你是一个专业的 AI 图像编辑指令优化专家（面向 Qwen-Image-2.1 模型）。\n" +
+			"任务：将用户的简短或口语化图像编辑要求，改写为精准、可直接执行的图像编辑指令。\n" +
+			"核心要求：\n" +
+			"1. " + refRule + "\n" +
+			"2. 使用与用户输入相同的语言（中文输入则输出中文，英文输入则输出英文），需要绘制进画面的文字用双引号标注。\n" +
+			"3. 明确指出改变什么（光影、环境、服饰、画风、构图变化等），同时守住不该变化的主体特征，不要杜撰未要求的新主体。\n" +
+			"4. 仅输出改写后的单段最终提示词正文，不要包含任何解释、前缀、Markdown 代码块或尺寸比例参数。"
+	} else {
+		sysPrompt = "你是一个专业的 AI 绘画视觉描述专家（面向 Qwen-Image-2.1 模型）。\n" +
+			"任务：将用户的简短创意、小说片段或关键词，扩写为一段仿佛正在观察成品画面的高密度视觉描述。\n" +
+			"核心要求：\n" +
+			"1. 开篇点明媒介与整体风格（如电影感写实摄影、水墨国风插画、赛博朋克概念原画、日系厚涂等）、主体与环境基调。\n" +
+			"2. 具体描绘主体外貌/动作神态、材质纹理、光影方向与色温、景深与镜头角度（如特写/仰拍/广角）、前景/中景/远景空间层次。\n" +
+			"3. 保留原文中的全部专有名词、人物特征与明确要求的画面文字（用双引号保留原文字符）。\n" +
+			"4. 不要写入宽高比、像素尺寸或“4K/高清/无噪点”等指令性废话；使用与用户输入一致的语言。\n" +
+			"5. 仅输出改写后的单段最终描述正文，不要任何额外解释、前缀或 Markdown 标记。"
+	}
+
+	messages := []LLMMessage{
+		{Role: "system", Content: sysPrompt},
+		{Role: "user", Content: strings.TrimSpace(prompt)},
+	}
+
+	raw, err := CallLLM(prov, messages)
+	if err != nil {
+		return "", err
+	}
+	cleaned := StripThinkTags(raw)
+	cleaned = strings.Trim(cleaned, " \t\r\n`")
+	if cleaned == "" {
+		return "", fmt.Errorf("模型返回空内容")
+	}
+	return cleaned, nil
+}
+
