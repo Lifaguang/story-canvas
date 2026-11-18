@@ -532,3 +532,73 @@ func TestComfyClientEndToEndMockServer(t *testing.T) {
 		t.Fatalf("unexpected output image: file=%q len=%d", outFile, len(outBytes))
 	}
 }
+
+func TestRejectUploadedImagesWithoutLoadImageAndQwenEditPreset(t *testing.T) {
+	presets := BuiltinWorkflowPresets()
+	var t2iPreset, editPreset *struct {
+		json    string
+		mapping any
+	}
+	for _, p := range presets {
+		if p.ID == "preset-qwen21-pe-gguf" {
+			t2iPreset = &struct {
+				json    string
+				mapping any
+			}{p.WorkflowJSON, p.Mapping}
+			if _, _, err := BuildExecutablePrompt(p.WorkflowJSON, p.Mapping, ExecParams{
+				Prompt:         "使用image1生成",
+				UploadedImages: []string{"uploaded_ref.png"},
+				Seed:           42,
+			}); err == nil {
+				t.Fatalf("expected error when passing reference images to a pure T2I workflow with 0 LoadImage slots")
+			}
+		}
+		if p.ID == "preset-qwen21-pe-edit" {
+			editPreset = &struct {
+				json    string
+				mapping any
+			}{p.WorkflowJSON, p.Mapping}
+			if len(p.Mapping.Images) != 2 {
+				t.Fatalf("expected 2 LoadImage slots on preset-qwen21-pe-edit, got %d", len(p.Mapping.Images))
+			}
+			// 1 张参考图：自动注入 257，自动剥离空闲 258
+			g1, _, err := BuildExecutablePrompt(p.WorkflowJSON, p.Mapping, ExecParams{
+				Category:       p.Category,
+				Prompt:         "将 <image1> 人物置于竹林黄昏",
+				UploadedImages: []string{"ref_one.png"},
+				Seed:           100,
+			})
+			if err != nil {
+				t.Fatalf("preset-qwen21-pe-edit 1-img failed: %v", err)
+			}
+			n257 := g1["257"].(map[string]any)["inputs"].(map[string]any)
+			if n257["image"] != "ref_one.png" {
+				t.Fatalf("expected 257.image='ref_one.png', got %v", n257["image"])
+			}
+			if _, exists258 := g1["258"]; exists258 {
+				t.Fatalf("expected unused LoadImage 258 detached when only 1 ref image supplied")
+			}
+			n213 := g1["213"].(map[string]any)["inputs"].(map[string]any)
+			if _, hasImg2 := n213["Image 2"]; hasImg2 {
+				t.Fatalf("expected Image 2 link detached on 213")
+			}
+			// 2 张参考图：同时保留 257 与 258
+			g2, _, err := BuildExecutablePrompt(p.WorkflowJSON, p.Mapping, ExecParams{
+				Category:       p.Category,
+				Prompt:         "融合 <image1> 与 <image2>",
+				UploadedImages: []string{"ref_a.png", "ref_b.png"},
+				Seed:           101,
+			})
+			if err != nil {
+				t.Fatalf("preset-qwen21-pe-edit 2-img failed: %v", err)
+			}
+			n258 := g2["258"].(map[string]any)["inputs"].(map[string]any)
+			if n258["image"] != "ref_b.png" {
+				t.Fatalf("expected 258.image='ref_b.png', got %v", n258["image"])
+			}
+		}
+	}
+	if t2iPreset == nil || editPreset == nil {
+		t.Fatalf("missing preset-qwen21-pe-gguf or preset-qwen21-pe-edit")
+	}
+}

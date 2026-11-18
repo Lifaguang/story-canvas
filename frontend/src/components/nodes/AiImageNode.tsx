@@ -311,6 +311,52 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
     )
   }
 
+  const renderMissingRefSlotWarning = () => {
+    if (activeRefImages.length === 0 || !workflowCaps.workflow) return null
+    if ((workflowCaps.workflow.mapping?.images?.length || 0) > 0) return null
+    return (
+      <div
+        style={{
+          padding: '4px 6px',
+          borderRadius: '4px',
+          background: 'rgba(245, 158, 11, 0.14)',
+          border: '1px solid rgba(245, 158, 11, 0.45)',
+          color: '#fbbf24',
+          fontSize: '9.5px',
+          lineHeight: 1.35,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '6px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <span>
+          ⚠️ 「{workflowCaps.workflow.name}」为纯文生图模板（无 LoadImage 槽），请改选带参考图槽位的编辑工作流
+        </span>
+        {workflowId !== 'auto' && (
+          <button
+            type="button"
+            className="nodrag nopan"
+            onClick={() => handleWorkflowIdChange('auto')}
+            style={{
+              background: 'rgba(245, 158, 11, 0.2)',
+              border: '1px solid rgba(245, 158, 11, 0.5)',
+              borderRadius: '3px',
+              color: '#fde68a',
+              fontSize: '9.5px',
+              padding: '1px 6px',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            切回 ⚡自动匹配
+          </button>
+        )}
+      </div>
+    )
+  }
+
   const handleWorkflowIdChange = useCallback(
     (nextId: string) => {
       if (nextId !== workflowId) {
@@ -921,6 +967,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 }}
               />
 
+              {renderMissingRefSlotWarning()}
               {renderPinnedParams(true)}
 
               <PromptControls
@@ -1275,6 +1322,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               }}
             />
 
+            {renderMissingRefSlotWarning()}
             {renderPinnedParams(false)}
 
             <PromptControls

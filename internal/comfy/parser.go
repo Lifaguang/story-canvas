@@ -768,6 +768,10 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		setFieldWithLinkPenetration(graph, mapping.Seed, seedUsed, []string{"seed", "noise_seed", "Seed", "value", "int"}, false)
 	}
 
+	if len(params.UploadedImages) > 0 && len(mapping.Images) == 0 {
+		return nil, 0, fmt.Errorf("当前选中的工作流没有配置 LoadImage 参考图槽位（属于纯文生图模板），无法传入画布已连接的 %d 张参考图；请将工作流切换为「⚡ 自动匹配」或选用包含 LoadImage 节点的「单图编辑 / 多图融合」工作流", len(params.UploadedImages))
+	}
+
 	for i, imgName := range params.UploadedImages {
 		if i < len(mapping.Images) && strings.TrimSpace(imgName) != "" {
 			ref := mapping.Images[i]

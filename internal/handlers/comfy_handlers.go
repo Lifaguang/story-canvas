@@ -49,20 +49,21 @@ func ensureDefaultComfyWorkflows() {
 		seedBuiltinWorkflows()
 		return
 	}
-	var qwenCount int
-	_ = database.GlobalDB.QueryRow("SELECT COUNT(*) FROM comfy_workflows WHERE id = 'preset-qwen21-pe-gguf'").Scan(&qwenCount)
-	if qwenCount == 0 {
-		presets := comfy.BuiltinWorkflowPresets()
-		now := time.Now().Format("2006-01-02 15:04:05")
-		for _, wf := range presets {
-			if wf.ID == "preset-qwen21-pe-gguf" {
-				mappingBytes, _ := json.Marshal(wf.Mapping)
-				_, _ = database.ExecWrite(database.GlobalDB,
-					`INSERT OR IGNORE INTO comfy_workflows (id, name, category, description, workflow_json, mapping_json, is_default, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-					wf.ID, wf.Name, wf.Category, wf.Description, wf.WorkflowJSON, string(mappingBytes), now, now,
-				)
-			}
+	presets := comfy.BuiltinWorkflowPresets()
+	now := time.Now().Format("2006-01-02 15:04:05")
+	for _, wf := range presets {
+		if wf.ID != "preset-qwen21-pe-gguf" && wf.ID != "preset-qwen21-pe-edit" {
+			continue
+		}
+		var exists int
+		_ = database.GlobalDB.QueryRow("SELECT COUNT(*) FROM comfy_workflows WHERE id = ?", wf.ID).Scan(&exists)
+		if exists == 0 {
+			mappingBytes, _ := json.Marshal(wf.Mapping)
+			_, _ = database.ExecWrite(database.GlobalDB,
+				`INSERT OR IGNORE INTO comfy_workflows (id, name, category, description, workflow_json, mapping_json, is_default, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+				wf.ID, wf.Name, wf.Category, wf.Description, wf.WorkflowJSON, string(mappingBytes), now, now,
+			)
 		}
 	}
 }
@@ -163,16 +164,21 @@ func selectComfyWorkflowForTask(requestedID string, refImageCount int) (*models.
 			return &workflows[i], nil
 		}
 	}
-	// 2. 用户自定义的全能/通用默认模板 (自动适应无图/单图/多图)
+	// 2. 用户自定义的全能/通用默认模板 (当需要参考图时，要求模板自身至少含 1 个 LoadImage 槽位)
 	for i := range workflows {
 		if !isBuiltinPresetID(workflows[i].ID) && workflows[i].Category == "universal" && workflows[i].IsDefault {
-			return &workflows[i], nil
+			if refImageCount == 0 || len(workflows[i].Mapping.Images) > 0 {
+				return &workflows[i], nil
+			}
 		}
 	}
 	// 3. 精确分类默认模板 (含内置预设) 或全能默认模板
 	for _, cat := range preferredCategories {
 		for i := range workflows {
 			if workflows[i].Category == cat && workflows[i].IsDefault {
+				if cat == "universal" && refImageCount > 0 && len(workflows[i].Mapping.Images) == 0 {
+					continue
+				}
 				return &workflows[i], nil
 			}
 		}

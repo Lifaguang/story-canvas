@@ -56,15 +56,24 @@ export function resolveActiveWorkflow(
   )
   if (userExactDef) return userExactDef
 
-  // 2. 用户自定义全能通用默认模板
+  // 2. 用户自定义全能通用默认模板（有参考图时要求至少含 1 个 LoadImage 槽位）
   const userUniDef = workflows.find(
-    (w) => !isBuiltinPresetId(w.id) && w.category === 'universal' && w.is_default,
+    (w) =>
+      !isBuiltinPresetId(w.id) &&
+      w.category === 'universal' &&
+      w.is_default &&
+      (refImageCount === 0 || (w.mapping?.images?.length || 0) > 0),
   )
   if (userUniDef) return userUniDef
 
-  // 3. 精确分类默认模板（含内置）或 universal 默认模板
+  // 3. 精确分类默认模板（含内置）或可用 universal 默认模板
   for (const cat of preferredCategories) {
-    const def = workflows.find((w) => w.category === cat && w.is_default)
+    const def = workflows.find(
+      (w) =>
+        w.category === cat &&
+        w.is_default &&
+        !(cat === 'universal' && refImageCount > 0 && (w.mapping?.images?.length || 0) === 0),
+    )
     if (def) return def
   }
 

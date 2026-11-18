@@ -121,10 +121,10 @@ export default function ComfySettingsSection() {
     if (!wf) {
       setEditingWf({
         name: '新建 ComfyUI 工作流',
-        category: 'universal',
+        category: 't2i',
         is_default: false,
         workflow_json: '',
-        mapping: { detach_unused_images: true },
+        mapping: {},
       })
       setParsedNodes([])
       setShowRawJson(true)
@@ -735,10 +735,12 @@ export default function ComfySettingsSection() {
                 minWidth: 0,
               }}
             >
-              <option value="universal">全能通用 (一套工作流自动识别 0/1/多图)</option>
               <option value="t2i">文生图 (无参考图时自动匹配)</option>
               <option value="edit">单图参考/编辑 (1张参考图时匹配)</option>
               <option value="multi">多图融合 (≥2张参考图时匹配)</option>
+              {editingWf.category === 'universal' && (
+                <option value="universal">全能通用 (旧版配置 · 建议按是否有 LoadImage 分开)</option>
+              )}
             </select>
             <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', color: 'var(--text)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
               <input
@@ -750,39 +752,109 @@ export default function ComfySettingsSection() {
             </label>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '11.5px',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-              }}
-              title="启用后，当画布实际传入的参考图数量少于 LoadImage 节点数时，自动断开空闲参考图连线，实现一套工作流通吃无图/单图/多图"
-            >
-              <input
-                type="checkbox"
-                checked={Boolean(editingWf.mapping.detach_unused_images) || editingWf.category === 'universal'}
-                disabled={editingWf.category === 'universal'}
-                onChange={(e) =>
-                  setEditingWf({
-                    ...editingWf,
-                    mapping: { ...editingWf.mapping, detach_unused_images: e.target.checked },
-                  })
-                }
-              />
-              <span>空闲 LoadImage 自动断线退化（单工作流适配 0 / 1 / 多图）</span>
-            </label>
+          {(() => {
+            const hasImageSlots = (editingWf.mapping.images?.length || 0) > 0
+            const peEditNode = parsedNodes.find(
+              (n) =>
+                n.class_type === 'QwenImage21PromptEnhancer' &&
+                String(n.fields.find((f) => f.name === 'Task')?.value || '')
+                  .toLowerCase()
+                  .includes('edit'),
+            )
+            const needsLoadImageWarning =
+              parsedNodes.length > 0 &&
+              !hasImageSlots &&
+              (editingWf.category !== 't2i' || Boolean(peEditNode))
 
-            {(editingWf.mapping.exposed_params?.length || 0) > 0 && (
-              <span style={{ fontSize: '11px', color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                <Pin size={11} />
-                已固定 {editingWf.mapping.exposed_params!.length} 个参数直接显示在画布卡片
-              </span>
-            )}
-          </div>
+            return (
+              <>
+                {needsLoadImageWarning && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: '5px',
+                      background: 'rgba(245, 158, 11, 0.12)',
+                      border: '1px solid rgba(245, 158, 11, 0.45)',
+                      color: '#fbbf24',
+                      fontSize: '11.5px',
+                      lineHeight: 1.45,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span>
+                      ⚠️ 当前工作流 JSON 中不包含任何 <code style={{ fontFamily: 'var(--font-mono)' }}>LoadImage</code> 节点（未连线 <code style={{ fontFamily: 'var(--font-mono)' }}>Image 1</code>），它是纯文生图结构——画布连接的参考图无法传入 ComfyUI
+                      {peEditNode ? '，且当前 Task 处于 Image Edit 模式会触发缺少输入图片报错' : ''}。建议文生图与图片编辑分开配置，或点击恢复为文生图模式。
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      onClick={() => {
+                        if (peEditNode) {
+                          handleUpdateWorkflowNodeValue(peEditNode.id, 'Task', 'Auto (by images)')
+                        }
+                        setEditingWf((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                category: 't2i',
+                                mapping: { ...prev.mapping, detach_unused_images: false },
+                              }
+                            : null,
+                        )
+                      }}
+                      style={{ flexShrink: 0, fontSize: '11px', padding: '3px 8px' }}
+                    >
+                      修正为纯文生图 (T2I)
+                    </button>
+                  </div>
+                )}
+
+                {(hasImageSlots || (editingWf.mapping.exposed_params?.length || 0) > 0) && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                    {hasImageSlots ? (
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          fontSize: '11.5px',
+                          color: 'var(--text-muted)',
+                          cursor: 'pointer',
+                        }}
+                        title="启用后，当画布传入的参考图数量少于 LoadImage 槽位数（例如 2 图编辑模板仅传入 1 张图）时，自动断开空闲 LoadImage 及其前置连线"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(editingWf.mapping.detach_unused_images) || editingWf.category === 'universal'}
+                          disabled={editingWf.category === 'universal'}
+                          onChange={(e) =>
+                            setEditingWf({
+                              ...editingWf,
+                              mapping: { ...editingWf.mapping, detach_unused_images: e.target.checked },
+                            })
+                          }
+                        />
+                        <span>允许少图运行（空闲 LoadImage 自动断线退化）</span>
+                      </label>
+                    ) : (
+                      <span />
+                    )}
+
+                    {(editingWf.mapping.exposed_params?.length || 0) > 0 && (
+                      <span style={{ fontSize: '11px', color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <Pin size={11} />
+                        已固定 {editingWf.mapping.exposed_params!.length} 个参数直接显示在画布卡片
+                      </span>
+                    )}
+                  </div>
+                )}
+              </>
+            )
+          })()}
 
           {/* 展开/收起原始 JSON 输入框 */}
           <div style={{ minWidth: 0 }}>
