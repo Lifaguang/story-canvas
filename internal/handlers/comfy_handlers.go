@@ -64,6 +64,16 @@ func ensureDefaultComfyWorkflows() {
 				 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
 				wf.ID, wf.Name, wf.Category, wf.Description, wf.WorkflowJSON, string(mappingBytes), now, now,
 			)
+		} else if wf.ID == "preset-qwen21-pe-edit" {
+			var curDesc string
+			_ = database.GlobalDB.QueryRow("SELECT description FROM comfy_workflows WHERE id = ?", wf.ID).Scan(&curDesc)
+			if strings.Contains(curDesc, "内置 2 路 LoadImage") {
+				mappingBytes, _ := json.Marshal(wf.Mapping)
+				_, _ = database.ExecWrite(database.GlobalDB,
+					`UPDATE comfy_workflows SET description = ?, workflow_json = ?, mapping_json = ?, updated_at = ? WHERE id = ?`,
+					wf.Description, wf.WorkflowJSON, string(mappingBytes), now, wf.ID,
+				)
+			}
 		}
 	}
 }
@@ -168,6 +178,19 @@ func selectComfyWorkflowForTask(requestedID string, refImageCount int) (*models.
 	for i := range workflows {
 		if !isBuiltinPresetID(workflows[i].ID) && workflows[i].Category == "universal" && workflows[i].IsDefault {
 			if refImageCount == 0 || len(workflows[i].Mapping.Images) > 0 {
+				return &workflows[i], nil
+			}
+		}
+	}
+	// 2.5 当画布连接 >= 3 张参考图且无自定义 multi 默认模板时，优先选用能完整容纳所有参考图槽位的工作流（如 10 槽 Qwen 编辑模板），避免被 2 槽预设截断
+	if refImageCount >= 3 {
+		for i := range workflows {
+			if workflows[i].IsDefault && len(workflows[i].Mapping.Images) >= refImageCount {
+				return &workflows[i], nil
+			}
+		}
+		for i := range workflows {
+			if len(workflows[i].Mapping.Images) >= refImageCount {
 				return &workflows[i], nil
 			}
 		}

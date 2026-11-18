@@ -177,7 +177,7 @@ func BuiltinWorkflowPresets() []models.ComfyWorkflow {
 			ID:          "preset-qwen21-pe-edit",
 			Name:        "Qwen-Image-2.1 + PE 参考图编辑 / 融合 (GGUF)",
 			Category:    "edit",
-			Description: "与文生图分开的独立编辑工作流：内置 2 路 LoadImage 连线至 Image 1/2 与 image_1/2（单图自动断开第 2 路，多图同时注入）",
+			Description: "与文生图分开的独立多模态编辑工作流：内置 10 路 LoadImage 连线至 Image 1~10 与 image_1~10（自动适配 1~10 张参考图，空闲槽位自动断线跳过）",
 			IsDefault:   false,
 			WorkflowJSON: `{
   "107": {
@@ -263,6 +263,14 @@ func BuiltinWorkflowPresets() []models.ComfyWorkflow {
     "inputs": {
       "Image 1": ["257", 0],
       "Image 2": ["258", 0],
+      "Image 3": ["259", 0],
+      "Image 4": ["260", 0],
+      "Image 5": ["261", 0],
+      "Image 6": ["262", 0],
+      "Image 7": ["263", 0],
+      "Image 8": ["264", 0],
+      "Image 9": ["265", 0],
+      "Image 10": ["266", 0],
       "Prompt": ["107", 0],
       "Task": "Auto (by images)",
       "Seed": -1,
@@ -315,7 +323,15 @@ func BuiltinWorkflowPresets() []models.ComfyWorkflow {
       "clip": ["167", 0],
       "vae": ["168", 0],
       "image_1": ["257", 0],
-      "image_2": ["258", 0]
+      "image_2": ["258", 0],
+      "image_3": ["259", 0],
+      "image_4": ["260", 0],
+      "image_5": ["261", 0],
+      "image_6": ["262", 0],
+      "image_7": ["263", 0],
+      "image_8": ["264", 0],
+      "image_9": ["265", 0],
+      "image_10": ["266", 0]
     },
     "class_type": "QwenImage21TextEncodeList",
     "_meta": {
@@ -332,26 +348,16 @@ func BuiltinWorkflowPresets() []models.ComfyWorkflow {
       "title": "Show Text 🐍"
     }
   },
-  "257": {
-    "inputs": {
-      "image": "ref1.png",
-      "upload": "image"
-    },
-    "class_type": "LoadImage",
-    "_meta": {
-      "title": "SC_IMAGE_1"
-    }
-  },
-  "258": {
-    "inputs": {
-      "image": "ref2.png",
-      "upload": "image"
-    },
-    "class_type": "LoadImage",
-    "_meta": {
-      "title": "SC_IMAGE_2"
-    }
-  }
+  "257": { "inputs": { "image": "ref1.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_1" } },
+  "258": { "inputs": { "image": "ref2.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_2" } },
+  "259": { "inputs": { "image": "ref3.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_3" } },
+  "260": { "inputs": { "image": "ref4.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_4" } },
+  "261": { "inputs": { "image": "ref5.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_5" } },
+  "262": { "inputs": { "image": "ref6.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_6" } },
+  "263": { "inputs": { "image": "ref7.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_7" } },
+  "264": { "inputs": { "image": "ref8.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_8" } },
+  "265": { "inputs": { "image": "ref9.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_9" } },
+  "266": { "inputs": { "image": "ref10.png", "upload": "image" }, "class_type": "LoadImage", "_meta": { "title": "SC_IMAGE_10" } }
 }`,
 			Mapping: models.ComfyWorkflowMapping{
 				Prompt:             &models.ComfyFieldRef{NodeID: "107", Field: "text"},
@@ -364,6 +370,14 @@ func BuiltinWorkflowPresets() []models.ComfyWorkflow {
 				Images: []models.ComfyFieldRef{
 					{NodeID: "257", Field: "image"},
 					{NodeID: "258", Field: "image"},
+					{NodeID: "259", Field: "image"},
+					{NodeID: "260", Field: "image"},
+					{NodeID: "261", Field: "image"},
+					{NodeID: "262", Field: "image"},
+					{NodeID: "263", Field: "image"},
+					{NodeID: "264", Field: "image"},
+					{NodeID: "265", Field: "image"},
+					{NodeID: "266", Field: "image"},
 				},
 				DetachUnusedImages: true,
 				OutputNodeID:       "140",

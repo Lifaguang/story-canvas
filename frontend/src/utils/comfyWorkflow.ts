@@ -66,6 +66,16 @@ export function resolveActiveWorkflow(
   )
   if (userUniDef) return userUniDef
 
+  // 2.5 若连接了 >= 3 张参考图且无自定义 multi 默认模板，优先选用槽位数量足够承载全部参考图的模板（如 10 槽编辑模板）
+  if (refImageCount >= 3) {
+    const defWithSlots = workflows.find(
+      (w) => w.is_default && (w.mapping?.images?.length || 0) >= refImageCount,
+    )
+    if (defWithSlots) return defWithSlots
+    const anyWithSlots = workflows.find((w) => (w.mapping?.images?.length || 0) >= refImageCount)
+    if (anyWithSlots) return anyWithSlots
+  }
+
   // 3. 精确分类默认模板（含内置）或可用 universal 默认模板
   for (const cat of preferredCategories) {
     const def = workflows.find(
