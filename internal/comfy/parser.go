@@ -25,6 +25,8 @@ type ExecParams struct {
 	NegativePrompt string
 	Width          int
 	Height         int
+	AspectRatio    string // "1:1", "16:9", "auto", etc.
+	SizeTier       string // "1k" | "2k" | "original"
 	Steps          int
 	CFG            float64
 	Seed           int64
@@ -174,9 +176,11 @@ func ParseAndAnalyzeWorkflow(rawJSON string) (*ParsedWorkflowSummary, error) {
 	}, nil
 }
 
-var textFieldCandidates = []string{"text", "prompt", "positive", "clip_l", "t5xxl", "string", "value"}
+var textFieldCandidates = []string{"text", "prompt", "Prompt", "positive", "clip_l", "t5xxl", "string", "value"}
+var positiveLinkCandidates = []string{"Prompt", "prompt", "prompts", "text", "positive", "conditioning", "string", "value"}
+var negativeFieldCandidates = []string{"negative_prompt", "negative", "neg_prompt"}
 
-func pickStringField(rn rawComfyNode) string {
+func pickPositiveStringField(rn rawComfyNode) string {
 	for _, cand := range textFieldCandidates {
 		if v, ok := rn.Inputs[cand]; ok {
 			if _, isStr := v.(string); isStr {
@@ -184,34 +188,119 @@ func pickStringField(rn rawComfyNode) string {
 			}
 		}
 	}
-	for k, v := range rn.Inputs {
-		if _, isStr := v.(string); isStr {
+	// 兜底查找非负向且非 ShowText 缓存槽位 (text_0) 的字符串字段
+	keys := make([]string, 0, len(rn.Inputs))
+	for k := range rn.Inputs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		lowerK := strings.ToLower(k)
+		if strings.Contains(lowerK, "neg") || lowerK == "text_0" {
+			continue
+		}
+		if _, isStr := rn.Inputs[k].(string); isStr {
 			return k
 		}
 	}
 	return ""
 }
 
-// traceTextOrigin 顺着连线向上游穿透查找实际承载字符串输入的节点与字段
-func traceTextOrigin(startNodeID string, rawNodes map[string]rawComfyNode, depth int) *models.ComfyFieldRef {
-	if depth > 6 || startNodeID == "" {
+func pickNegativeStringField(rn rawComfyNode) string {
+	for _, cand := range negativeFieldCandidates {
+		if v, ok := rn.Inputs[cand]; ok {
+			if _, isStr := v.(string); isStr {
+				return cand
+			}
+		}
+	}
+	return pickPositiveStringField(rn)
+}
+
+// tracePositiveTextOrigin 顺着正向连线向上游多跳穿透（优先沿着连线回溯到最源头的用户输入节点，如 #107 user prompt）
+func tracePositiveTextOrigin(startNodeID string, rawNodes map[string]rawComfyNode, depth int) *models.ComfyFieldRef {
+	if depth > 8 || startNodeID == "" {
 		return nil
 	}
 	rn, ok := rawNodes[startNodeID]
 	if !ok {
 		return nil
 	}
-	if f := pickStringField(rn); f != "" {
-		return &models.ComfyFieldRef{NodeID: startNodeID, Field: f}
-	}
-	for _, cand := range []string{"text", "prompt", "string", "value", "conditioning", "positive"} {
+
+	// 1. 优先沿着上游文本/条件连线继续回溯（穿透 ReleaseTextEncoder -> TextEncodeList -> ShowText -> PromptEnhancer -> Text）
+	for _, cand := range positiveLinkCandidates {
 		if v, exists := rn.Inputs[cand]; exists {
 			if upID, isLink := isLinkValue(v); isLink {
-				if res := traceTextOrigin(upID, rawNodes, depth+1); res != nil {
+				if res := tracePositiveTextOrigin(upID, rawNodes, depth+1); res != nil {
 					return res
 				}
 			}
 		}
+	}
+	// 大小写不敏感连线名兜底（如自定义节点使用自定义 Prompt 连线键名，必须跳过 negative）
+	keys := make([]string, 0, len(rn.Inputs))
+	for k := range rn.Inputs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		lowerK := strings.ToLower(k)
+		if strings.Contains(lowerK, "neg") {
+			continue
+		}
+		if strings.Contains(lowerK, "prompt") || lowerK == "text" || lowerK == "conditioning" || lowerK == "positive" {
+			if upID, isLink := isLinkValue(rn.Inputs[k]); isLink {
+				if res := tracePositiveTextOrigin(upID, rawNodes, depth+1); res != nil {
+					return res
+				}
+			}
+		}
+	}
+
+	// 2. 已到达连线源头节点，提取其正向字符串输入字段
+	if f := pickPositiveStringField(rn); f != "" {
+		return &models.ComfyFieldRef{NodeID: startNodeID, Field: f}
+	}
+	return nil
+}
+
+// traceNegativeTextOrigin 顺着反向连线向上游查找反向提示词字段（兼容独立 CLIPTextEncode 与合一节点如 QwenImage21TextEncodeList.negative_prompt）
+func traceNegativeTextOrigin(startNodeID string, rawNodes map[string]rawComfyNode, depth int) *models.ComfyFieldRef {
+	if depth > 8 || startNodeID == "" {
+		return nil
+	}
+	rn, ok := rawNodes[startNodeID]
+	if !ok {
+		return nil
+	}
+
+	// 1. 若当前节点直接持有显式的 negative_prompt 字符串字段（如 QwenImage21TextEncodeList），直接命中
+	for _, cand := range negativeFieldCandidates {
+		if v, exists := rn.Inputs[cand]; exists {
+			if _, isStr := v.(string); isStr {
+				return &models.ComfyFieldRef{NodeID: startNodeID, Field: cand}
+			}
+			if upID, isLink := isLinkValue(v); isLink {
+				if res := tracePositiveTextOrigin(upID, rawNodes, depth+1); res != nil {
+					return res
+				}
+			}
+		}
+	}
+
+	// 2. 若当前节点是独立负向节点且上游还有 text/value 连线，继续穿透
+	for _, cand := range []string{"text", "prompt", "string", "value", "conditioning", "negative"} {
+		if v, exists := rn.Inputs[cand]; exists {
+			if upID, isLink := isLinkValue(v); isLink {
+				if res := traceNegativeTextOrigin(upID, rawNodes, depth+1); res != nil {
+					return res
+				}
+			}
+		}
+	}
+
+	if f := pickNegativeStringField(rn); f != "" {
+		return &models.ComfyFieldRef{NodeID: startNodeID, Field: f}
 	}
 	return nil
 }
@@ -220,18 +309,25 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 	var m models.ComfyWorkflowMapping
 	seenImageNodes := map[string]bool{}
 
-	// ── 第一层：显式 _meta.title 标记约定 (SC_PROMPT / SC_NEGATIVE / SC_IMAGE_1 / SC_SIZE / SC_SEED) ──
+	// ── 第一层：显式 _meta.title 标记约定 (SC_PROMPT / user prompt / SC_NEGATIVE / SC_IMAGE_1 / SC_SIZE / SC_SEED) ──
 	for _, id := range sortedIDs {
 		rn := rawNodes[id]
 		upperTitle := strings.ToUpper(strings.TrimSpace(rn.Meta.Title))
 
-		if strings.Contains(upperTitle, "SC_PROMPT") || strings.Contains(upperTitle, "正向提示") {
-			if f := pickStringField(rn); f != "" && m.Prompt == nil {
+		if strings.Contains(upperTitle, "SC_PROMPT") ||
+			strings.Contains(upperTitle, "正向提示") ||
+			upperTitle == "USER PROMPT" ||
+			upperTitle == "POSITIVE PROMPT" {
+			if f := pickPositiveStringField(rn); f != "" && m.Prompt == nil {
 				m.Prompt = &models.ComfyFieldRef{NodeID: id, Field: f}
 			}
 		}
-		if strings.Contains(upperTitle, "SC_NEGATIVE") || strings.Contains(upperTitle, "反向提示") || strings.Contains(upperTitle, "负向提示") {
-			if f := pickStringField(rn); f != "" && m.NegativePrompt == nil {
+		if strings.Contains(upperTitle, "SC_NEGATIVE") ||
+			strings.Contains(upperTitle, "SC_NEG_PROMPT") ||
+			strings.Contains(upperTitle, "反向提示") ||
+			strings.Contains(upperTitle, "负向提示") ||
+			upperTitle == "NEGATIVE PROMPT" {
+			if f := pickNegativeStringField(rn); f != "" && m.NegativePrompt == nil {
 				m.NegativePrompt = &models.ComfyFieldRef{NodeID: id, Field: f}
 			}
 		}
@@ -249,10 +345,11 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 				m.Height = &models.ComfyFieldRef{NodeID: id, Field: "height"}
 			}
 		}
-		if strings.Contains(upperTitle, "SC_SEED") {
-			for _, sf := range []string{"seed", "noise_seed"} {
+		if strings.Contains(upperTitle, "SC_SEED") || strings.Contains(upperTitle, "SC_SAMPLER") {
+			for _, sf := range []string{"seed", "noise_seed", "Seed"} {
 				if _, ok := rn.Inputs[sf]; ok && m.Seed == nil {
 					m.Seed = &models.ComfyFieldRef{NodeID: id, Field: sf}
+					break
 				}
 			}
 		}
@@ -261,7 +358,7 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 		}
 	}
 
-	// ── 第二层：从采样器/引导器拓扑反向追踪 positive / negative 文本输入 ──
+	// ── 第二层：从采样器/引导器拓扑反向多跳追踪 positive / negative 文本输入，并优先提取采样器的 seed/steps/cfg ──
 	for _, id := range sortedIDs {
 		rn := rawNodes[id]
 		ct := rn.ClassType
@@ -269,7 +366,7 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 			if m.Prompt == nil {
 				for _, posKey := range []string{"positive", "conditioning"} {
 					if upID, ok := isLinkValue(rn.Inputs[posKey]); ok {
-						m.Prompt = traceTextOrigin(upID, rawNodes, 0)
+						m.Prompt = tracePositiveTextOrigin(upID, rawNodes, 0)
 						if m.Prompt != nil {
 							break
 						}
@@ -278,28 +375,69 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 			}
 			if m.NegativePrompt == nil {
 				if upID, ok := isLinkValue(rn.Inputs["negative"]); ok {
-					m.NegativePrompt = traceTextOrigin(upID, rawNodes, 0)
+					res := traceNegativeTextOrigin(upID, rawNodes, 0)
+					if res != nil && (m.Prompt == nil || res.NodeID != m.Prompt.NodeID || res.Field != m.Prompt.Field) {
+						m.NegativePrompt = res
+					}
+				}
+			}
+			// 优先从主采样器绑定 seed / steps / cfg（避免被前置 PromptEnhancer 的 Seed=-1 抢占）
+			if m.Seed == nil {
+				for _, sf := range []string{"seed", "noise_seed"} {
+					if v, ok := rn.Inputs[sf]; ok {
+						if _, isNum := v.(float64); isNum {
+							m.Seed = &models.ComfyFieldRef{NodeID: id, Field: sf}
+							break
+						}
+					}
+				}
+			}
+			if m.Steps == nil {
+				if v, ok := rn.Inputs["steps"]; ok {
+					if _, isNum := v.(float64); isNum {
+						m.Steps = &models.ComfyFieldRef{NodeID: id, Field: "steps"}
+					}
+				}
+			}
+			if m.CFG == nil {
+				for _, cf := range []string{"cfg", "guidance"} {
+					if v, ok := rn.Inputs[cf]; ok {
+						if _, isNum := v.(float64); isNum {
+							m.CFG = &models.ComfyFieldRef{NodeID: id, Field: cf}
+							break
+						}
+					}
 				}
 			}
 		}
 	}
 
-	// ── 第三层：按常见节点类型与字段名兜底识别 ──
+	// ── 第三层：按常见节点类型与字段名兜底识别（含无固定宽高工作流的 Aspect Ratio / Target Megapixels 识别） ──
 	for _, id := range sortedIDs {
 		rn := rawNodes[id]
 		ct := rn.ClassType
 		lowerTitle := strings.ToLower(rn.Meta.Title)
 
 		// 文本编码器兜底
-		if strings.Contains(ct, "TextEncode") || strings.Contains(ct, "Prompt") || strings.Contains(ct, "CLIPText") {
-			if f := pickStringField(rn); f != "" {
-				isNeg := strings.Contains(lowerTitle, "neg") || strings.Contains(lowerTitle, "反向") || strings.Contains(lowerTitle, "负向")
-				if isNeg && m.NegativePrompt == nil {
-					if m.Prompt == nil || m.Prompt.NodeID != id {
+		if strings.Contains(ct, "TextEncode") || strings.Contains(ct, "Prompt") || strings.Contains(ct, "CLIPText") || ct == "Text" {
+			isNeg := strings.Contains(lowerTitle, "neg") || strings.Contains(lowerTitle, "反向") || strings.Contains(lowerTitle, "负向")
+			if isNeg && m.NegativePrompt == nil {
+				if f := pickNegativeStringField(rn); f != "" {
+					if m.Prompt == nil || m.Prompt.NodeID != id || m.Prompt.Field != f {
 						m.NegativePrompt = &models.ComfyFieldRef{NodeID: id, Field: f}
 					}
-				} else if !isNeg && m.Prompt == nil {
+				}
+			} else if !isNeg && m.Prompt == nil {
+				if f := pickPositiveStringField(rn); f != "" {
 					m.Prompt = &models.ComfyFieldRef{NodeID: id, Field: f}
+				}
+			}
+			// 若合一编码节点（如 QwenImage21TextEncodeList）同时带有 negative_prompt 字段
+			if m.NegativePrompt == nil {
+				if v, ok := rn.Inputs["negative_prompt"]; ok {
+					if _, isStr := v.(string); isStr {
+						m.NegativePrompt = &models.ComfyFieldRef{NodeID: id, Field: "negative_prompt"}
+					}
 				}
 			}
 		}
@@ -312,23 +450,46 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 			}
 		}
 
-		// 尺寸宽高 (EmptyLatentImage / EmptySD3LatentImage / EmptyQwenImageLatentImage 等)
+		// 固定像素宽高 (EmptyLatentImage / EmptySD3LatentImage / EmptyQwenImageLatentImage 等)
 		if m.Width == nil && m.Height == nil {
-			_, hasW := rn.Inputs["width"]
-			_, hasH := rn.Inputs["height"]
-			if hasW && hasH && (strings.Contains(ct, "Latent") || strings.Contains(ct, "Size") || strings.Contains(ct, "Image")) {
-				if _, wNum := rn.Inputs["width"].(float64); wNum {
+			wVal, hasW := rn.Inputs["width"]
+			hVal, hasH := rn.Inputs["height"]
+			if hasW && hasH {
+				_, wNum := wVal.(float64)
+				_, hNum := hVal.(float64)
+				if wNum && hNum {
 					m.Width = &models.ComfyFieldRef{NodeID: id, Field: "width"}
-				}
-				if _, hNum := rn.Inputs["height"].(float64); hNum {
 					m.Height = &models.ComfyFieldRef{NodeID: id, Field: "height"}
 				}
 			}
 		}
 
-		// Seed / Steps / CFG
-		if m.Seed == nil {
-			for _, sf := range []string{"seed", "noise_seed"} {
+		// 动态比例与百万像素节点识别（适配 QwenImage21PromptEnhancer / Flux 等无固定 width/height 的特殊工作流）
+		if m.AspectRatio == nil {
+			for _, arKey := range []string{"Aspect Ratio", "aspect_ratio"} {
+				if v, ok := rn.Inputs[arKey]; ok {
+					if _, isStr := v.(string); isStr {
+						m.AspectRatio = &models.ComfyFieldRef{NodeID: id, Field: arKey}
+						break
+					}
+				}
+			}
+		}
+		if m.Megapixels == nil {
+			for _, mpKey := range []string{"Target Megapixels", "target_megapixels", "megapixels"} {
+				if v, ok := rn.Inputs[mpKey]; ok {
+					if _, isNum := v.(float64); isNum {
+						m.Megapixels = &models.ComfyFieldRef{NodeID: id, Field: mpKey}
+						break
+					}
+				}
+			}
+		}
+
+		// Seed / Steps / CFG 跨节点兜底（如 BasicScheduler / RandomNoise / FluxGuidance 等分离式采样架构）
+		// 注意跳过 PromptEnhancer 自身的 Seed（避免抢占 RandomNoise 节点）
+		if m.Seed == nil && !strings.Contains(strings.ToLower(ct), "enhancer") {
+			for _, sf := range []string{"seed", "noise_seed", "Seed"} {
 				if v, ok := rn.Inputs[sf]; ok {
 					if _, isNum := v.(float64); isNum {
 						m.Seed = &models.ComfyFieldRef{NodeID: id, Field: sf}
@@ -387,39 +548,71 @@ func generateRandomSeed() int64 {
 }
 
 // setFieldWithLinkPenetration 向工作流节点写入参数；若目标字段实际上是一条上游连线 ["nodeId", slot]，
-// 自动穿透到上游源节点的原始值字段写入，防止覆盖破坏连线结构。
-func setFieldWithLinkPenetration(graph map[string]map[string]any, ref *models.ComfyFieldRef, val any, fallbackFields []string) {
+// 自动递归向上游穿透查找源头字段写入；若显式绑定了 width/height 等数值槽位且上游无可穿透数值字段，则直接覆写为具体数值。
+func setFieldWithLinkPenetration(graph map[string]map[string]any, ref *models.ComfyFieldRef, val any, fallbackFields []string, allowDirectOverrideOnLink bool) {
 	if ref == nil || ref.NodeID == "" || ref.Field == "" {
 		return
 	}
-	node, ok := graph[ref.NodeID]
+	setFieldPenetrativeDepth(graph, ref.NodeID, ref.Field, val, fallbackFields, allowDirectOverrideOnLink, 0)
+}
+
+func setFieldPenetrativeDepth(graph map[string]map[string]any, nodeID string, field string, val any, fallbackFields []string, allowDirectOverrideOnLink bool, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	node, ok := graph[nodeID]
 	if !ok {
-		return
+		return false
 	}
 	inputs, ok := node["inputs"].(map[string]any)
 	if !ok {
-		return
+		return false
 	}
 
-	existing := inputs[ref.Field]
+	existing, exists := inputs[field]
+	if !exists {
+		return false
+	}
+
 	if upID, isLink := isLinkValue(existing); isLink {
-		if upNode, exists := graph[upID]; exists {
+		if upNode, hasUp := graph[upID]; hasUp {
 			if upInputs, okUp := upNode["inputs"].(map[string]any); okUp {
-				for _, cand := range append([]string{ref.Field}, fallbackFields...) {
-					if curVal, has := upInputs[cand]; has {
-						if _, stillLink := isLinkValue(curVal); !stillLink {
-							upInputs[cand] = val
-							return
+				candidates := append([]string{field}, fallbackFields...)
+				// 先尝试在上游继续顺着连线或直接字段穿透
+				for _, cand := range candidates {
+					if _, hasCand := upInputs[cand]; hasCand {
+						if setFieldPenetrativeDepth(graph, upID, cand, val, fallbackFields, false, depth+1) {
+							return true
 						}
 					}
 				}
 			}
 		}
-		// 若上游依然是复杂连线，安全跳过而不破坏数组结构
-		return
+		if allowDirectOverrideOnLink && depth == 0 {
+			inputs[field] = val
+			return true
+		}
+		return false
 	}
 
-	inputs[ref.Field] = val
+	inputs[field] = val
+	return true
+}
+
+func getScalarString(graph map[string]map[string]any, ref *models.ComfyFieldRef) string {
+	if ref == nil {
+		return ""
+	}
+	node, ok := graph[ref.NodeID]
+	if !ok {
+		return ""
+	}
+	inputs, ok := node["inputs"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	s, _ := inputs[ref.Field].(string)
+	return s
 }
 
 // BuildExecutablePrompt 根据映射配置将画布参数安全注入到 ComfyUI 工作流副本中
@@ -430,22 +623,50 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 	}
 
 	if strings.TrimSpace(params.Prompt) != "" && mapping.Prompt != nil {
-		setFieldWithLinkPenetration(graph, mapping.Prompt, strings.TrimSpace(params.Prompt), textFieldCandidates)
+		setFieldWithLinkPenetration(graph, mapping.Prompt, strings.TrimSpace(params.Prompt), append(positiveLinkCandidates, textFieldCandidates...), false)
 	}
 	if strings.TrimSpace(params.NegativePrompt) != "" && mapping.NegativePrompt != nil {
-		setFieldWithLinkPenetration(graph, mapping.NegativePrompt, strings.TrimSpace(params.NegativePrompt), textFieldCandidates)
+		setFieldWithLinkPenetration(graph, mapping.NegativePrompt, strings.TrimSpace(params.NegativePrompt), append(negativeFieldCandidates, textFieldCandidates...), false)
 	}
-	if params.Width > 0 && mapping.Width != nil {
-		setFieldWithLinkPenetration(graph, mapping.Width, params.Width, []string{"width", "value", "int"})
+
+	// 若用户未显式选择“由工作流自动决定比例 (auto/workflow)”，则按映射注入固定宽高或动态 Aspect Ratio
+	ratioStr := strings.TrimSpace(params.AspectRatio)
+	isWorkflowFixed := strings.EqualFold(ratioStr, "workflow")
+	isWorkflowAutoRatio := isWorkflowFixed || strings.EqualFold(ratioStr, "auto") || strings.HasPrefix(strings.ToLower(ratioStr), "auto ")
+
+	if !isWorkflowAutoRatio {
+		if params.Width > 0 && mapping.Width != nil {
+			setFieldWithLinkPenetration(graph, mapping.Width, params.Width, []string{"width", "value", "int"}, true)
+		}
+		if params.Height > 0 && mapping.Height != nil {
+			setFieldWithLinkPenetration(graph, mapping.Height, params.Height, []string{"height", "value", "int"}, true)
+		}
+		if mapping.AspectRatio != nil && ratioStr != "" && ratioStr != "original" {
+			setFieldWithLinkPenetration(graph, mapping.AspectRatio, ratioStr, []string{"Aspect Ratio", "aspect_ratio"}, false)
+		}
+	} else if !isWorkflowFixed && mapping.AspectRatio != nil {
+		// 当用户在画布选择“自动比例”且工作流支持 Aspect Ratio 时，若当前值本身就包含 auto 则原样保留其枚举值
+		curAR := strings.ToLower(getScalarString(graph, mapping.AspectRatio))
+		if !strings.Contains(curAR, "auto") {
+			setFieldWithLinkPenetration(graph, mapping.AspectRatio, "Auto (model decides)", []string{"Aspect Ratio", "aspect_ratio"}, false)
+		}
 	}
-	if params.Height > 0 && mapping.Height != nil {
-		setFieldWithLinkPenetration(graph, mapping.Height, params.Height, []string{"height", "value", "int"})
+
+	// 若工作流支持 Target Megapixels（如 QwenImage21PromptEnhancer），根据 1K / 2K 档位注入对应百万像素值
+	if mapping.Megapixels != nil {
+		tier := strings.ToLower(strings.TrimSpace(params.SizeTier))
+		if tier == "1k" {
+			setFieldWithLinkPenetration(graph, mapping.Megapixels, 1.0, []string{"Target Megapixels", "target_megapixels", "megapixels"}, false)
+		} else if tier == "2k" {
+			setFieldWithLinkPenetration(graph, mapping.Megapixels, 2.3, []string{"Target Megapixels", "target_megapixels", "megapixels"}, false)
+		}
 	}
+
 	if params.Steps > 0 && mapping.Steps != nil {
-		setFieldWithLinkPenetration(graph, mapping.Steps, params.Steps, []string{"steps", "value", "int"})
+		setFieldWithLinkPenetration(graph, mapping.Steps, params.Steps, []string{"steps", "value", "int"}, true)
 	}
 	if params.CFG > 0 && mapping.CFG != nil {
-		setFieldWithLinkPenetration(graph, mapping.CFG, params.CFG, []string{"cfg", "guidance", "value", "float"})
+		setFieldWithLinkPenetration(graph, mapping.CFG, params.CFG, []string{"cfg", "guidance", "value", "float"}, true)
 	}
 
 	seedUsed := params.Seed
@@ -453,13 +674,13 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		seedUsed = generateRandomSeed()
 	}
 	if mapping.Seed != nil {
-		setFieldWithLinkPenetration(graph, mapping.Seed, seedUsed, []string{"seed", "noise_seed", "value", "int"})
+		setFieldWithLinkPenetration(graph, mapping.Seed, seedUsed, []string{"seed", "noise_seed", "Seed", "value", "int"}, false)
 	}
 
 	for i, imgName := range params.UploadedImages {
 		if i < len(mapping.Images) && strings.TrimSpace(imgName) != "" {
 			ref := mapping.Images[i]
-			setFieldWithLinkPenetration(graph, &ref, imgName, []string{"image"})
+			setFieldWithLinkPenetration(graph, &ref, imgName, []string{"image"}, false)
 		}
 	}
 
@@ -469,3 +690,4 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 	}
 	return out, seedUsed, nil
 }
+

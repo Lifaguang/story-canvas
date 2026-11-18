@@ -306,6 +306,8 @@ export interface ComfyWorkflowMapping {
   negative_prompt?: ComfyFieldRef
   width?: ComfyFieldRef
   height?: ComfyFieldRef
+  aspect_ratio?: ComfyFieldRef
+  megapixels?: ComfyFieldRef
   seed?: ComfyFieldRef
   steps?: ComfyFieldRef
   cfg?: ComfyFieldRef

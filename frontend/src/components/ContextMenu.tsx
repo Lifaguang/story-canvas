@@ -103,11 +103,11 @@ export default function ContextMenu() {
       : type === 'image'
       ? JSON.stringify({ base64: '' })
       : type === 'ai_image'
-      ? JSON.stringify({ prompt: '', aspect_ratio: '1:1', autoGen: false })
+      ? JSON.stringify({ prompt: '', autoGen: false })
       : '{}'
 
     const width = type === 'group' ? 400 : type === 'image' ? 320 : type === 'ai_image' ? 300 : 250
-    const height = type === 'group' ? 250 : type === 'image' ? 180 : type === 'ai_image' ? 260 : 100
+    const height = type === 'group' ? 250 : type === 'image' ? 180 : type === 'ai_image' ? 280 : 100
 
     setNodes(nds => {
       const newNode = {
@@ -122,7 +122,6 @@ export default function ContextMenu() {
           opacity: type === 'group' ? 0.12 : undefined,
           base64: type === 'image' ? '' : undefined,
           prompt: type === 'ai_image' ? '' : undefined,
-          aspect_ratio: type === 'ai_image' ? '1:1' : undefined,
         },
         style: { width, height },
         zIndex: type === 'group' ? -10 : undefined,

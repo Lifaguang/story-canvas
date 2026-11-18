@@ -10,6 +10,7 @@ import {
   setStoredResolutionTier,
   type ResolutionTier,
 } from '../../utils/imageGen'
+import { extractWorkflowCapabilities } from '../../utils/comfyWorkflow'
 import { collectUpstreamContext, resolveNodeImageUrls, type RefImage } from './ai-image/upstream'
 import RefImagesBar from './ai-image/RefImagesBar'
 import PromptControls from './ai-image/PromptControls'
@@ -49,9 +50,16 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
   // AI 生图参数与 ComfyUI 工作流运行态
   const [prompt, setPrompt] = useState<string>(parsedData.prompt || '')
+  const [negativePrompt, setNegativePrompt] = useState<string>(parsedData.negative_prompt || '')
   const [aspectRatio, setAspectRatio] = useState<string>(parsedData.aspect_ratio || getStoredRatio())
   const [resolutionTier, setResolutionTier] = useState<ResolutionTier>(
     parsedData.resolution_tier === '2k' ? '2k' : getStoredResolutionTier(),
+  )
+  const [stepsInput, setStepsInput] = useState<string>(
+    typeof parsedData.steps === 'number' && parsedData.steps > 0 ? String(parsedData.steps) : '',
+  )
+  const [cfgInput, setCfgInput] = useState<string>(
+    typeof parsedData.cfg === 'number' && parsedData.cfg > 0 ? String(parsedData.cfg) : '',
   )
   const [workflowId, setWorkflowId] = useState<string>(parsedData.workflow_id || 'auto')
   const [workflows, setWorkflows] = useState<ComfyWorkflowData[]>([])
@@ -81,7 +89,19 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
     comfyApi
       .getWorkflows()
       .then((list) => {
-        if (alive && Array.isArray(list)) setWorkflows(list)
+        if (alive && Array.isArray(list)) {
+          setWorkflows(list)
+          if (!parsedData.aspect_ratio && !parsedData.url) {
+            const initCaps = extractWorkflowCapabilities(list, workflowId, activeRefImages.length)
+            if (
+              initCaps.hasAspectRatio &&
+              !initCaps.hasPixelSize &&
+              initCaps.defaultAspectRatio?.toLowerCase().includes('auto')
+            ) {
+              setAspectRatio('auto')
+            }
+          }
+        }
       })
       .catch(() => {})
     return () => {
@@ -98,6 +118,24 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
   }, [id, getEdges, getNode, selected])
 
   const activeRefImages = refImages.filter((img) => !excludedRefIds.has(img.nodeId))
+  const workflowCaps = extractWorkflowCapabilities(workflows, workflowId, activeRefImages.length)
+
+  const handleWorkflowIdChange = useCallback(
+    (nextId: string) => {
+      setWorkflowId(nextId)
+      const nextCaps = extractWorkflowCapabilities(workflows, nextId, activeRefImages.length)
+      if (
+        nextCaps.hasAspectRatio &&
+        !nextCaps.hasPixelSize &&
+        nextCaps.defaultAspectRatio?.toLowerCase().includes('auto')
+      ) {
+        setAspectRatio('auto')
+      } else if (!nextCaps.hasAspectRatio && aspectRatio === 'auto') {
+        setAspectRatio(getStoredRatio())
+      }
+    },
+    [workflows, activeRefImages.length, aspectRatio],
+  )
 
   const toggleExcludeRef = useCallback((nodeId: string) => {
     setExcludedRefIds((prev) => {
@@ -216,10 +254,19 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
     setRefImages(liveCtx.refImages)
     const liveActiveRefs = liveCtx.refImages.filter((r) => !excludedRefIds.has(r.nodeId))
     const refSrcs = liveActiveRefs.map((r) => r.src).filter(Boolean)
+    const liveCaps = extractWorkflowCapabilities(workflows, workflowId, liveActiveRefs.length)
+
+    const parsedSteps = Number.parseInt(stepsInput, 10)
+    const parsedCfg = Number.parseFloat(cfgInput)
+    const validSteps = liveCaps.hasSteps && Number.isFinite(parsedSteps) && parsedSteps > 0 ? parsedSteps : undefined
+    const validCfg = liveCaps.hasCfg && Number.isFinite(parsedCfg) && parsedCfg > 0 ? parsedCfg : undefined
+    const trimmedNeg = negativePrompt.trim()
 
     setPrompt(targetPrompt)
     setAspectRatio(targetRatio)
-    if (targetRatio !== 'original') setStoredRatio(targetRatio)
+    if (targetRatio !== 'original' && targetRatio !== 'auto' && targetRatio !== 'workflow') {
+      setStoredRatio(targetRatio)
+    }
     setStoredResolutionTier(resolutionTier)
     setGenerating(true)
     setProgressText('正在提交工作流到 ComfyUI...')
@@ -239,13 +286,23 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
       }
     }, 500)
 
+    const resolvedAspectRatio =
+      !liveCaps.hasPixelSize && !liveCaps.hasAspectRatio
+        ? 'workflow'
+        : targetRatio === 'original'
+        ? '1:1'
+        : targetRatio
+
     try {
       const res = await comfyApi.generate({
         task_id: taskId,
         workflow_id: workflowId,
         prompt: targetPrompt,
-        aspect_ratio: targetRatio === 'original' ? '1:1' : targetRatio,
+        negative_prompt: trimmedNeg || undefined,
+        aspect_ratio: resolvedAspectRatio,
         size: targetRatio === 'original' ? 'original' : resolutionTier,
+        steps: validSteps,
+        cfg: validCfg,
         seed: seedLocked && lastSeed ? lastSeed : -1,
         image_urls: refSrcs,
       })
@@ -266,8 +323,11 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
         const nextData: Record<string, any> = {
           ...parsedData,
           prompt: targetPrompt,
+          negative_prompt: trimmedNeg || undefined,
           aspect_ratio: targetRatio,
           resolution_tier: resolutionTier,
+          steps: validSteps,
+          cfg: validCfg,
           workflow_id: workflowId,
           workflow_name: res.workflow_name,
           seed_used: res.seed_used,
@@ -663,7 +723,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 aspectRatio={aspectRatio}
                 onAspectRatioChange={(r) => {
                   setAspectRatio(r)
-                  if (r !== 'original') setStoredRatio(r)
+                  if (r !== 'original' && r !== 'auto' && r !== 'workflow') setStoredRatio(r)
                 }}
                 resolutionTier={resolutionTier}
                 onResolutionTierChange={(t) => {
@@ -671,8 +731,15 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                   setStoredResolutionTier(t)
                 }}
                 workflowId={workflowId}
-                onWorkflowIdChange={setWorkflowId}
+                onWorkflowIdChange={handleWorkflowIdChange}
                 workflows={workflows}
+                workflowCaps={workflowCaps}
+                stepsInput={stepsInput}
+                onStepsInputChange={setStepsInput}
+                cfgInput={cfgInput}
+                onCfgInputChange={setCfgInput}
+                negativePrompt={negativePrompt}
+                onNegativePromptChange={setNegativePrompt}
                 seedLocked={seedLocked}
                 onToggleSeedLock={() => setSeedLocked((prev) => !prev)}
                 lastSeed={lastSeed}
@@ -820,7 +887,15 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 fontWeight: 600,
               }}
             >
-              {aspectRatio} · {resolutionTier.toUpperCase()}
+              {aspectRatio === 'auto'
+                ? '自动比例'
+                : !workflowCaps.hasPixelSize && !workflowCaps.hasAspectRatio
+                ? '内置尺寸'
+                : aspectRatio}
+              {' · '}
+              {!workflowCaps.hasPixelSize && !workflowCaps.hasMegapixels
+                ? '工作流'
+                : resolutionTier.toUpperCase()}
             </span>
           </div>
 
@@ -872,8 +947,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             flexDirection: 'column',
             overflow: 'visible',
             boxSizing: 'border-box',
-            minWidth: '240px',
-            minHeight: '180px',
+            minWidth: '268px',
+            minHeight: '220px',
             position: 'relative',
           }}
         >
@@ -998,7 +1073,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               aspectRatio={aspectRatio}
               onAspectRatioChange={(r) => {
                 setAspectRatio(r)
-                if (r !== 'original') setStoredRatio(r)
+                if (r !== 'original' && r !== 'auto' && r !== 'workflow') setStoredRatio(r)
               }}
               resolutionTier={resolutionTier}
               onResolutionTierChange={(t) => {
@@ -1006,8 +1081,15 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 setStoredResolutionTier(t)
               }}
               workflowId={workflowId}
-              onWorkflowIdChange={setWorkflowId}
+              onWorkflowIdChange={handleWorkflowIdChange}
               workflows={workflows}
+              workflowCaps={workflowCaps}
+              stepsInput={stepsInput}
+              onStepsInputChange={setStepsInput}
+              cfgInput={cfgInput}
+              onCfgInputChange={setCfgInput}
+              negativePrompt={negativePrompt}
+              onNegativePromptChange={setNegativePrompt}
               seedLocked={seedLocked}
               onToggleSeedLock={() => setSeedLocked((prev) => !prev)}
               lastSeed={lastSeed}

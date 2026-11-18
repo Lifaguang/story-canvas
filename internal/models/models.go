@@ -137,6 +137,8 @@ type ComfyWorkflowMapping struct {
 	NegativePrompt *ComfyFieldRef  `json:"negative_prompt,omitempty"`
 	Width          *ComfyFieldRef  `json:"width,omitempty"`
 	Height         *ComfyFieldRef  `json:"height,omitempty"`
+	AspectRatio    *ComfyFieldRef  `json:"aspect_ratio,omitempty"`
+	Megapixels     *ComfyFieldRef  `json:"megapixels,omitempty"`
 	Seed           *ComfyFieldRef  `json:"seed,omitempty"`
 	Steps          *ComfyFieldRef  `json:"steps,omitempty"`
 	CFG            *ComfyFieldRef  `json:"cfg,omitempty"`

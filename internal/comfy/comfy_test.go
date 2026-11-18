@@ -135,6 +135,149 @@ func TestParseAndAutoDetectWithLinkPenetration(t *testing.T) {
 	}
 }
 
+func TestQwenImage21PEWorkflowMultiHopAndDynamicSize(t *testing.T) {
+	presets := BuiltinWorkflowPresets()
+	var qwenJSON string
+	for _, p := range presets {
+		if p.ID == "preset-qwen21-pe-gguf" {
+			qwenJSON = p.WorkflowJSON
+			break
+		}
+	}
+	if qwenJSON == "" {
+		t.Fatalf("missing preset-qwen21-pe-gguf in BuiltinWorkflowPresets")
+	}
+
+	summary, err := ParseAndAnalyzeWorkflow(qwenJSON)
+	if err != nil {
+		t.Fatalf("ParseAndAnalyzeWorkflow failed on Qwen PE workflow: %v", err)
+	}
+
+	m := summary.SuggestedMapping
+	// 1. 验证 4 跳连线穿透：189(KSamplerAdvanced) -> 241 -> 242 -> 256(ShowText) -> 213(PE) -> 107(Text "user prompt")
+	if m.Prompt == nil || m.Prompt.NodeID != "107" || m.Prompt.Field != "text" {
+		t.Fatalf("expected multi-hop positive prompt traced to 107.text, got %+v", m.Prompt)
+	}
+	// 2. 验证反向提示词识别到 242.negative_prompt
+	if m.NegativePrompt == nil || m.NegativePrompt.NodeID != "242" || m.NegativePrompt.Field != "negative_prompt" {
+		t.Fatalf("expected negative prompt traced to 242.negative_prompt, got %+v", m.NegativePrompt)
+	}
+	// 3. 验证无固定数值 width/height 时不会误绑连线，但自动识别出 213 的 Aspect Ratio 与 Target Megapixels
+	if m.Width != nil || m.Height != nil {
+		t.Fatalf("expected nil fixed Width/Height for dynamic PE workflow, got w=%+v h=%+v", m.Width, m.Height)
+	}
+	if m.AspectRatio == nil || m.AspectRatio.NodeID != "213" || m.AspectRatio.Field != "Aspect Ratio" {
+		t.Fatalf("expected AspectRatio mapped to 213.Aspect Ratio, got %+v", m.AspectRatio)
+	}
+	if m.Megapixels == nil || m.Megapixels.NodeID != "213" || m.Megapixels.Field != "Target Megapixels" {
+		t.Fatalf("expected Megapixels mapped to 213.Target Megapixels, got %+v", m.Megapixels)
+	}
+	// 4. 验证采样器优先绑定到 189.noise_seed / steps / cfg（而非 213.Seed=-1）
+	if m.Seed == nil || m.Seed.NodeID != "189" || m.Seed.Field != "noise_seed" {
+		t.Fatalf("expected Seed mapped to 189.noise_seed, got %+v", m.Seed)
+	}
+	if m.Steps == nil || m.Steps.NodeID != "189" || m.CFG == nil || m.CFG.NodeID != "189" {
+		t.Fatalf("expected Steps/CFG mapped to node 189, got steps=%+v cfg=%+v", m.Steps, m.CFG)
+	}
+	if m.OutputNodeID != "140" {
+		t.Fatalf("expected OutputNodeID='140' (PreviewImage), got %q", m.OutputNodeID)
+	}
+
+	// 5. 测试执行注入：不传 Steps/CFG 时保留工作流原生的 25 步与 CFG=1；传入 16:9 与 1k 时自动更新 213 节点
+	graph, _, err := BuildExecutablePrompt(qwenJSON, m, ExecParams{
+		Prompt:      "孤舟蓑笠翁，独钓寒江雪",
+		AspectRatio: "16:9",
+		SizeTier:    "1k",
+		Seed:        888888,
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt failed: %v", err)
+	}
+
+	n107 := graph["107"].(map[string]any)["inputs"].(map[string]any)
+	if n107["text"] != "孤舟蓑笠翁，独钓寒江雪" {
+		t.Fatalf("expected 107.text updated, got %v", n107["text"])
+	}
+	n213 := graph["213"].(map[string]any)["inputs"].(map[string]any)
+	if n213["Aspect Ratio"] != "16:9" || n213["Target Megapixels"] != 1.0 {
+		t.Fatalf("expected 213 Aspect Ratio='16:9' and Target Megapixels=1.0, got ar=%v mp=%v", n213["Aspect Ratio"], n213["Target Megapixels"])
+	}
+	n189 := graph["189"].(map[string]any)["inputs"].(map[string]any)
+	if n189["steps"] != float64(25) || n189["cfg"] != float64(1) {
+		t.Fatalf("expected workflow default steps=25 and cfg=1 preserved when not overridden, got steps=%v cfg=%v", n189["steps"], n189["cfg"])
+	}
+}
+
+func TestSpecialWorkflowWithoutSizeStepsCFG(t *testing.T) {
+	const minimalNoSizeNoStepCfg = `{
+  "10": {
+    "class_type": "Text",
+    "inputs": { "text": "initial text" },
+    "_meta": { "title": "SC_PROMPT" }
+  },
+  "20": {
+    "class_type": "CustomBlackBoxImageNode",
+    "inputs": {
+      "prompt": ["10", 0],
+      "seed": 1111
+    },
+    "_meta": { "title": "黑盒生图节点" }
+  },
+  "30": {
+    "class_type": "PreviewImage",
+    "inputs": { "images": ["20", 0] },
+    "_meta": { "title": "预览" }
+  }
+}`
+	summary, err := ParseAndAnalyzeWorkflow(minimalNoSizeNoStepCfg)
+	if err != nil {
+		t.Fatalf("ParseAndAnalyzeWorkflow failed: %v", err)
+	}
+	m := summary.SuggestedMapping
+	if m.Prompt == nil || m.Prompt.NodeID != "10" {
+		t.Fatalf("expected prompt mapped to 10.text, got %+v", m.Prompt)
+	}
+	if m.Width != nil || m.Height != nil || m.AspectRatio != nil || m.Megapixels != nil {
+		t.Fatalf("expected all size mappings nil for size-less workflow, got %+v", m)
+	}
+	if m.Steps != nil || m.CFG != nil {
+		t.Fatalf("expected Steps and CFG mappings nil when node lacks them, got steps=%+v cfg=%+v", m.Steps, m.CFG)
+	}
+	if m.Seed == nil || m.Seed.NodeID != "20" || m.Seed.Field != "seed" {
+		t.Fatalf("expected Seed mapped to 20.seed, got %+v", m.Seed)
+	}
+
+	graph, seedUsed, err := BuildExecutablePrompt(minimalNoSizeNoStepCfg, m, ExecParams{
+		Prompt:      "水墨江湖",
+		AspectRatio: "16:9",
+		Width:       1344,
+		Height:      768,
+		Steps:       30,
+		CFG:         7.0,
+		Seed:        -1,
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt failed: %v", err)
+	}
+	if seedUsed <= 0 {
+		t.Fatalf("expected valid positive seed")
+	}
+	n10 := graph["10"].(map[string]any)["inputs"].(map[string]any)
+	if n10["text"] != "水墨江湖" {
+		t.Fatalf("expected prompt injected, got %v", n10["text"])
+	}
+	n20 := graph["20"].(map[string]any)["inputs"].(map[string]any)
+	if _, hasW := n20["width"]; hasW {
+		t.Fatalf("must not inject non-existent width field")
+	}
+	if _, hasSteps := n20["steps"]; hasSteps {
+		t.Fatalf("must not inject non-existent steps field")
+	}
+	if _, hasCfg := n20["cfg"]; hasCfg {
+		t.Fatalf("must not inject non-existent cfg field")
+	}
+}
+
 func TestComfyClientEndToEndMockServer(t *testing.T) {
 	var pngBuf bytes.Buffer
 	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))

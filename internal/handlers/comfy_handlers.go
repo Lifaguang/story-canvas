@@ -42,10 +42,29 @@ func ensureDefaultComfyWorkflows() {
 		return
 	}
 	var count int
-	if err := database.GlobalDB.QueryRow("SELECT COUNT(*) FROM comfy_workflows").Scan(&count); err != nil || count > 0 {
+	if err := database.GlobalDB.QueryRow("SELECT COUNT(*) FROM comfy_workflows").Scan(&count); err != nil {
 		return
 	}
-	seedBuiltinWorkflows()
+	if count == 0 {
+		seedBuiltinWorkflows()
+		return
+	}
+	var qwenCount int
+	_ = database.GlobalDB.QueryRow("SELECT COUNT(*) FROM comfy_workflows WHERE id = 'preset-qwen21-pe-gguf'").Scan(&qwenCount)
+	if qwenCount == 0 {
+		presets := comfy.BuiltinWorkflowPresets()
+		now := time.Now().Format("2006-01-02 15:04:05")
+		for _, wf := range presets {
+			if wf.ID == "preset-qwen21-pe-gguf" {
+				mappingBytes, _ := json.Marshal(wf.Mapping)
+				_, _ = database.ExecWrite(database.GlobalDB,
+					`INSERT OR IGNORE INTO comfy_workflows (id, name, category, description, workflow_json, mapping_json, is_default, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+					wf.ID, wf.Name, wf.Category, wf.Description, wf.WorkflowJSON, string(mappingBytes), now, now,
+				)
+			}
+		}
+	}
 }
 
 func seedBuiltinWorkflows() {
@@ -244,6 +263,8 @@ func isMappingEmpty(m models.ComfyWorkflowMapping) bool {
 		m.NegativePrompt == nil &&
 		m.Width == nil &&
 		m.Height == nil &&
+		m.AspectRatio == nil &&
+		m.Megapixels == nil &&
 		m.Seed == nil &&
 		m.Steps == nil &&
 		m.CFG == nil &&
@@ -628,6 +649,8 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		NegativePrompt: req.NegativePrompt,
 		Width:          width,
 		Height:         height,
+		AspectRatio:    req.AspectRatio,
+		SizeTier:       req.Size,
 		Seed:           seedParam,
 		Steps:          req.Steps,
 		CFG:            req.CFG,

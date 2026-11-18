@@ -506,7 +506,13 @@ export default function ComfySettingsSection() {
                 <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
                   {[
                     wf.mapping?.prompt ? `词:#${wf.mapping.prompt.node_id}` : null,
-                    wf.mapping?.width ? `尺寸:#${wf.mapping.width.node_id}` : null,
+                    wf.mapping?.width || wf.mapping?.height
+                      ? `宽高:#${wf.mapping.width?.node_id || wf.mapping.height?.node_id}`
+                      : wf.mapping?.aspect_ratio || wf.mapping?.megapixels
+                      ? `动态比例/MP:#${wf.mapping.aspect_ratio?.node_id || wf.mapping.megapixels?.node_id}`
+                      : '内置尺寸',
+                    wf.mapping?.steps ? `步:#${wf.mapping.steps.node_id}` : '内置步数',
+                    wf.mapping?.cfg ? `CFG:#${wf.mapping.cfg.node_id}` : null,
                     wf.mapping?.seed ? `种:#${wf.mapping.seed.node_id}` : null,
                     wf.mapping?.images?.length ? `参考图×${wf.mapping.images.length}` : null,
                   ]
@@ -691,10 +697,10 @@ export default function ComfySettingsSection() {
               }}
             >
               <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text)' }}>
-                🎯 节点字段绑定（已为您自动推导，如工作流较特殊可在此手动指定）：
+                🎯 节点字段绑定（已为您自动推导，无对应参数的特殊工作流可留空沿用内置配置）：
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '6px 10px', alignItems: 'center', fontSize: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '138px 1fr', gap: '6px 10px', alignItems: 'center', fontSize: '12px' }}>
                 <span style={{ color: 'var(--text-muted)' }}>正向提示词 (Prompt):</span>
                 <select
                   value={encodeFieldRef(editingWf.mapping.prompt)}
@@ -744,7 +750,7 @@ export default function ComfySettingsSection() {
                   }
                   style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
                 >
-                  <option value="">-- 使用工作流固定宽度 --</option>
+                  <option value="">-- 无固定像素宽度 / 沿用工作流内置 --</option>
                   {numberFieldOpts.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
@@ -763,7 +769,45 @@ export default function ComfySettingsSection() {
                   }
                   style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
                 >
-                  <option value="">-- 使用工作流固定高度 --</option>
+                  <option value="">-- 无固定像素高度 / 沿用工作流内置 --</option>
+                  {numberFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>动态比例 (Ratio):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.aspect_ratio)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, aspect_ratio: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 无动态比例槽位 --</option>
+                  {stringFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>像素档位 (Megapixels):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.megapixels)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, megapixels: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 无 Target Megapixels 槽位 --</option>
                   {numberFieldOpts.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
@@ -801,7 +845,26 @@ export default function ComfySettingsSection() {
                   }
                   style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
                 >
-                  <option value="">-- 使用工作流默认步数 --</option>
+                  <option value="">-- 未映射 / 沿用工作流内置步数 --</option>
+                  {numberFieldOpts.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span style={{ color: 'var(--text-muted)' }}>引导系数 (CFG):</span>
+                <select
+                  value={encodeFieldRef(editingWf.mapping.cfg)}
+                  onChange={(e) =>
+                    setEditingWf({
+                      ...editingWf,
+                      mapping: { ...editingWf.mapping, cfg: decodeFieldRef(e.target.value) },
+                    })
+                  }
+                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                >
+                  <option value="">-- 未映射 / 沿用工作流内置 CFG --</option>
                   {numberFieldOpts.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}

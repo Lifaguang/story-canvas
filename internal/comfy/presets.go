@@ -7,6 +7,173 @@ import "story-canvas/internal/models"
 func BuiltinWorkflowPresets() []models.ComfyWorkflow {
 	return []models.ComfyWorkflow{
 		{
+			ID:          "preset-qwen21-pe-gguf",
+			Name:        "Qwen-Image-2.1 + PE 智能润色文生图 (GGUF)",
+			Category:    "t2i",
+			Description: "内置 QwenImage21PromptEnhancer 动态计算宽高比例与 2.3MP 分辨率，支持显存自动释放",
+			IsDefault:   false,
+			WorkflowJSON: `{
+  "107": {
+    "inputs": {
+      "text": "Hyper-realistic AAA game cinematic screenshot, shot on 35mm lens, deep atmospheric perspective."
+    },
+    "class_type": "Text",
+    "_meta": {
+      "title": "user prompt"
+    }
+  },
+  "140": {
+    "inputs": {
+      "images": ["191", 0]
+    },
+    "class_type": "PreviewImage",
+    "_meta": {
+      "title": "预览图像"
+    }
+  },
+  "167": {
+    "inputs": {
+      "clip_name": "qwen3vl_8b_bf16.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "加载CLIP"
+    }
+  },
+  "168": {
+    "inputs": {
+      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "加载VAE"
+    }
+  },
+  "186": {
+    "inputs": {
+      "unet_name": "qwen_image_2.1_bf16.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "UNet加载器"
+    }
+  },
+  "189": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": 157837549079443,
+      "steps": 25,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": 0,
+      "end_at_step": 9999,
+      "return_with_leftover_noise": "disable",
+      "model": ["186", 0],
+      "positive": ["241", 0],
+      "negative": ["242", 1],
+      "latent_image": ["242", 2]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "K采样器（高级）"
+    }
+  },
+  "191": {
+    "inputs": {
+      "samples": ["189", 0],
+      "vae": ["168", 0]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE解码"
+    }
+  },
+  "213": {
+    "inputs": {
+      "Prompt": ["107", 0],
+      "Task": "Auto (by images)",
+      "Seed": -1,
+      "Use Cache": true,
+      "Target Megapixels": 2.3,
+      "Aspect Ratio": "Auto (model decides)",
+      "Prompt Count": 1,
+      "Output Language": "Auto (official)",
+      "pe_model": ["235", 0]
+    },
+    "class_type": "QwenImage21PromptEnhancer",
+    "_meta": {
+      "title": "Qwen Image 2.1 Prompt Enhancer"
+    }
+  },
+  "235": {
+    "inputs": {
+      "T2I GGUF": "GGUF/prithivMLmods/Qwen-Image-2.1-PE-T2I-GGUF/Qwen-Image-2.1-PE-T2I.BF16.gguf",
+      "I2I GGUF": "GGUF/prithivMLmods/Qwen-Image-2.1-PE-I2I-GGUF/Qwen-Image-2.1-PE-I2I.BF16.gguf",
+      "Vision Model": "Qwen-Image-2.1-PE-I2I.mmproj-bf16.gguf",
+      "GPU Offload Layers": 256,
+      "Context Length": "16384",
+      "System Prompt File": "",
+      "Thinking": true,
+      "Unload Model After Generation": true,
+      "Plan Tokens": 799
+    },
+    "class_type": "QwenImage21PELoaderGGUF",
+    "_meta": {
+      "title": "Qwen Image 2.1 PE Loader (GGUF)"
+    }
+  },
+  "241": {
+    "inputs": {
+      "conditioning": ["242", 0],
+      "clip": ["167", 0]
+    },
+    "class_type": "PromptEnhancerReleaseTextEncoder",
+    "_meta": {
+      "title": "Release Text Encoder (VRAM)"
+    }
+  },
+  "242": {
+    "inputs": {
+      "prompts": ["256", 0],
+      "negative_prompt": "",
+      "resolution": 1024,
+      "width": ["213", 4],
+      "height": ["213", 5],
+      "clip": ["167", 0],
+      "vae": ["168", 0]
+    },
+    "class_type": "QwenImage21TextEncodeList",
+    "_meta": {
+      "title": "Text Encode Qwen Image 2.1 (List)"
+    }
+  },
+  "256": {
+    "inputs": {
+      "text_0": "",
+      "text": ["213", 0]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  }
+}`,
+			Mapping: models.ComfyWorkflowMapping{
+				Prompt:         &models.ComfyFieldRef{NodeID: "107", Field: "text"},
+				NegativePrompt: &models.ComfyFieldRef{NodeID: "242", Field: "negative_prompt"},
+				AspectRatio:    &models.ComfyFieldRef{NodeID: "213", Field: "Aspect Ratio"},
+				Megapixels:     &models.ComfyFieldRef{NodeID: "213", Field: "Target Megapixels"},
+				Seed:           &models.ComfyFieldRef{NodeID: "189", Field: "noise_seed"},
+				Steps:          &models.ComfyFieldRef{NodeID: "189", Field: "steps"},
+				CFG:            &models.ComfyFieldRef{NodeID: "189", Field: "cfg"},
+				OutputNodeID:   "140",
+			},
+		},
+		{
 			ID:        "preset-t2i-standard",
 			Name:      "标准文生图模板 (KSampler / Qwen / Flux)",
 			Category:  "t2i",
