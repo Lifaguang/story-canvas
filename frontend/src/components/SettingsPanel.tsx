@@ -170,7 +170,7 @@ export default function SettingsPanel() {
 
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => { if (e.target === e.currentTarget) toggleSettings(); }}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>模型 API & 系统设置</h2>
           <button className="modal-close" onClick={toggleSettings}>×</button>

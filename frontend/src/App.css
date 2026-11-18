@@ -1850,10 +1850,26 @@ a,
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  width: 520px;
+  width: min(520px, 92vw);
   max-height: 82vh;
   overflow-y: auto;
   box-shadow: var(--shadow-lg);
+}
+.modal.settings-modal {
+  width: min(840px, 92vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.modal.settings-modal .modal-header {
+  flex-shrink: 0;
+}
+.modal.settings-modal .modal-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
 }
 .modal-header {
   display: flex;

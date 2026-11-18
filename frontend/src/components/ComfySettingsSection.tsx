@@ -317,6 +317,9 @@ export default function ComfySettingsSection() {
         borderRadius: '8px',
         padding: '14px 16px',
         marginBottom: '20px',
+        width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
       }}
     >
       {/* 顶部标题栏 + 在线状态 */}
@@ -360,7 +363,7 @@ export default function ComfySettingsSection() {
       </p>
 
       {/* ComfyUI 服务地址栏 */}
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '12px', minWidth: 0 }}>
         <input
           type="text"
           value={baseUrl}
@@ -368,6 +371,7 @@ export default function ComfySettingsSection() {
           placeholder="ComfyUI 地址，默认 http://127.0.0.1:8188"
           style={{
             flex: 1,
+            minWidth: 0,
             padding: '7px 10px',
             fontSize: '12.5px',
             background: 'var(--bg-input, var(--surface))',
@@ -569,36 +573,42 @@ export default function ComfySettingsSection() {
             display: 'flex',
             flexDirection: 'column',
             gap: '10px',
+            width: '100%',
+            minWidth: 0,
+            boxSizing: 'border-box',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', minWidth: 0 }}>
+            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {editingWf.id ? `配置工作流映射：${editingWf.name}` : '导入 / 新建 ComfyUI 工作流'}
             </span>
             <button
               type="button"
               className="btn-sm"
               onClick={() => setEditingWf(null)}
-              style={{ fontSize: '11px', padding: '2px 8px' }}
+              style={{ fontSize: '11px', padding: '2px 8px', flexShrink: 0 }}
             >
               收起
             </button>
           </div>
 
           {/* 基本信息：名称 + 分类 + 默认勾选 */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '8px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', minWidth: 0 }}>
             <input
               type="text"
               value={editingWf.name}
               onChange={(e) => setEditingWf({ ...editingWf, name: e.target.value })}
               placeholder="工作流名称（如：Flux Dev 2K 文生图）"
               style={{
+                flex: '1 1 200px',
+                minWidth: 0,
                 padding: '6px 8px',
                 fontSize: '12px',
                 background: 'var(--bg-input, var(--surface-2))',
                 border: '1px solid var(--border)',
                 borderRadius: '4px',
                 color: 'var(--text)',
+                boxSizing: 'border-box',
               }}
             />
             <select
@@ -613,6 +623,8 @@ export default function ComfySettingsSection() {
                 border: '1px solid var(--border)',
                 borderRadius: '4px',
                 color: 'var(--text)',
+                maxWidth: '100%',
+                minWidth: 0,
               }}
             >
               <option value="t2i">文生图 (无参考图时自动匹配)</option>
@@ -630,8 +642,8 @@ export default function ComfySettingsSection() {
           </div>
 
           {/* 展开/收起原始 JSON 输入框 */}
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px', gap: '8px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 onClick={() => setShowRawJson(!showRawJson)}
@@ -684,284 +696,303 @@ export default function ComfySettingsSection() {
           </div>
 
           {/* 可视化节点与字段绑定表格 */}
-          {parsedNodes.length > 0 && (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
-                padding: '10px',
-                borderRadius: '6px',
-                background: 'rgba(255, 255, 255, 0.02)',
-                border: '1px solid var(--border)',
-              }}
-            >
-              <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text)' }}>
-                🎯 节点字段绑定（已为您自动推导，无对应参数的特殊工作流可留空沿用内置配置）：
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '138px 1fr', gap: '6px 10px', alignItems: 'center', fontSize: '12px' }}>
-                <span style={{ color: 'var(--text-muted)' }}>正向提示词 (Prompt):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.prompt)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, prompt: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 不注入正向提示词 --</option>
-                  {stringFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>反向提示词 (Neg):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.negative_prompt)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, negative_prompt: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 使用工作流内置反向词 --</option>
-                  {stringFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>画幅宽度 (Width):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.width)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, width: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 无固定像素宽度 / 沿用工作流内置 --</option>
-                  {numberFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>画幅高度 (Height):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.height)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, height: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 无固定像素高度 / 沿用工作流内置 --</option>
-                  {numberFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>动态比例 (Ratio):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.aspect_ratio)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, aspect_ratio: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 无动态比例槽位 --</option>
-                  {stringFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>像素档位 (Megapixels):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.megapixels)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, megapixels: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 无 Target Megapixels 槽位 --</option>
-                  {numberFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>随机种子 (Seed):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.seed)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, seed: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 不注入随机种子 --</option>
-                  {numberFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>采样步数 (Steps):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.steps)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, steps: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 未映射 / 沿用工作流内置步数 --</option>
-                  {numberFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>引导系数 (CFG):</span>
-                <select
-                  value={encodeFieldRef(editingWf.mapping.cfg)}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, cfg: decodeFieldRef(e.target.value) },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 未映射 / 沿用工作流内置 CFG --</option>
-                  {numberFieldOpts.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span style={{ color: 'var(--text-muted)' }}>输出图片节点:</span>
-                <select
-                  value={editingWf.mapping.output_node_id || ''}
-                  onChange={(e) =>
-                    setEditingWf({
-                      ...editingWf,
-                      mapping: { ...editingWf.mapping, output_node_id: e.target.value },
-                    })
-                  }
-                  style={{ padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                >
-                  <option value="">-- 自动取首个输出图片节点 --</option>
-                  {parsedNodes.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      #{n.id} {n.title} [{n.class_type}]
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 参考图槽位列表 */}
-              <div style={{ marginTop: '4px', borderTop: '1px dashed var(--border)', paddingTop: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                    连线参考图注入槽位 (LoadImage 节点，按连线顺序依次填入):
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    onClick={() => {
-                      const cur = editingWf.mapping.images || []
-                      const firstCandidate = decodeFieldRef(imageFieldOpts[0]?.value || stringFieldOpts[0]?.value || '')
-                      setEditingWf({
-                        ...editingWf,
-                        mapping: {
-                          ...editingWf.mapping,
-                          images: [...cur, firstCandidate || { node_id: '', field: 'image' }],
-                        },
-                      })
-                    }}
-                    style={{ fontSize: '11px', padding: '1px 6px' }}
-                  >
-                    + 添加参考图槽位
-                  </button>
+          {parsedNodes.length > 0 && (() => {
+            const mapperSelectStyle = {
+              width: '100%',
+              minWidth: 0,
+              maxWidth: '100%',
+              padding: '5px 8px',
+              fontSize: '11.5px',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border)',
+              borderRadius: '4px',
+              color: 'var(--text)',
+              boxSizing: 'border-box' as const,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }
+            return (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                  padding: '10px',
+                  borderRadius: '6px',
+                  background: 'rgba(255, 255, 255, 0.02)',
+                  border: '1px solid var(--border)',
+                  width: '100%',
+                  minWidth: 0,
+                  boxSizing: 'border-box',
+                }}
+              >
+                <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text)' }}>
+                  🎯 节点字段绑定（已为您自动推导，无对应参数的特殊工作流可留空沿用内置配置）：
                 </div>
 
-                {(editingWf.mapping.images || []).map((imgRef, idx) => (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                    <span style={{ fontSize: '11.5px', color: 'var(--accent)', width: '76px' }}>
-                      参考图 #{idx + 1}:
+                <div style={{ display: 'grid', gridTemplateColumns: '142px minmax(0, 1fr)', gap: '6px 10px', alignItems: 'center', fontSize: '12px', width: '100%', minWidth: 0 }}>
+                  <span style={{ color: 'var(--text-muted)' }}>正向提示词 (Prompt):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.prompt)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, prompt: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 不注入正向提示词 --</option>
+                    {stringFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>反向提示词 (Neg):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.negative_prompt)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, negative_prompt: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 使用工作流内置反向词 --</option>
+                    {stringFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>画幅宽度 (Width):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.width)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, width: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 无固定像素宽度 / 沿用工作流内置 --</option>
+                    {numberFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>画幅高度 (Height):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.height)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, height: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 无固定像素高度 / 沿用工作流内置 --</option>
+                    {numberFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>动态比例 (Ratio):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.aspect_ratio)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, aspect_ratio: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 无动态比例槽位 --</option>
+                    {stringFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>像素档位 (Megapixels):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.megapixels)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, megapixels: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 无 Target Megapixels 槽位 --</option>
+                    {numberFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>随机种子 (Seed):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.seed)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, seed: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 不注入随机种子 --</option>
+                    {numberFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>采样步数 (Steps):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.steps)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, steps: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 未映射 / 沿用工作流内置步数 --</option>
+                    {numberFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>引导系数 (CFG):</span>
+                  <select
+                    value={encodeFieldRef(editingWf.mapping.cfg)}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, cfg: decodeFieldRef(e.target.value) },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 未映射 / 沿用工作流内置 CFG --</option>
+                    {numberFieldOpts.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span style={{ color: 'var(--text-muted)' }}>输出图片节点:</span>
+                  <select
+                    value={editingWf.mapping.output_node_id || ''}
+                    onChange={(e) =>
+                      setEditingWf({
+                        ...editingWf,
+                        mapping: { ...editingWf.mapping, output_node_id: e.target.value },
+                      })
+                    }
+                    style={mapperSelectStyle}
+                  >
+                    <option value="">-- 自动取首个输出图片节点 --</option>
+                    {parsedNodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        #{n.id} {n.title} [{n.class_type}]
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 参考图槽位列表 */}
+                <div style={{ marginTop: '4px', borderTop: '1px dashed var(--border)', paddingTop: '8px', minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                      连线参考图注入槽位 (LoadImage 节点，按连线顺序依次填入):
                     </span>
-                    <select
-                      value={encodeFieldRef(imgRef)}
-                      onChange={(e) => {
-                        const decoded = decodeFieldRef(e.target.value)
-                        const nextImgs = [...(editingWf.mapping.images || [])]
-                        if (decoded) nextImgs[idx] = decoded
-                        setEditingWf({
-                          ...editingWf,
-                          mapping: { ...editingWf.mapping, images: nextImgs },
-                        })
-                      }}
-                      style={{ flex: 1, padding: '4px 6px', fontSize: '11.5px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
-                    >
-                      <option value="">-- 选择 LoadImage 节点的 image 字段 --</option>
-                      {(imageFieldOpts.length > 0 ? imageFieldOpts : stringFieldOpts).map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
                     <button
                       type="button"
-                      className="btn-sm danger"
+                      className="btn-sm"
                       onClick={() => {
-                        const nextImgs = (editingWf.mapping.images || []).filter((_, i) => i !== idx)
+                        const cur = editingWf.mapping.images || []
+                        const firstCandidate = decodeFieldRef(imageFieldOpts[0]?.value || stringFieldOpts[0]?.value || '')
                         setEditingWf({
                           ...editingWf,
-                          mapping: { ...editingWf.mapping, images: nextImgs },
+                          mapping: {
+                            ...editingWf.mapping,
+                            images: [...cur, firstCandidate || { node_id: '', field: 'image' }],
+                          },
                         })
                       }}
-                      style={{ padding: '2px 6px', fontSize: '11px' }}
+                      style={{ fontSize: '11px', padding: '1px 6px', flexShrink: 0 }}
                     >
-                      移除
+                      + 添加参考图槽位
                     </button>
                   </div>
-                ))}
+
+                  {(editingWf.mapping.images || []).map((imgRef, idx) => (
+                    <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px', minWidth: 0 }}>
+                      <span style={{ fontSize: '11.5px', color: 'var(--accent)', width: '76px', flexShrink: 0 }}>
+                        参考图 #{idx + 1}:
+                      </span>
+                      <select
+                        value={encodeFieldRef(imgRef)}
+                        onChange={(e) => {
+                          const decoded = decodeFieldRef(e.target.value)
+                          const nextImgs = [...(editingWf.mapping.images || [])]
+                          if (decoded) nextImgs[idx] = decoded
+                          setEditingWf({
+                            ...editingWf,
+                            mapping: { ...editingWf.mapping, images: nextImgs },
+                          })
+                        }}
+                        style={{ ...mapperSelectStyle, flex: 1 }}
+                      >
+                        <option value="">-- 选择 LoadImage 节点的 image 字段 --</option>
+                        {(imageFieldOpts.length > 0 ? imageFieldOpts : stringFieldOpts).map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn-sm danger"
+                        onClick={() => {
+                          const nextImgs = (editingWf.mapping.images || []).filter((_, i) => i !== idx)
+                          setEditingWf({
+                            ...editingWf,
+                            mapping: { ...editingWf.mapping, images: nextImgs },
+                          })
+                        }}
+                        style={{ padding: '2px 6px', fontSize: '11px', flexShrink: 0 }}
+                      >
+                        移除
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )
+          })()}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
             <button
