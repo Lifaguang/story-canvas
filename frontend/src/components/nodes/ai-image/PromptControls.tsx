@@ -1,5 +1,5 @@
 import { memo, useState } from 'react'
-import { Layers, Loader2, Palette, RefreshCw, Sparkles, Wand2, Lock, Dices } from 'lucide-react'
+import { Layers, Loader2, Palette, RefreshCw, Sparkles, Wand2, Lock, Dices, Sliders } from 'lucide-react'
 import { IMAGE_RATIO_OPTIONS, getRatioDimensions, type ResolutionTier } from '../../../utils/imageGen'
 import type { ComfyWorkflowData } from '../../../api'
 import type { ActiveWorkflowCapabilities } from '../../../utils/comfyWorkflow'
@@ -22,6 +22,8 @@ interface PromptControlsProps {
   seedLocked?: boolean
   onToggleSeedLock?: () => void
   lastSeed?: number | null
+  overrideCount?: number
+  onOpenNodeInspector?: () => void
   activeRefCount: number
   promptEmpty: boolean
   generating: boolean
@@ -50,6 +52,8 @@ export default memo(function PromptControls({
   seedLocked = false,
   onToggleSeedLock,
   lastSeed = null,
+  overrideCount = 0,
+  onOpenNodeInspector,
   activeRefCount,
   promptEmpty,
   generating,
@@ -139,7 +143,7 @@ export default memo(function PromptControls({
             <option value="auto">⚡ 自动匹配 ({autoModeHint})</option>
             {workflows.map((wf) => (
               <option key={wf.id} value={wf.id}>
-                [{wf.category === 'multi' ? '多图' : wf.category === 'edit' ? '编辑' : '文生图'}] {wf.name}
+                [{wf.category === 'universal' ? '全能' : wf.category === 'multi' ? '多图' : wf.category === 'edit' ? '编辑' : '文生图'}] {wf.name}
                 {wf.is_default ? ' ★' : ''}
               </option>
             ))}
@@ -337,26 +341,53 @@ export default memo(function PromptControls({
           </span>
         )}
 
-        {caps.hasNegativePrompt && (
-          <button
-            type="button"
-            disabled={generating || polishing}
-            onClick={() => setShowNegInput((v) => !v)}
-            title="展开或收起反向提示词输入框"
-            style={{
-              marginLeft: 'auto',
-              background: showNegInput || negativePrompt.trim() ? 'rgba(200, 155, 94, 0.14)' : 'var(--surface-2)',
-              border: `1px solid ${negativePrompt.trim() ? 'var(--accent)' : 'var(--border)'}`,
-              color: negativePrompt.trim() ? 'var(--accent)' : 'var(--text-muted)',
-              borderRadius: '4px',
-              padding: '2px 6px',
-              fontSize: '9.5px',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            反向词{negativePrompt.trim() ? ' •' : ''}
-          </button>
+        {(caps.hasNegativePrompt || onOpenNodeInspector) && (
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '4px' }}>
+            {caps.hasNegativePrompt && (
+              <button
+                type="button"
+                disabled={generating || polishing}
+                onClick={() => setShowNegInput((v) => !v)}
+                title="展开或收起反向提示词输入框"
+                style={{
+                  background: showNegInput || negativePrompt.trim() ? 'rgba(200, 155, 94, 0.14)' : 'var(--surface-2)',
+                  border: `1px solid ${negativePrompt.trim() ? 'var(--accent)' : 'var(--border)'}`,
+                  color: negativePrompt.trim() ? 'var(--accent)' : 'var(--text-muted)',
+                  borderRadius: '4px',
+                  padding: '2px 6px',
+                  fontSize: '9.5px',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                反向词{negativePrompt.trim() ? ' •' : ''}
+              </button>
+            )}
+            {onOpenNodeInspector && (
+              <button
+                type="button"
+                disabled={generating || polishing}
+                onClick={onOpenNodeInspector}
+                title="展开查看并自由修改当前 ComfyUI 工作流的全部节点与参数"
+                style={{
+                  background: overrideCount > 0 ? 'rgba(99, 102, 241, 0.18)' : 'var(--surface-2)',
+                  border: `1px solid ${overrideCount > 0 ? 'var(--accent)' : 'var(--border)'}`,
+                  color: overrideCount > 0 ? 'var(--accent)' : 'var(--text-muted)',
+                  borderRadius: '4px',
+                  padding: '2px 6px',
+                  fontSize: '9.5px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <Sliders size={9.5} />
+                <span>节点参数{overrideCount > 0 ? ` (${overrideCount})` : ''}</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 

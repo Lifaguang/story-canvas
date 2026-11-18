@@ -13,6 +13,8 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronUp,
+  Cpu,
+  Pin,
 } from 'lucide-react'
 import {
   comfyApi,
@@ -21,8 +23,11 @@ import {
   type ComfyNodeInfo,
   type ComfyFieldRef,
 } from '../api'
+import ComfyNodeInspector from './ComfyNodeInspector'
+import { parseNodesLocally } from '../utils/comfyWorkflow'
 
 const CATEGORY_LABELS: Record<string, { label: string; color: string; bg: string }> = {
+  universal: { label: '全能通用 (0/1/多图自动)', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)' },
   t2i: { label: '文生图 (T2I)', color: '#22c55e', bg: 'rgba(34, 197, 94, 0.14)' },
   edit: { label: '单图参考/编辑', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.14)' },
   multi: { label: '多图融合 (Multi)', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.14)' },
@@ -57,7 +62,7 @@ export default function ComfySettingsSection() {
   const [editingWf, setEditingWf] = useState<{
     id?: string
     name: string
-    category: 't2i' | 'edit' | 'multi'
+    category: 'universal' | 't2i' | 'edit' | 'multi'
     is_default: boolean
     workflow_json: string
     mapping: ComfyWorkflowMapping
@@ -66,6 +71,7 @@ export default function ComfySettingsSection() {
   const [parsing, setParsing] = useState(false)
   const [savingWf, setSavingWf] = useState(false)
   const [showRawJson, setShowRawJson] = useState(false)
+  const [editorTab, setEditorTab] = useState<'nodes' | 'mapping'>('nodes')
 
   const loadConfig = async () => {
     try {
@@ -115,33 +121,43 @@ export default function ComfySettingsSection() {
     if (!wf) {
       setEditingWf({
         name: '新建 ComfyUI 工作流',
-        category: 't2i',
+        category: 'universal',
         is_default: false,
         workflow_json: '',
-        mapping: {},
+        mapping: { detach_unused_images: true },
       })
       setParsedNodes([])
       setShowRawJson(true)
+      setEditorTab('mapping')
       return
     }
 
     setEditingWf({
       id: wf.id,
       name: wf.name,
-      category: (wf.category as 't2i' | 'edit' | 'multi') || 't2i',
+      category: (wf.category as 'universal' | 't2i' | 'edit' | 'multi') || 't2i',
       is_default: wf.is_default,
       workflow_json: wf.workflow_json,
       mapping: wf.mapping || {},
     })
     setShowRawJson(false)
+    setEditorTab('nodes')
+    // 先本地秒开完整节点列表，再用实时 ComfyUI /object_info 丰富下拉枚举和参数区间
+    setParsedNodes(parseNodesLocally(wf.workflow_json))
 
-    // 自动解析节点列表以供可视化下拉选择
     setParsing(true)
     try {
-      const res = await comfyApi.parseWorkflow(wf.workflow_json)
-      setParsedNodes(res.nodes || [])
+      const inspected = await comfyApi.inspectWorkflow(wf.id)
+      if (inspected?.nodes?.length) {
+        setParsedNodes(inspected.nodes)
+      }
     } catch {
-      setParsedNodes([])
+      try {
+        const res = await comfyApi.parseWorkflow(wf.workflow_json)
+        setParsedNodes(res.nodes || [])
+      } catch {
+        // 保留本地兜底解析结果
+      }
     } finally {
       setParsing(false)
     }
@@ -167,9 +183,13 @@ export default function ComfySettingsSection() {
         mapping: res.suggested_mapping || {},
       })
       setShowRawJson(false)
+      setEditorTab('nodes')
       setFeedback({
         ok: true,
-        msg: `已解析「${file.name}」(${res.nodes.length} 个节点)，自动识别了核心参数映射，请核对后点击下方保存。`,
+        msg:
+          res.suggested_category === 'universal'
+            ? `已解析「${file.name}」(${res.nodes.length} 个节点)，识别为【全能通用】工作流（自动适配 0 图 / 单图 / 多图，空闲参考槽自动断线）！`
+            : `已解析「${file.name}」(${res.nodes.length} 个节点)，已展开完整节点参数与自动映射，请核对后保存。`,
       })
     } catch (err: any) {
       setFeedback({
@@ -196,19 +216,96 @@ export default function ComfySettingsSection() {
           ? {
               ...prev,
               category: res.suggested_category || prev.category,
-              mapping: res.suggested_mapping || prev.mapping,
+              mapping: {
+                ...(res.suggested_mapping || prev.mapping),
+                exposed_params: prev.mapping.exposed_params,
+              },
             }
           : null,
       )
       setFeedback({
         ok: true,
-        msg: `成功识别 ${res.nodes.length} 个 ComfyUI 节点，并已完成自动映射推导！`,
+        msg: `成功解析 ${res.nodes.length} 个 ComfyUI 节点（含 /object_info 实时参数），并已完成自动映射推导！`,
       })
     } catch (err: any) {
       setFeedback({ ok: false, msg: err.message || 'JSON 解析失败' })
     } finally {
       setParsing(false)
     }
+  }
+
+  // 直接修改工作流模板中某节点的默认参数值
+  const handleUpdateWorkflowNodeValue = (nodeId: string, fieldName: string, value: any) => {
+    setEditingWf((prev) => {
+      if (!prev) return null
+      try {
+        const graph = JSON.parse(prev.workflow_json)
+        if (graph?.[nodeId]?.inputs) {
+          graph[nodeId].inputs[fieldName] = value
+          return { ...prev, workflow_json: JSON.stringify(graph, null, 2) }
+        }
+      } catch {
+        // ignore invalid raw json
+      }
+      return prev
+    })
+    setParsedNodes((prev) =>
+      prev.map((n) =>
+        n.id !== nodeId
+          ? n
+          : {
+              ...n,
+              fields: n.fields.map((f) => {
+                if (f.name !== fieldName) return f
+                const s = typeof value === 'string' ? value : JSON.stringify(value)
+                return {
+                  ...f,
+                  value,
+                  preview: s && s.length > 36 ? s.slice(0, 36) + '...' : s,
+                }
+              }),
+            },
+      ),
+    )
+  }
+
+  const handleToggleExposed = (ref: ComfyFieldRef) => {
+    setEditingWf((prev) => {
+      if (!prev) return null
+      const cur = prev.mapping.exposed_params || []
+      const exists = cur.some((r) => r.node_id === ref.node_id && r.field === ref.field)
+      const next = exists
+        ? cur.filter((r) => !(r.node_id === ref.node_id && r.field === ref.field))
+        : [...cur, ref]
+      return {
+        ...prev,
+        mapping: { ...prev.mapping, exposed_params: next },
+      }
+    })
+  }
+
+  const handleQuickAssignRole = (
+    role: 'prompt' | 'negative_prompt' | 'seed' | 'steps' | 'cfg' | 'image' | 'output',
+    ref: ComfyFieldRef,
+  ) => {
+    setEditingWf((prev) => {
+      if (!prev) return null
+      const m = { ...prev.mapping }
+      if (role === 'output') {
+        m.output_node_id = m.output_node_id === ref.node_id ? '' : ref.node_id
+      } else if (role === 'image') {
+        const cur = m.images || []
+        const exists = cur.some((im) => im.node_id === ref.node_id && im.field === ref.field)
+        m.images = exists
+          ? cur.filter((im) => !(im.node_id === ref.node_id && im.field === ref.field))
+          : [...cur, ref]
+      } else {
+        const curRef = m[role]
+        const isSame = curRef && curRef.node_id === ref.node_id && curRef.field === ref.field
+        m[role] = isSame ? undefined : ref
+      }
+      return { ...prev, mapping: m }
+    })
   }
 
   const handleSaveWorkflow = async () => {
@@ -292,9 +389,9 @@ export default function ComfySettingsSection() {
         if (!isImageLoader) continue
       }
       for (const f of n.fields) {
-        if (filterType === 'string' && f.type !== 'string') continue
+        if (filterType === 'string' && f.type !== 'string' && f.type !== 'combo') continue
         if (filterType === 'number' && f.type !== 'number') continue
-        if (filterType === 'image' && f.type !== 'string') continue
+        if (filterType === 'image' && f.type !== 'string' && f.type !== 'combo') continue
         const previewText = f.preview ? ` = ${f.preview}` : ''
         opts.push({
           value: `${n.id}:::${f.name}`,
@@ -519,6 +616,8 @@ export default function ComfySettingsSection() {
                     wf.mapping?.cfg ? `CFG:#${wf.mapping.cfg.node_id}` : null,
                     wf.mapping?.seed ? `种:#${wf.mapping.seed.node_id}` : null,
                     wf.mapping?.images?.length ? `参考图×${wf.mapping.images.length}` : null,
+                    wf.mapping?.detach_unused_images || wf.category === 'universal' ? '自动断图' : null,
+                    wf.mapping?.exposed_params?.length ? `📌×${wf.mapping.exposed_params.length}` : null,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -613,9 +712,18 @@ export default function ComfySettingsSection() {
             />
             <select
               value={editingWf.category}
-              onChange={(e) =>
-                setEditingWf({ ...editingWf, category: e.target.value as 't2i' | 'edit' | 'multi' })
-              }
+              onChange={(e) => {
+                const nextCat = e.target.value as 'universal' | 't2i' | 'edit' | 'multi'
+                setEditingWf({
+                  ...editingWf,
+                  category: nextCat,
+                  mapping: {
+                    ...editingWf.mapping,
+                    detach_unused_images:
+                      nextCat === 'universal' ? true : editingWf.mapping.detach_unused_images,
+                  },
+                })
+              }}
               style={{
                 padding: '6px 8px',
                 fontSize: '12px',
@@ -627,6 +735,7 @@ export default function ComfySettingsSection() {
                 minWidth: 0,
               }}
             >
+              <option value="universal">全能通用 (一套工作流自动识别 0/1/多图)</option>
               <option value="t2i">文生图 (无参考图时自动匹配)</option>
               <option value="edit">单图参考/编辑 (1张参考图时匹配)</option>
               <option value="multi">多图融合 (≥2张参考图时匹配)</option>
@@ -639,6 +748,40 @@ export default function ComfySettingsSection() {
               />
               设为默认
             </label>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '11.5px',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+              }}
+              title="启用后，当画布实际传入的参考图数量少于 LoadImage 节点数时，自动断开空闲参考图连线，实现一套工作流通吃无图/单图/多图"
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(editingWf.mapping.detach_unused_images) || editingWf.category === 'universal'}
+                disabled={editingWf.category === 'universal'}
+                onChange={(e) =>
+                  setEditingWf({
+                    ...editingWf,
+                    mapping: { ...editingWf.mapping, detach_unused_images: e.target.checked },
+                  })
+                }
+              />
+              <span>空闲 LoadImage 自动断线退化（单工作流适配 0 / 1 / 多图）</span>
+            </label>
+
+            {(editingWf.mapping.exposed_params?.length || 0) > 0 && (
+              <span style={{ fontSize: '11px', color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <Pin size={11} />
+                已固定 {editingWf.mapping.exposed_params!.length} 个参数直接显示在画布卡片
+              </span>
+            )}
           </div>
 
           {/* 展开/收起原始 JSON 输入框 */}
@@ -695,8 +838,83 @@ export default function ComfySettingsSection() {
             )}
           </div>
 
-          {/* 可视化节点与字段绑定表格 */}
-          {parsedNodes.length > 0 && (() => {
+          {/* 完整节点检查器 / 核心映射切换 Tab */}
+          {parsedNodes.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', borderBottom: '1px solid var(--border)', paddingBottom: '6px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setEditorTab('nodes')}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '5px',
+                  fontSize: '11.5px',
+                  fontWeight: editorTab === 'nodes' ? 600 : 400,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  background: editorTab === 'nodes' ? 'rgba(99, 102, 241, 0.16)' : 'transparent',
+                  border: `1px solid ${editorTab === 'nodes' ? 'var(--accent)' : 'var(--border)'}`,
+                  color: editorTab === 'nodes' ? 'var(--accent)' : 'var(--text-muted)',
+                }}
+              >
+                <Cpu size={12} />
+                <span>完整 ComfyUI 节点 ({parsedNodes.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditorTab('mapping')}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '5px',
+                  fontSize: '11.5px',
+                  fontWeight: editorTab === 'mapping' ? 600 : 400,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  background: editorTab === 'mapping' ? 'rgba(99, 102, 241, 0.16)' : 'transparent',
+                  border: `1px solid ${editorTab === 'mapping' ? 'var(--accent)' : 'var(--border)'}`,
+                  color: editorTab === 'mapping' ? 'var(--accent)' : 'var(--text-muted)',
+                }}
+              >
+                <Sliders size={12} />
+                <span>核心桥梁映射</span>
+              </button>
+              <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginLeft: 'auto' }}>
+                {editorTab === 'nodes'
+                  ? '可直改节点默认值，点 📌 固定任意参数到画布生图卡片'
+                  : '配置画布 Prompt / 参考图 / 尺寸与 ComfyUI 节点的绑定'}
+              </span>
+            </div>
+          )}
+
+          {/* Tab 1: 完整 ComfyUI 节点与参数浏览/直改 */}
+          {parsedNodes.length > 0 && editorTab === 'nodes' && (
+            <div
+              style={{
+                padding: '10px',
+                borderRadius: '6px',
+                background: 'rgba(255, 255, 255, 0.02)',
+                border: '1px solid var(--border)',
+                width: '100%',
+                minWidth: 0,
+                boxSizing: 'border-box',
+              }}
+            >
+              <ComfyNodeInspector
+                nodes={parsedNodes}
+                mapping={editingWf.mapping}
+                onChangeValue={handleUpdateWorkflowNodeValue}
+                onToggleExposed={handleToggleExposed}
+                onQuickAssignRole={handleQuickAssignRole}
+                maxHeight="420px"
+              />
+            </div>
+          )}
+
+          {/* Tab 2: 可视化核心节点与字段绑定表格 */}
+          {parsedNodes.length > 0 && editorTab === 'mapping' && (() => {
             const mapperSelectStyle = {
               width: '100%',
               minWidth: 0,

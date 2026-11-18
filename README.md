@@ -12,8 +12,8 @@
 | 模块 | 架构与特性 | 说明与收益 |
 | :--- | :--- | :--- |
 | **ComfyUI 原生工作流接入** | **零额外 Python 进程 + 复用 ComfyUI 极致显存优化 (`internal/comfy`)** | 彻底移除独立 Diffusers 常驻脚本，直接对接本地或局域网 ComfyUI (`http://127.0.0.1:8188`)；天然享受 ComfyUI 的 **Smart Memory Management / Tiled VAE / FP8 / GGUF**，生成 **2K 高清大图**再无爆显存顾虑 |
-| **三层工作流 JSON 映射** | **拓扑连线穿透推导 + 可视化节点/字段绑定器 + `SC_*` 标题约定** | 针对不同工作流结构差异：<br>1. **启发式拓扑与连线穿透**：自动逆向追踪采样器 `positive`/`negative` 连线（哪怕经过 `PrimitiveNode`/`ShowText` 中转也能穿透定位原始文本槽位）；<br>2. **设置面板可视化映射器**：导入任意 `Export (API)` JSON 后直接下拉绑定正反向词、宽高、种子、步数与多张 `LoadImage` 槽位，配置一次永久生效；<br>3. **`SC_*` 标题标记**：支持在 ComfyUI 内将节点标题改名为 `SC_PROMPT`、`SC_IMAGE_1` 等实现 100% 零配置精准识别 |
-| **多模态生图与实时步进** | **自动上传参考图 (`/upload/image`) + WebSocket 实时采样步数 + 锁种微调** | 根据画布上游连线参考图数量自动匹配 **文生图 (`t2i`) / 单图编辑 (`edit`) / 多图融合 (`multi`)** 模板；支持节点内实时显示 `ComfyUI 采样中 X / Y 步...`、随机抽卡与一键锁定种子 (`Seed Lock`) |
+| **全量节点检查与通用匹配** | **`universal` 全能通吃工作流 + `/object_info` 实时参数透视 + `SC_*` 约定** | 针对工作流自由度与结构差异：<br>1. **单工作流通吃 0/1/多图 (`universal`)**：适配 `QwenImage21PromptEnhancer` 等多模态工作流，执行时自动断开空闲 `LoadImage` 槽位，一套模板无缝兼容无图、单图与多图；<br>2. **完整 ComfyUI 节点检查器**：自动拉取 ComfyUI `/object_info` 实时下拉选项、边界与连线拓扑，支持在设置及画布卡片内直接查看并自由覆写任意节点参数 (`param_overrides`)、📌 固定字段至卡片表面；<br>3. **拓扑穿透 & `SC_*` 标题约定**：自动逆向追踪采样器至源头文本/参考图槽位，并兼容可视化绑定与 `SC_PROMPT`/`SC_IMAGE_1` 标题 |
+| **多模态生图与实时步进** | **自动上传参考图 (`/upload/image`) + WebSocket 实时采样步数 + 锁种微调** | 根据画布上游连线参考图数量优先匹配 **精确分类或 `全能通用 (universal)`** 模板；支持节点内实时显示 `ComfyUI 采样中 X / Y 步...`、随机抽卡与一键锁定种子 (`Seed Lock`) |
 | **生图提示词润色** | **AI 润色扩写 (`POST /api/ai/rewrite-image-prompt`)** | 支持一键调用默认 LLM 将简短小说片段扩写为高细节视觉描述，并在多图融合时自动规范 `<image1>` / `<image2>` 指代标签 |
 | **划选快速配图** | **选区气泡比例控制 (`AiImageGenMenuButton`) + 同步上游引用** | 划选正文直接选择 `1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3` 触发出图；`autoGen` 同步采集上游连线参考图，彻底消除首帧挂载竞态 |
 | **提示词框与连接点交互** | **三重滚轮事件隔离 + 近距感应精致锚点** | 提示词框内滚轮仅垂直滚动文字；节点左右连接点默认完全隐形（含选中态），仅在鼠标靠近或拖线时浮现，且与节点边缘 0 缝隙贴合 |
@@ -42,10 +42,11 @@ story-canvas/
 │   ├── models/models.go              # 数据模型定义 (Node, Edge, Doc, Conversation, Asset, ComfyWorkflow 等)
 │   ├── database/db.go                # 全局库 + 项目隔离库管理器 (WAL + 写锁 + comfy_workflows 表)
 │   ├── comfy/                        # ComfyUI 原生工作流解析与执行引擎
-│   │   ├── parser.go                 # API JSON 校验、三层启发式字段推导、连线穿透注入
+│   │   ├── parser.go                 # API JSON 校验、三层启发式字段推导、连线穿透与空闲参考图断线
+│   │   ├── schema.go                 # 并发拉取并缓存 ComfyUI /object_info 节点元数据与枚举约束
 │   │   ├── client.go                 # /system_stats 探活、/upload/image、WS 进度监听、/prompt 与 /view 下载
 │   │   ├── presets.go                # 内置标准文生图 / 单图编辑 / 多图融合预设工作流模板
-│   │   └── comfy_test.go             # 解析器、连线穿透与模拟 ComfyUI 服务端端到端单测
+│   │   └── comfy_test.go             # 解析器、连线穿透、全能断线、/object_info 与模拟端到端单测
 │   ├── storage/                      # SHA-256 去重资产分发、512px PNG/JPEG 缩略图、清理与单测
 │   │   ├── storage.go
 │   │   ├── thumbnail.go
@@ -60,7 +61,7 @@ story-canvas/
 │       ├── project_handlers.go       # 项目 CRUD 与物理文件删除
 │       ├── canvas_handlers.go        # 节点/连线 CRUD、上传、Base64 自动转存与 /api/assets/gc
 │       ├── doc_chat_handlers.go      # 文档、对话、上下文预览、摘要、实体提取与 Prompt 润色
-│       ├── comfy_handlers.go         # ComfyUI 配置、工作流解析/CRUD、实时进度与端到端生图落盘
+│       ├── comfy_handlers.go         # ComfyUI 配置、工作流解析/inspect/CRUD、实时进度与端到端生图落盘
 │       ├── provider_settings_handlers.go # LLM Provider 管理与系统设置
 │       ├── search_export_handlers.go # 全局搜索 (含对话) 与含资产导入导出
 │       └── handlers_test.go          # 端到端控制器单元测试
@@ -73,15 +74,15 @@ story-canvas/
         ├── api.ts                    # HTTP 客户端 (8088 业务 API + /api/comfy/* 工作流生图 API)
         ├── store.ts                  # Zustand 全局状态管理
         ├── types.ts                  # TypeScript 类型定义
-        ├── utils/                    # imageGen (1K/2K)、export、clipboard、position、retry 等工具
+        ├── utils/                    # imageGen (1K/2K)、comfyWorkflow、export、clipboard、position 等工具
         └── components/
             ├── Canvas.tsx / Toolbar.tsx / SidePanel.tsx / NodeModal.tsx
             ├── ContextMenu.tsx / EdgeContextMenu.tsx / ImportDialog.tsx / SearchPanel.tsx
-            ├── SettingsPanel.tsx / ComfySettingsSection.tsx # 设置面板与 ComfyUI 可视化工作流映射器
+            ├── SettingsPanel.tsx / ComfySettingsSection.tsx / ComfyNodeInspector.tsx # 设置与完整节点检查器
             ├── AiImageGenMenuButton.tsx / ExtractModal.tsx / PromptModal.tsx / ProjectList.tsx / LoginPage.tsx
             └── nodes/
                 ├── DocumentNode.tsx / ChatNode.tsx / ImageNode.tsx / GroupNode.tsx / ActionNode.tsx
-                ├── AiImageNode.tsx   # AI 配图工作台主节点 (支持工作流选择、实时步数、锁种微调)
+                ├── AiImageNode.tsx   # AI 配图工作台主节点 (工作流选择、固定参数、完整节点检查器、锁种)
                 └── ai-image/         # AiImageNode 模块化子组件与同步上下文解析
                     ├── upstream.ts
                     ├── RefImagesBar.tsx
@@ -101,25 +102,21 @@ Story Canvas 通过 Go 后端直接驱动 **ComfyUI**（默认地址 `http://127
 
 > 若不慎导入了普通 UI 格式的 JSON（含 `nodes`/`links` 数组），系统会自动拦截并给出清晰的导出指引。
 
-### 2. 三层字段映射机制（兼容任意千奇百怪的工作流）
-* **第一层：多跳拓扑与连线穿透推导（零配置）**  
-  导入 API JSON 时，后端会自动分析 `KSampler` / `KSamplerAdvanced` / `SamplerCustom` 的 `positive` 与 `negative` 输入链，支持多跳穿透 `ReleaseTextEncoder`、`ShowText`、`PromptEnhancer`、`PrimitiveString` 等中间节点直达源头文本槽位；同时自动识别固定 `width`/`height`、`Aspect Ratio` + `Target Megapixels`（适配 `QwenImage21PromptEnhancer` 等无固定宽高工作流）、`LoadImage` 参考图槽位与 `SaveImage`/`PreviewImage` 输出节点。
-* **第二层：设置面板可视化节点/字段绑定器（一劳永逸）**  
-  在设置面板点击任意工作流的 **「映射/编辑」**，即可通过下拉菜单直观绑定正反向提示词、固定宽高、动态比例、百万像素 (`Megapixels`)、种子、采样步数 (`Steps`)、`CFG`、多张参考图槽位与输出节点；若特殊工作流本身无宽高/步数/CFG 参数，对应槽位留空即可沿用工作流内置逻辑。
-* **第三层：ComfyUI 节点标题标记约定（高阶玩家可选）**  
-  在 ComfyUI 中将对应节点右键改名为以下标记，导入时 100% 最高优先级自动绑定：
-  * `SC_PROMPT`（或 `user prompt`）：正向提示词节点
-  * `SC_NEG_PROMPT`：反向提示词节点
-  * `SC_SIZE`：宽高尺寸节点
-  * `SC_SAMPLER` / `SC_SEED`：采样器与种子节点
-  * `SC_IMAGE_1`、`SC_IMAGE_2`、`SC_IMAGE_3`：第 1、2、3 张参考图 `LoadImage` 节点
-  * `SC_OUTPUT`：最终保存/预览输出节点
+### 2. 全能工作流与完整节点映射体系（自由且免繁琐匹配）
+* **`universal` 全能通用模式（单工作流自适应 0 / 1 / 多图）**  
+  针对 `QwenImage21PromptEnhancer` + `QwenImage21TextEncodeList` 等自带多图可选端口与 `Auto (by images)` 模式的工作流，导入时自动识别为 **「全能通用 (`universal`)」** 或可手动勾选 **「空闲 LoadImage 自动断线退化」**。在画布运行无图（T2I）、单图或少图任务时，后端会自动剥离多余的空闲 `LoadImage` 及其前处理节点并断开对应连线，**一套模板即可通吃全部生图场景**，无需拆成 3 份维护。
+* **完整 ComfyUI 节点检查器（含实时 `/object_info` 元数据）**  
+  在 **设置 → 工作流编辑** 或 **画布生图卡片 →「节点参数」** 中，系统会自动拉取本机 ComfyUI `/object_info/{class_type}` 接口，展示工作流内 **全部节点的上下游连线、真实下拉选项（采样器/调度器/Task/比例等）与数值边界**：
+  * 可直接在设置里修改工作流默认值、一键快速指定 `词` / `+图槽` / `设为输出`，也可点击任意字段右侧的 **📌 图标** 将其固定到画布生图卡片表面；
+  * 可在单张画布卡片中通过 `节点参数` 弹窗临时覆写任意节点参数（`param_overrides`）而不影响全局模板。
+* **多跳连线穿透 & `SC_*` 标题约定**  
+  导入 API JSON 时自动逆向穿透 `ReleaseTextEncoder`、`ShowText`、`PromptEnhancer`、`PrimitiveString` 等中间节点直达源头文本、宽高、`Aspect Ratio`、`Target Megapixels`、`PromptEnhancerLoadImage` 与 `SaveImage` / `H3SaveImage` / `PreviewImage`。在 ComfyUI 中将节点右键改名为 `SC_PROMPT`、`SC_NEG_PROMPT`、`SC_SIZE`、`SC_SAMPLER`、`SC_SEED`、`SC_IMAGE_1..N`、`SC_OUTPUT` 时同样享最高优先级自动绑定。
 
 ### 3. 画布多模态图像创作能力
-1. **自动匹配与手动指定工作流**：无参考图连线时自动选用 `文生图 (T2I)` 默认模板（内置标准模板与 `Qwen-Image-2.1 + PE GGUF` 模板），连入 1 张参考图自动切换 `单图编辑`，连入 ≥2 张参考图自动切换 `多图融合`；也可在节点下拉框手动指定任意工作流。
+1. **自动匹配与手动指定工作流**：按「精确分类自定义默认 → `全能通用 (universal)` 自定义默认 → 内置预设」顺序智能选型（无图 / 1 张编辑 / ≥2 张多图融合），也可在节点下拉框手动指定任意工作流。
 2. **自适应尺寸与动态比例**：若工作流使用 `Aspect Ratio` + `Target Megapixels`，节点会自动提供 **「🤖 自动比例 (模型决定)」** 与 `1K (~1.0MP)` / `2K (~2.3MP)` 档位；若工作流无任何外部尺寸字段，节点自动显示 **「📐 宽高尺寸由工作流内置控制」**；生成后画布节点严格按返回原图真实比例自适应尺寸。
-3. **采样步数 (`Steps`)、`CFG` 与反向词调节**：节点直接展示工作流内置默认 `Steps` 与 `CFG`（留空即沿用内置，填入数值即可临时覆盖；无对应字段时自动显示 `内置` 状态），并支持一键展开反向提示词输入。
-4. **锁种微调 (`Seed Lock`) 与随机抽卡**：生成满意构图后，点击节点上的 **「🎲 随机 / 🔒 锁种」** 按钮即可锁定当前 `seed_used` 微调提示词。
+3. **采样步数 (`Steps`)、`CFG`、反向词与任意节点覆写 (`节点参数`)**：节点直接展示工作流内置默认 `Steps`、`CFG` 与固定展示的 `📌 exposed_params`；点击 **「节点参数」** 可查看并覆写当前工作流任意节点的任意超参。
+4. **锁种微调 (`Seed Lock`) 与随机抽卡**：生成满意构图后，点击节点上的 **「🎲 随机 / 🔒 锁种」** 按钮即可锁定当前 `seed_used` 微调提示词或节点参数。
 
 ---
 

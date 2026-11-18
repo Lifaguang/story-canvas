@@ -312,13 +312,15 @@ export interface ComfyWorkflowMapping {
   steps?: ComfyFieldRef
   cfg?: ComfyFieldRef
   images?: ComfyFieldRef[]
+  detach_unused_images?: boolean
+  exposed_params?: ComfyFieldRef[]
   output_node_id?: string
 }
 
 export interface ComfyWorkflowData {
   id: string
   name: string
-  category: 't2i' | 'edit' | 'multi' | string
+  category: 'universal' | 't2i' | 'edit' | 'multi' | string
   description?: string
   workflow_json: string
   mapping: ComfyWorkflowMapping
@@ -329,14 +331,23 @@ export interface ComfyWorkflowData {
 
 export interface ComfyNodeFieldInfo {
   name: string
-  type: string
+  type: 'string' | 'number' | 'boolean' | 'combo' | 'link' | 'other' | string
+  value?: any
   preview: string
+  link_target?: string
+  options?: string[]
+  min?: number
+  max?: number
+  step?: number
+  optional?: boolean
 }
 
 export interface ComfyNodeInfo {
   id: string
   class_type: string
   title: string
+  display_name?: string
+  category?: string
   fields: ComfyNodeFieldInfo[]
 }
 
@@ -376,11 +387,16 @@ export const comfyApi = {
       ok: boolean
       nodes: ComfyNodeInfo[]
       suggested_mapping: ComfyWorkflowMapping
-      suggested_category: 't2i' | 'edit' | 'multi'
+      suggested_category: 'universal' | 't2i' | 'edit' | 'multi'
     }>('/comfy/parse-workflow', {
       method: 'POST',
       body: { workflow_json: workflowJson },
     }),
+
+  inspectWorkflow: (id: string) =>
+    req<{ ok: boolean; workflow: ComfyWorkflowData; nodes: ComfyNodeInfo[] }>(
+      `/comfy/workflows/${encodeURIComponent(id)}/inspect`,
+    ),
 
   getWorkflows: () => req<ComfyWorkflowData[]>('/comfy/workflows'),
 
@@ -423,6 +439,7 @@ export const comfyApi = {
     seed?: number
     image_urls?: string[]
     image_base64?: string
+    param_overrides?: Record<string, Record<string, any>>
   }) =>
     req<{
       success: boolean
@@ -442,5 +459,6 @@ export const comfyApi = {
 export const imageGenApi = comfyApi
 
 export default api
+
 
 

@@ -1,8 +1,9 @@
 import { memo, useRef, useState, useEffect, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { Handle, Position, NodeResizer, useReactFlow, useStore as useReactFlowStore } from 'reactflow'
-import { Sparkles, Wand2, Loader2, X, Copy, Check, Palette, Layers } from 'lucide-react'
+import { Sparkles, Wand2, Loader2, X, Copy, Check, Palette, Layers, Sliders, RotateCcw } from 'lucide-react'
 import { useStore } from '../../store'
-import { api, comfyApi, type ComfyWorkflowData } from '../../api'
+import { api, comfyApi, type ComfyWorkflowData, type ComfyNodeInfo, type ComfyNodeFieldInfo } from '../../api'
 import {
   getStoredRatio,
   setStoredRatio,
@@ -10,10 +11,11 @@ import {
   setStoredResolutionTier,
   type ResolutionTier,
 } from '../../utils/imageGen'
-import { extractWorkflowCapabilities } from '../../utils/comfyWorkflow'
+import { extractWorkflowCapabilities, parseNodesLocally } from '../../utils/comfyWorkflow'
 import { collectUpstreamContext, resolveNodeImageUrls, type RefImage } from './ai-image/upstream'
 import RefImagesBar from './ai-image/RefImagesBar'
 import PromptControls from './ai-image/PromptControls'
+import ComfyNodeInspector from '../ComfyNodeInspector'
 
 export type { RefImage }
 
@@ -67,6 +69,14 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
     typeof parsedData.seed_used === 'number' && parsedData.seed_used > 0 ? parsedData.seed_used : null,
   )
   const [seedLocked, setSeedLocked] = useState<boolean>(Boolean(parsedData.seed_locked))
+  const [paramOverrides, setParamOverrides] = useState<Record<string, Record<string, any>>>(() =>
+    parsedData.param_overrides && typeof parsedData.param_overrides === 'object'
+      ? parsedData.param_overrides
+      : {},
+  )
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectedNodes, setInspectedNodes] = useState<ComfyNodeInfo[]>([])
+  const [inspectLoading, setInspectLoading] = useState(false)
   const [progressText, setProgressText] = useState<string>('')
 
   const [generating, setGenerating] = useState<boolean>(
@@ -120,8 +130,192 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
   const activeRefImages = refImages.filter((img) => !excludedRefIds.has(img.nodeId))
   const workflowCaps = extractWorkflowCapabilities(workflows, workflowId, activeRefImages.length)
 
+  const overrideCount = Object.values(paramOverrides).reduce(
+    (sum, fMap) => sum + Object.keys(fMap || {}).length,
+    0,
+  )
+  const pinnedRefs = workflowCaps.workflow?.mapping?.exposed_params || []
+
+  useEffect(() => {
+    const activeWf = workflowCaps.workflow
+    if (!activeWf) {
+      setInspectedNodes([])
+      return
+    }
+    setInspectedNodes(parseNodesLocally(activeWf.workflow_json))
+
+    if (!inspectorOpen && !(activeWf.mapping?.exposed_params?.length)) {
+      return
+    }
+
+    let alive = true
+    setInspectLoading(true)
+    comfyApi
+      .inspectWorkflow(activeWf.id)
+      .then((res) => {
+        if (alive && Array.isArray(res?.nodes) && res.nodes.length > 0) {
+          setInspectedNodes(res.nodes)
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setInspectLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [workflowCaps.workflow?.id, workflowCaps.workflow?.workflow_json, inspectorOpen])
+
+  const handleChangeOverride = useCallback((nodeId: string, fieldName: string, value: any) => {
+    setParamOverrides((prev) => ({
+      ...prev,
+      [nodeId]: { ...(prev[nodeId] || {}), [fieldName]: value },
+    }))
+  }, [])
+
+  const handleResetOverride = useCallback((nodeId: string, fieldName: string) => {
+    setParamOverrides((prev) => {
+      const nodeMap = { ...(prev[nodeId] || {}) }
+      delete nodeMap[fieldName]
+      const next = { ...prev }
+      if (Object.keys(nodeMap).length === 0) {
+        delete next[nodeId]
+      } else {
+        next[nodeId] = nodeMap
+      }
+      return next
+    })
+  }, [])
+
+  const renderPinnedParams = (compact = false) => {
+    if (!pinnedRefs.length || !inspectedNodes.length) return null
+    const items = pinnedRefs
+      .map((ref) => {
+        const node = inspectedNodes.find((n) => n.id === ref.node_id)
+        const field = node?.fields.find((f) => f.name === ref.field)
+        if (!field || field.type === 'link') return null
+        return { ref, node, field }
+      })
+      .filter(Boolean) as Array<{ ref: { node_id: string; field: string }; node: ComfyNodeInfo; field: ComfyNodeFieldInfo }>
+
+    if (!items.length) return null
+    return (
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '4px 8px',
+          padding: compact ? '3px 5px' : '4px 6px',
+          borderRadius: '4px',
+          background: 'rgba(99, 102, 241, 0.08)',
+          border: '1px solid rgba(99, 102, 241, 0.25)',
+          alignItems: 'center',
+        }}
+      >
+        {items.map(({ ref, node, field }) => {
+          const hasCustom =
+            paramOverrides[ref.node_id] &&
+            Object.prototype.hasOwnProperty.call(paramOverrides[ref.node_id], ref.field)
+          const curVal = hasCustom ? paramOverrides[ref.node_id][ref.field] : field.value
+          const key = `${ref.node_id}:::${ref.field}`
+
+          return (
+            <label
+              key={key}
+              title={`来自节点 #${node.id} ${node.title} (${field.name})`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '9.5px',
+                color: hasCustom ? 'var(--accent)' : 'var(--text-muted)',
+              }}
+            >
+              <span style={{ whiteSpace: 'nowrap' }}>{field.name}:</span>
+              {field.type === 'combo' && field.options && field.options.length > 0 ? (
+                <select
+                  className="nodrag nopan"
+                  disabled={generating || polishing}
+                  value={curVal !== undefined && curVal !== null ? String(curVal) : ''}
+                  onChange={(e) => handleChangeOverride(ref.node_id, ref.field, e.target.value)}
+                  style={{
+                    maxWidth: '120px',
+                    background: 'var(--surface-2)',
+                    border: `1px solid ${hasCustom ? 'var(--accent)' : 'var(--border)'}`,
+                    borderRadius: '3px',
+                    color: 'var(--text)',
+                    fontSize: '9.5px',
+                    padding: '1px 4px',
+                  }}
+                >
+                  {field.options.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              ) : field.type === 'boolean' ? (
+                <input
+                  type="checkbox"
+                  className="nodrag nopan"
+                  disabled={generating || polishing}
+                  checked={Boolean(curVal)}
+                  onChange={(e) => handleChangeOverride(ref.node_id, ref.field, e.target.checked)}
+                />
+              ) : field.type === 'number' ? (
+                <input
+                  type="number"
+                  className="nodrag nopan"
+                  disabled={generating || polishing}
+                  value={curVal !== undefined && curVal !== null ? String(curVal) : ''}
+                  min={field.min}
+                  max={field.max}
+                  step={field.step ?? 'any'}
+                  onChange={(e) => {
+                    const n = Number(e.target.value)
+                    if (Number.isFinite(n)) handleChangeOverride(ref.node_id, ref.field, n)
+                  }}
+                  style={{
+                    width: '54px',
+                    background: 'var(--surface-2)',
+                    border: `1px solid ${hasCustom ? 'var(--accent)' : 'var(--border)'}`,
+                    borderRadius: '3px',
+                    color: 'var(--text)',
+                    fontSize: '9.5px',
+                    padding: '1px 4px',
+                    fontFamily: 'DM Mono, monospace',
+                  }}
+                />
+              ) : (
+                <input
+                  type="text"
+                  className="nodrag nopan"
+                  disabled={generating || polishing}
+                  value={typeof curVal === 'string' ? curVal : curVal != null ? String(curVal) : ''}
+                  onChange={(e) => handleChangeOverride(ref.node_id, ref.field, e.target.value)}
+                  style={{
+                    width: '92px',
+                    background: 'var(--surface-2)',
+                    border: `1px solid ${hasCustom ? 'var(--accent)' : 'var(--border)'}`,
+                    borderRadius: '3px',
+                    color: 'var(--text)',
+                    fontSize: '9.5px',
+                    padding: '1px 4px',
+                  }}
+                />
+              )}
+            </label>
+          )
+        })}
+      </div>
+    )
+  }
+
   const handleWorkflowIdChange = useCallback(
     (nextId: string) => {
+      if (nextId !== workflowId) {
+        setParamOverrides({})
+      }
       setWorkflowId(nextId)
       const nextCaps = extractWorkflowCapabilities(workflows, nextId, activeRefImages.length)
       if (
@@ -134,7 +328,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
         setAspectRatio(getStoredRatio())
       }
     },
-    [workflows, activeRefImages.length, aspectRatio],
+    [workflows, workflowId, activeRefImages.length, aspectRatio],
   )
 
   const toggleExcludeRef = useCallback((nodeId: string) => {
@@ -293,6 +487,12 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
         ? '1:1'
         : targetRatio
 
+    const cleanOverrides: Record<string, Record<string, any>> = {}
+    for (const [nid, fm] of Object.entries(paramOverrides)) {
+      if (fm && Object.keys(fm).length > 0) cleanOverrides[nid] = fm
+    }
+    const hasOverrides = Object.keys(cleanOverrides).length > 0
+
     try {
       const res = await comfyApi.generate({
         task_id: taskId,
@@ -305,6 +505,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
         cfg: validCfg,
         seed: seedLocked && lastSeed ? lastSeed : -1,
         image_urls: refSrcs,
+        param_overrides: hasOverrides ? cleanOverrides : undefined,
       })
 
       if (res && res.url) {
@@ -332,6 +533,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
           workflow_name: res.workflow_name,
           seed_used: res.seed_used,
           seed_locked: seedLocked,
+          param_overrides: hasOverrides ? cleanOverrides : undefined,
           autoGen: false,
           ref_count: refSrcs.length,
           width: imgWidth,
@@ -719,6 +921,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 }}
               />
 
+              {renderPinnedParams(true)}
+
               <PromptControls
                 aspectRatio={aspectRatio}
                 onAspectRatioChange={(r) => {
@@ -743,6 +947,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 seedLocked={seedLocked}
                 onToggleSeedLock={() => setSeedLocked((prev) => !prev)}
                 lastSeed={lastSeed}
+                overrideCount={overrideCount}
+                onOpenNodeInspector={() => setInspectorOpen(true)}
                 activeRefCount={activeRefImages.length}
                 promptEmpty={!prompt.trim()}
                 generating={generating}
@@ -1069,6 +1275,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               }}
             />
 
+            {renderPinnedParams(false)}
+
             <PromptControls
               aspectRatio={aspectRatio}
               onAspectRatioChange={(r) => {
@@ -1093,6 +1301,8 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               seedLocked={seedLocked}
               onToggleSeedLock={() => setSeedLocked((prev) => !prev)}
               lastSeed={lastSeed}
+              overrideCount={overrideCount}
+              onOpenNodeInspector={() => setInspectorOpen(true)}
               activeRefCount={activeRefImages.length}
               promptEmpty={!prompt.trim()}
               generating={generating}
@@ -1111,6 +1321,152 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
           <Handle type="source" position={Position.Right} />
         </div>
       )}
+
+      {inspectorOpen &&
+        workflowCaps.workflow &&
+        createPortal(
+          <div
+            className="nodrag nopan nowheel"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setInspectorOpen(false)
+            }}
+            onWheel={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(0, 0, 0, 0.58)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 'min(780px, 94vw)',
+                maxHeight: '86vh',
+                display: 'flex',
+                flexDirection: 'column',
+                borderRadius: '10px',
+                background: 'var(--surface, #16181f)',
+                border: '1px solid var(--border)',
+                boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 16px',
+                  borderBottom: '1px solid var(--border)',
+                  gap: '10px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flexWrap: 'wrap' }}>
+                  <Sliders size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>
+                    ComfyUI 完整节点参数：{workflowCaps.workflow.name}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '10.5px',
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                      background: 'rgba(99, 102, 241, 0.16)',
+                      color: 'var(--accent)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {workflowCaps.workflow.category === 'universal'
+                      ? '全能通用 (0/1/多图自动)'
+                      : workflowCaps.workflow.category === 'multi'
+                      ? '多图融合'
+                      : workflowCaps.workflow.category === 'edit'
+                      ? '单图编辑'
+                      : '文生图'}
+                  </span>
+                  {inspectLoading && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--text-muted)' }}>
+                      <Loader2 size={11} className="spin" />
+                      同步实时 ComfyUI /object_info...
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  {overrideCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      onClick={() => setParamOverrides({})}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        fontSize: '11.5px',
+                        padding: '4px 10px',
+                      }}
+                    >
+                      <RotateCcw size={11} />
+                      <span>全部重置 ({overrideCount})</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-sm primary"
+                    onClick={() => setInspectorOpen(false)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '11.5px',
+                      padding: '4px 12px',
+                    }}
+                  >
+                    <X size={12} />
+                    <span>完成</span>
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ padding: '14px 16px', overflowY: 'auto', flex: 1 }}>
+                <ComfyNodeInspector
+                  nodes={inspectedNodes}
+                  overrides={paramOverrides}
+                  onChangeValue={handleChangeOverride}
+                  onResetField={handleResetOverride}
+                  mapping={workflowCaps.workflow.mapping}
+                  maxHeight="58vh"
+                />
+              </div>
+
+              <div
+                style={{
+                  padding: '8px 16px',
+                  borderTop: '1px solid var(--border)',
+                  fontSize: '11px',
+                  color: 'var(--text-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>
+                  此处修改仅对当前画布卡片本次/后续生图生效；若需把常用字段固定到卡片表面，可在「设置 → ComfyUI 工作流」中点击参数右侧的 📌 图标。
+                </span>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </>
   )
 })

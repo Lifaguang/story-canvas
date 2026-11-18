@@ -133,24 +133,26 @@ type ComfyFieldRef struct {
 
 // ComfyWorkflowMapping 定义画布参数到 ComfyUI 工作流节点字段的显式绑定关系
 type ComfyWorkflowMapping struct {
-	Prompt         *ComfyFieldRef  `json:"prompt,omitempty"`
-	NegativePrompt *ComfyFieldRef  `json:"negative_prompt,omitempty"`
-	Width          *ComfyFieldRef  `json:"width,omitempty"`
-	Height         *ComfyFieldRef  `json:"height,omitempty"`
-	AspectRatio    *ComfyFieldRef  `json:"aspect_ratio,omitempty"`
-	Megapixels     *ComfyFieldRef  `json:"megapixels,omitempty"`
-	Seed           *ComfyFieldRef  `json:"seed,omitempty"`
-	Steps          *ComfyFieldRef  `json:"steps,omitempty"`
-	CFG            *ComfyFieldRef  `json:"cfg,omitempty"`
-	Images         []ComfyFieldRef `json:"images,omitempty"`
-	OutputNodeID   string          `json:"output_node_id,omitempty"`
+	Prompt             *ComfyFieldRef  `json:"prompt,omitempty"`
+	NegativePrompt     *ComfyFieldRef  `json:"negative_prompt,omitempty"`
+	Width              *ComfyFieldRef  `json:"width,omitempty"`
+	Height             *ComfyFieldRef  `json:"height,omitempty"`
+	AspectRatio        *ComfyFieldRef  `json:"aspect_ratio,omitempty"`
+	Megapixels         *ComfyFieldRef  `json:"megapixels,omitempty"`
+	Seed               *ComfyFieldRef  `json:"seed,omitempty"`
+	Steps              *ComfyFieldRef  `json:"steps,omitempty"`
+	CFG                *ComfyFieldRef  `json:"cfg,omitempty"`
+	Images             []ComfyFieldRef `json:"images,omitempty"`
+	DetachUnusedImages bool            `json:"detach_unused_images,omitempty"` // 为真或 category=="universal" 时自动剥离未传入参考图的 LoadImage 节点连线
+	ExposedParams      []ComfyFieldRef `json:"exposed_params,omitempty"`       // 固定到画布卡片上直接可调的任意 ComfyUI 节点字段
+	OutputNodeID       string          `json:"output_node_id,omitempty"`
 }
 
 // ComfyWorkflow 存储于全局数据库的 ComfyUI 工作流模板
 type ComfyWorkflow struct {
 	ID           string               `json:"id"`
 	Name         string               `json:"name"`
-	Category     string               `json:"category"` // "t2i" | "edit" | "multi"
+	Category     string               `json:"category"` // "universal" | "t2i" | "edit" | "multi"
 	Description  string               `json:"description"`
 	WorkflowJSON string               `json:"workflow_json"`
 	Mapping      ComfyWorkflowMapping `json:"mapping"`
@@ -159,18 +161,28 @@ type ComfyWorkflow struct {
 	UpdatedAt    string               `json:"updated_at"`
 }
 
-// ComfyNodeFieldInfo 供前端可视化绑定器展示的单个输入字段描述
+// ComfyNodeFieldInfo 供前端可视化节点检查器展示的完整输入字段描述
 type ComfyNodeFieldInfo struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"` // "string" | "number" | "boolean" | "link"
-	Preview string `json:"preview"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"` // "string" | "number" | "boolean" | "combo" | "link" | "other"
+	Value      any      `json:"value,omitempty"`
+	Preview    string   `json:"preview"`
+	LinkTarget string   `json:"link_target,omitempty"`
+	Options    []string `json:"options,omitempty"` // 来自 ComfyUI /object_info 的下拉可选项
+	Min        *float64 `json:"min,omitempty"`
+	Max        *float64 `json:"max,omitempty"`
+	Step       *float64 `json:"step,omitempty"`
+	Optional   bool     `json:"optional,omitempty"`
 }
 
-// ComfyNodeInfo 供前端可视化绑定器展示的单个工作流节点信息
+// ComfyNodeInfo 供前端可视化节点检查器展示的单个完整工作流节点信息
 type ComfyNodeInfo struct {
-	ID        string               `json:"id"`
-	Title     string               `json:"title"`
-	ClassType string               `json:"class_type"`
-	Fields    []ComfyNodeFieldInfo `json:"fields"`
+	ID          string               `json:"id"`
+	Title       string               `json:"title"`
+	ClassType   string               `json:"class_type"`
+	DisplayName string               `json:"display_name,omitempty"`
+	Category    string               `json:"category,omitempty"`
+	Fields      []ComfyNodeFieldInfo `json:"fields"`
 }
+
 

@@ -134,6 +134,7 @@ func (h *RouterHandler) registerRoutes() {
 	m.HandleFunc("POST /api/comfy/parse-workflow", h.handleParseComfyWorkflow)
 	m.HandleFunc("GET /api/comfy/workflows", h.handleListComfyWorkflows)
 	m.HandleFunc("POST /api/comfy/workflows", h.handleCreateComfyWorkflow)
+	m.HandleFunc("GET /api/comfy/workflows/{id}/inspect", h.handleInspectComfyWorkflow)
 	m.HandleFunc("PUT /api/comfy/workflows/{id}", h.handleUpdateComfyWorkflow)
 	m.HandleFunc("DELETE /api/comfy/workflows/{id}", h.handleDeleteComfyWorkflow)
 	m.HandleFunc("POST /api/comfy/workflows/reset-presets", h.handleResetComfyPresets)

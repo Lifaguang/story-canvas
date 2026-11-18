@@ -130,6 +130,10 @@ func getComfyWorkflowByID(id string) (*models.ComfyWorkflow, error) {
 	return &wf, nil
 }
 
+func isBuiltinPresetID(id string) bool {
+	return strings.HasPrefix(id, "preset-")
+}
+
 func selectComfyWorkflowForTask(requestedID string, refImageCount int) (*models.ComfyWorkflow, error) {
 	requestedID = strings.TrimSpace(requestedID)
 	if requestedID != "" && requestedID != "auto" {
@@ -143,21 +147,38 @@ func selectComfyWorkflowForTask(requestedID string, refImageCount int) (*models.
 		return nil, fmt.Errorf("未配置任何 ComfyUI 工作流模板，请先在设置中导入或恢复预设工作流")
 	}
 
-	preferredCategories := []string{"t2i"}
+	primaryCat := "t2i"
+	preferredCategories := []string{"t2i", "universal"}
 	if refImageCount == 1 {
-		preferredCategories = []string{"edit", "multi", "t2i"}
+		primaryCat = "edit"
+		preferredCategories = []string{"edit", "universal", "multi", "t2i"}
 	} else if refImageCount >= 2 {
-		preferredCategories = []string{"multi", "edit", "t2i"}
+		primaryCat = "multi"
+		preferredCategories = []string{"multi", "universal", "edit", "t2i"}
 	}
 
+	// 1. 用户自定义的精确分类默认模板
+	for i := range workflows {
+		if !isBuiltinPresetID(workflows[i].ID) && workflows[i].Category == primaryCat && workflows[i].IsDefault {
+			return &workflows[i], nil
+		}
+	}
+	// 2. 用户自定义的全能/通用默认模板 (自动适应无图/单图/多图)
+	for i := range workflows {
+		if !isBuiltinPresetID(workflows[i].ID) && workflows[i].Category == "universal" && workflows[i].IsDefault {
+			return &workflows[i], nil
+		}
+	}
+	// 3. 精确分类默认模板 (含内置预设) 或全能默认模板
 	for _, cat := range preferredCategories {
-		// 优先匹配该分类下的默认模板
 		for i := range workflows {
 			if workflows[i].Category == cat && workflows[i].IsDefault {
 				return &workflows[i], nil
 			}
 		}
-		// 其次匹配该分类下的任意模板
+	}
+	// 4. 按优先级兜底任意可用模板
+	for _, cat := range preferredCategories {
 		for i := range workflows {
 			if workflows[i].Category == cat {
 				return &workflows[i], nil
@@ -241,11 +262,35 @@ func (h *RouterHandler) handleParseComfyWorkflow(w http.ResponseWriter, r *http.
 		return
 	}
 
+	enrichedNodes := comfy.EnrichNodesWithObjectInfo(getComfyBaseURL(), summary.Nodes)
+
 	jsonOK(w, map[string]any{
 		"ok":                 true,
-		"nodes":              summary.Nodes,
+		"nodes":              enrichedNodes,
 		"suggested_mapping":  summary.SuggestedMapping,
 		"suggested_category": summary.SuggestedCategory,
+	})
+}
+
+func (h *RouterHandler) handleInspectComfyWorkflow(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	wf, err := getComfyWorkflowByID(id)
+	if err != nil {
+		jsonErr(w, "未找到该工作流模板", 404)
+		return
+	}
+
+	summary, err := comfy.ParseAndAnalyzeWorkflow(wf.WorkflowJSON)
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	enrichedNodes := comfy.EnrichNodesWithObjectInfo(getComfyBaseURL(), summary.Nodes)
+	jsonOK(w, map[string]any{
+		"ok":       true,
+		"workflow": wf,
+		"nodes":    enrichedNodes,
 	})
 }
 
@@ -269,6 +314,8 @@ func isMappingEmpty(m models.ComfyWorkflowMapping) bool {
 		m.Steps == nil &&
 		m.CFG == nil &&
 		len(m.Images) == 0 &&
+		len(m.ExposedParams) == 0 &&
+		!m.DetachUnusedImages &&
 		m.OutputNodeID == ""
 }
 
@@ -327,9 +374,11 @@ func (h *RouterHandler) handleCreateComfyWorkflow(w http.ResponseWriter, r *http
 		return
 	}
 
+	enrichedNodes := comfy.EnrichNodesWithObjectInfo(getComfyBaseURL(), summary.Nodes)
+
 	jsonOK(w, map[string]any{
 		"workflow": wf,
-		"nodes":    summary.Nodes,
+		"nodes":    enrichedNodes,
 	})
 }
 
@@ -573,19 +622,20 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	projectID := getProjectIDFromRequest(r)
 
 	var req struct {
-		TaskID         string   `json:"task_id"`
-		WorkflowID     string   `json:"workflow_id"`
-		Prompt         string   `json:"prompt"`
-		NegativePrompt string   `json:"negative_prompt"`
-		AspectRatio    string   `json:"aspect_ratio"`
-		Size           string   `json:"size"`
-		Width          int      `json:"width"`
-		Height         int      `json:"height"`
-		Steps          int      `json:"steps"`
-		CFG            float64  `json:"cfg"`
-		Seed           int64    `json:"seed"`
-		ImageURLs      []string `json:"image_urls"`
-		ImageBase64    string   `json:"image_base64"`
+		TaskID         string                    `json:"task_id"`
+		WorkflowID     string                    `json:"workflow_id"`
+		Prompt         string                    `json:"prompt"`
+		NegativePrompt string                    `json:"negative_prompt"`
+		AspectRatio    string                    `json:"aspect_ratio"`
+		Size           string                    `json:"size"`
+		Width          int                       `json:"width"`
+		Height         int                       `json:"height"`
+		Steps          int                       `json:"steps"`
+		CFG            float64                   `json:"cfg"`
+		Seed           int64                     `json:"seed"`
+		ImageURLs      []string                  `json:"image_urls"`
+		ImageBase64    string                    `json:"image_base64"`
+		ParamOverrides map[string]map[string]any `json:"param_overrides"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonErr(w, "解析生图请求失败: "+err.Error(), 400)
@@ -645,6 +695,7 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	}
 
 	promptMap, seedUsed, err := comfy.BuildExecutablePrompt(wf.WorkflowJSON, wf.Mapping, comfy.ExecParams{
+		Category:       wf.Category,
 		Prompt:         req.Prompt,
 		NegativePrompt: req.NegativePrompt,
 		Width:          width,
@@ -655,6 +706,7 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		Steps:          req.Steps,
 		CFG:            req.CFG,
 		UploadedImages: uploadedNames,
+		ParamOverrides: req.ParamOverrides,
 	})
 	if err != nil {
 		jsonErr(w, "构建 ComfyUI 执行参数失败: "+err.Error(), 400)

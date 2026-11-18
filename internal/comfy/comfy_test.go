@@ -278,6 +278,195 @@ func TestSpecialWorkflowWithoutSizeStepsCFG(t *testing.T) {
 	}
 }
 
+func TestUniversalWorkflowDetachUnusedImagesAndParamOverrides(t *testing.T) {
+	const universalJSON = `{
+  "10": {
+    "class_type": "Text",
+    "inputs": { "text": "base" },
+    "_meta": { "title": "SC_PROMPT" }
+  },
+  "30": {
+    "class_type": "LoadImage",
+    "inputs": { "image": "old_ref1.png" },
+    "_meta": { "title": "SC_IMAGE_1" }
+  },
+  "31": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": { "image": ["30", 0], "megapixels": 1.0 }
+  },
+  "32": {
+    "class_type": "LoadImage",
+    "inputs": { "image": "old_ref2.png" },
+    "_meta": { "title": "SC_IMAGE_2" }
+  },
+  "213": {
+    "class_type": "QwenImage21PromptEnhancer",
+    "inputs": {
+      "Prompt": ["10", 0],
+      "Task": "Auto (by images)",
+      "Output Language": "Auto (official)",
+      "image1": ["31", 0],
+      "image2": ["32", 0]
+    }
+  },
+  "189": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "noise_seed": 12345,
+      "steps": 25,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "positive": ["213", 0]
+    }
+  },
+  "140": {
+    "class_type": "PreviewImage",
+    "inputs": { "images": ["189", 0] }
+  }
+}`
+
+	summary, err := ParseAndAnalyzeWorkflow(universalJSON)
+	if err != nil {
+		t.Fatalf("ParseAndAnalyzeWorkflow failed: %v", err)
+	}
+	m := summary.SuggestedMapping
+	if len(m.Images) != 2 {
+		t.Fatalf("expected 2 LoadImage slots, got %+v", m.Images)
+	}
+
+	// 验证解析出了完整 Value
+	for _, n := range summary.Nodes {
+		if n.ID == "189" {
+			foundSampler := false
+			for _, f := range n.Fields {
+				if f.Name == "sampler_name" && f.Value == "euler" {
+					foundSampler = true
+				}
+			}
+			if !foundSampler {
+				t.Fatalf("expected full scalar Value='euler' on node 189 sampler_name")
+			}
+		}
+	}
+
+	// Case A: 0 张参考图 -> 自动剥离 30/31/32 节点及其在 213 上的可选连线，同时自由覆盖任意参数
+	graph0, _, err := BuildExecutablePrompt(universalJSON, m, ExecParams{
+		Category:       "universal",
+		Prompt:         "雪夜孤城",
+		Seed:           999,
+		UploadedImages: nil,
+		ParamOverrides: map[string]map[string]any{
+			"189": {"sampler_name": "dpmpp_2m", "scheduler": "karras"},
+			"213": {"Output Language": "Chinese"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt 0-img failed: %v", err)
+	}
+	if _, exists30 := graph0["30"]; exists30 {
+		t.Fatalf("expected unused LoadImage #30 removed in universal 0-img mode")
+	}
+	if _, exists31 := graph0["31"]; exists31 {
+		t.Fatalf("expected downstream scaler #31 removed when #30 unused")
+	}
+	if _, exists32 := graph0["32"]; exists32 {
+		t.Fatalf("expected unused LoadImage #32 removed in universal 0-img mode")
+	}
+	n213_0 := graph0["213"].(map[string]any)["inputs"].(map[string]any)
+	if _, hasImg1 := n213_0["image1"]; hasImg1 {
+		t.Fatalf("expected detached image1 input on 213, still present: %v", n213_0["image1"])
+	}
+	if _, hasImg2 := n213_0["image2"]; hasImg2 {
+		t.Fatalf("expected detached image2 input on 213, still present: %v", n213_0["image2"])
+	}
+	if n213_0["Output Language"] != "Chinese" {
+		t.Fatalf("expected ParamOverrides Output Language='Chinese', got %v", n213_0["Output Language"])
+	}
+	n189_0 := graph0["189"].(map[string]any)["inputs"].(map[string]any)
+	if n189_0["sampler_name"] != "dpmpp_2m" || n189_0["scheduler"] != "karras" {
+		t.Fatalf("expected ParamOverrides on 189 applied, got sampler=%v scheduler=%v", n189_0["sampler_name"], n189_0["scheduler"])
+	}
+
+	// Case B: 1 张参考图 -> 保留 30 & 31 并注入 ref1.png，仅剥离未使用的 32 & 213.image2
+	graph1, _, err := BuildExecutablePrompt(universalJSON, m, ExecParams{
+		Category:       "universal",
+		Prompt:         "将人物换成红衣",
+		Seed:           1001,
+		UploadedImages: []string{"uploaded_1.png"},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt 1-img failed: %v", err)
+	}
+	n30_1 := graph1["30"].(map[string]any)["inputs"].(map[string]any)
+	if n30_1["image"] != "uploaded_1.png" {
+		t.Fatalf("expected 30.image='uploaded_1.png', got %v", n30_1["image"])
+	}
+	if _, exists31 := graph1["31"]; !exists31 {
+		t.Fatalf("expected scaler #31 preserved when #30 used")
+	}
+	if _, exists32 := graph1["32"]; exists32 {
+		t.Fatalf("expected unused LoadImage #32 removed in 1-img mode")
+	}
+	n213_1 := graph1["213"].(map[string]any)["inputs"].(map[string]any)
+	if _, hasImg1 := n213_1["image1"]; !hasImg1 {
+		t.Fatalf("expected 213.image1 preserved in 1-img mode")
+	}
+	if _, hasImg2 := n213_1["image2"]; hasImg2 {
+		t.Fatalf("expected unused 213.image2 removed in 1-img mode")
+	}
+}
+
+func TestObjectInfoEnrichmentMock(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/object_info/KSampler" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"KSampler": {
+					"display_name": "K采样器",
+					"category": "sampling",
+					"input": {
+						"required": {
+							"sampler_name": [["euler", "dpmpp_2m"]],
+							"cfg": ["FLOAT", {"default": 8.0, "min": 0.0, "max": 30.0, "step": 0.5}]
+						},
+						"optional": {}
+					}
+				}
+			}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	summary, err := ParseAndAnalyzeWorkflow(`{
+		"3": {
+			"class_type": "KSampler",
+			"inputs": { "sampler_name": "euler", "cfg": 7.0 }
+		}
+	}`)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	enriched := EnrichNodesWithObjectInfo(srv.URL, summary.Nodes)
+	if len(enriched) != 1 || enriched[0].DisplayName != "K采样器" {
+		t.Fatalf("expected DisplayName='K采样器', got %+v", enriched)
+	}
+	var gotCombo, gotCfg bool
+	for _, f := range enriched[0].Fields {
+		if f.Name == "sampler_name" && f.Type == "combo" && len(f.Options) == 2 {
+			gotCombo = true
+		}
+		if f.Name == "cfg" && f.Min != nil && *f.Min == 0 && f.Max != nil && *f.Max == 30 && f.Step != nil && *f.Step == 0.5 {
+			gotCfg = true
+		}
+	}
+	if !gotCombo || !gotCfg {
+		t.Fatalf("expected enriched combo & cfg bounds, got %+v", enriched[0].Fields)
+	}
+}
+
 func TestComfyClientEndToEndMockServer(t *testing.T) {
 	var pngBuf bytes.Buffer
 	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))

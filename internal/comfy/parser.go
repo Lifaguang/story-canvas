@@ -21,16 +21,18 @@ type ParsedWorkflowSummary struct {
 
 // ExecParams 单次画布触发 ComfyUI 生图的注入参数
 type ExecParams struct {
+	Category       string
 	Prompt         string
 	NegativePrompt string
 	Width          int
 	Height         int
-	AspectRatio    string // "1:1", "16:9", "auto", etc.
+	AspectRatio    string // "1:1", "16:9", "auto", "workflow"
 	SizeTier       string // "1k" | "2k" | "original"
 	Steps          int
 	CFG            float64
 	Seed           int64
 	UploadedImages []string
+	ParamOverrides map[string]map[string]any // nodeID -> fieldName -> value
 }
 
 type rawComfyNode struct {
@@ -57,27 +59,34 @@ func isLinkValue(v any) (string, bool) {
 	return srcID, okStr && okIdx && srcID != ""
 }
 
-func classifyFieldValue(v any) (string, string) {
+func classifyFieldValue(v any) (string, string, string) {
 	if srcID, ok := isLinkValue(v); ok {
-		return "link", fmt.Sprintf("-> 节点 #%s", srcID)
+		slotIdx := 0
+		if arr, okArr := v.([]any); okArr && len(arr) == 2 {
+			if n, okNum := arr[1].(float64); okNum {
+				slotIdx = int(n)
+			}
+		}
+		target := fmt.Sprintf("#%s[%d]", srcID, slotIdx)
+		return "link", fmt.Sprintf("-> 节点 #%s", srcID), target
 	}
 	switch val := v.(type) {
 	case string:
 		runes := []rune(strings.ReplaceAll(val, "\n", " "))
 		if len(runes) > 36 {
-			return "string", string(runes[:36]) + "..."
+			return "string", string(runes[:36]) + "...", ""
 		}
-		return "string", val
+		return "string", val, ""
 	case float64:
 		if val == float64(int64(val)) {
-			return "number", fmt.Sprintf("%d", int64(val))
+			return "number", fmt.Sprintf("%d", int64(val)), ""
 		}
-		return "number", fmt.Sprintf("%g", val)
+		return "number", fmt.Sprintf("%g", val), ""
 	case bool:
-		return "boolean", fmt.Sprintf("%v", val)
+		return "boolean", fmt.Sprintf("%v", val), ""
 	default:
 		b, _ := json.Marshal(v)
-		return "other", string(b)
+		return "other", string(b), ""
 	}
 }
 
@@ -145,12 +154,18 @@ func ParseAndAnalyzeWorkflow(rawJSON string) (*ParsedWorkflowSummary, error) {
 
 		fields := make([]models.ComfyNodeFieldInfo, 0, len(fieldNames))
 		for _, fk := range fieldNames {
-			fType, preview := classifyFieldValue(rn.Inputs[fk])
-			fields = append(fields, models.ComfyNodeFieldInfo{
-				Name:    fk,
-				Type:    fType,
-				Preview: preview,
-			})
+			rawVal := rn.Inputs[fk]
+			fType, preview, linkTarget := classifyFieldValue(rawVal)
+			fieldInfo := models.ComfyNodeFieldInfo{
+				Name:       fk,
+				Type:       fType,
+				Preview:    preview,
+				LinkTarget: linkTarget,
+			}
+			if fType != "link" {
+				fieldInfo.Value = rawVal
+			}
+			fields = append(fields, fieldInfo)
 		}
 
 		nodesList = append(nodesList, models.ComfyNodeInfo{
@@ -442,8 +457,8 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 			}
 		}
 
-		// 参考图节点 (LoadImage)
-		if ct == "LoadImage" || ct == "LoadImageMask" || strings.HasPrefix(ct, "LoadImage") {
+		// 参考图节点 (LoadImage / PromptEnhancerLoadImage 等)
+		if ct == "LoadImage" || ct == "LoadImageMask" || strings.Contains(ct, "LoadImage") {
 			if _, ok := rn.Inputs["image"]; ok && !seenImageNodes[id] {
 				m.Images = append(m.Images, models.ComfyFieldRef{NodeID: id, Field: "image"})
 				seenImageNodes[id] = true
@@ -516,8 +531,8 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 			}
 		}
 
-		// 输出节点优先选 SaveImage，次选 PreviewImage
-		if ct == "SaveImage" || ct == "ImageSave" {
+		// 输出节点优先选 SaveImage / H3SaveImage，次选 PreviewImage
+		if ct == "SaveImage" || ct == "ImageSave" || ct == "H3SaveImage" {
 			if m.OutputNodeID == "" {
 				m.OutputNodeID = id
 			}
@@ -615,7 +630,63 @@ func getScalarString(graph map[string]map[string]any, ref *models.ComfyFieldRef)
 	return s
 }
 
-// BuildExecutablePrompt 根据映射配置将画布参数安全注入到 ComfyUI 工作流副本中
+func isSingleImagePrepNode(classType string) bool {
+	ct := strings.ToLower(classType)
+	return strings.HasPrefix(ct, "imagescale") ||
+		strings.HasPrefix(ct, "imageresize") ||
+		strings.HasPrefix(ct, "imagecrop") ||
+		strings.Contains(ct, "imagescaletototalpixels") ||
+		ct == "imageinvert" ||
+		ct == "prepimageforclipvision" ||
+		strings.HasPrefix(ct, "getimagesize")
+}
+
+// detachUnusedImageChain 在通用/多模态合一工作流未提供第 i 张参考图时，安全移除空闲 LoadImage
+// （及其仅作单一前置缩放/裁剪的辅助节点），并将下游多模态节点上的对应可选连线键移除，从而自动切回无图/少图模式。
+func detachUnusedImageChain(graph map[string]map[string]any, rootNodeID string) {
+	if rootNodeID == "" {
+		return
+	}
+	toRemove := map[string]bool{rootNodeID: true}
+	changed := true
+	for changed {
+		changed = false
+		for id, node := range graph {
+			if toRemove[id] {
+				continue
+			}
+			ct, _ := node["class_type"].(string)
+			if !isSingleImagePrepNode(ct) {
+				continue
+			}
+			inputs, _ := node["inputs"].(map[string]any)
+			for _, v := range inputs {
+				if upID, isLink := isLinkValue(v); isLink && toRemove[upID] {
+					toRemove[id] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+
+	for id := range toRemove {
+		delete(graph, id)
+	}
+	for _, node := range graph {
+		inputs, ok := node["inputs"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for fk, fv := range inputs {
+			if upID, isLink := isLinkValue(fv); isLink && toRemove[upID] {
+				delete(inputs, fk)
+			}
+		}
+	}
+}
+
+// BuildExecutablePrompt 根据映射配置与自由节点参数覆盖，构建可执行 ComfyUI 工作流图
 func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, params ExecParams) (map[string]any, int64, error) {
 	var graph map[string]map[string]any
 	if err := json.Unmarshal([]byte(rawJSON), &graph); err != nil {
@@ -669,6 +740,26 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		setFieldWithLinkPenetration(graph, mapping.CFG, params.CFG, []string{"cfg", "guidance", "value", "float"}, true)
 	}
 
+	// 自由覆盖：支持从画布 ComfyUI 节点检查器直改任意节点的任意参数（如 sampler_name / scheduler / Task / Target Megapixels 等）
+	for nodeID, fieldMap := range params.ParamOverrides {
+		node, ok := graph[nodeID]
+		if !ok {
+			continue
+		}
+		inputs, ok := node["inputs"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for fk, fv := range fieldMap {
+			if existing, exists := inputs[fk]; exists {
+				if _, isLink := isLinkValue(existing); isLink {
+					continue
+				}
+			}
+			inputs[fk] = fv
+		}
+	}
+
 	seedUsed := params.Seed
 	if seedUsed < 0 {
 		seedUsed = generateRandomSeed()
@@ -681,6 +772,13 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		if i < len(mapping.Images) && strings.TrimSpace(imgName) != "" {
 			ref := mapping.Images[i]
 			setFieldWithLinkPenetration(graph, &ref, imgName, []string{"image"}, false)
+		}
+	}
+
+	// 万能/全能工作流或启用 DetachUnusedImages 时：未填入参考图的 LoadImage 槽位自动断线跳过
+	if mapping.DetachUnusedImages || params.Category == "universal" {
+		for i := len(params.UploadedImages); i < len(mapping.Images); i++ {
+			detachUnusedImageChain(graph, mapping.Images[i].NodeID)
 		}
 	}
 

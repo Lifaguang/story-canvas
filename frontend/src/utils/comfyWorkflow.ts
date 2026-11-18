@@ -1,4 +1,4 @@
-import type { ComfyWorkflowData, ComfyFieldRef } from '../api'
+import type { ComfyWorkflowData, ComfyFieldRef, ComfyNodeInfo, ComfyNodeFieldInfo } from '../api'
 
 export interface ActiveWorkflowCapabilities {
   workflow?: ComfyWorkflowData
@@ -18,9 +18,16 @@ export interface ActiveWorkflowCapabilities {
   defaultNegativePrompt?: string
 }
 
+function isBuiltinPresetId(id: string): boolean {
+  return id.startsWith('preset-')
+}
+
 /**
  * 与后端 selectComfyWorkflowForTask 完全一致的自动工作流选择逻辑：
- * 无参考图 -> t2i；1 张参考图 -> edit/multi/t2i；>=2 张参考图 -> multi/edit/t2i
+ * 1. 用户自定义精确分类默认模板
+ * 2. 用户自定义全能通用 (universal) 默认模板（一套工作流通吃无图/单图/多图）
+ * 3. 精确分类或全能默认模板（含内置预设）
+ * 4. 兜底匹配列表
  */
 export function resolveActiveWorkflow(
   workflows: ComfyWorkflowData[],
@@ -35,12 +42,34 @@ export function resolveActiveWorkflow(
     if (matched) return matched
   }
 
+  const primaryCat = refImageCount >= 2 ? 'multi' : refImageCount === 1 ? 'edit' : 't2i'
   const preferredCategories =
-    refImageCount >= 2 ? ['multi', 'edit', 't2i'] : refImageCount === 1 ? ['edit', 'multi', 't2i'] : ['t2i']
+    refImageCount >= 2
+      ? ['multi', 'universal', 'edit', 't2i']
+      : refImageCount === 1
+      ? ['edit', 'universal', 'multi', 't2i']
+      : ['t2i', 'universal']
 
+  // 1. 用户自定义精确分类默认模板
+  const userExactDef = workflows.find(
+    (w) => !isBuiltinPresetId(w.id) && w.category === primaryCat && w.is_default,
+  )
+  if (userExactDef) return userExactDef
+
+  // 2. 用户自定义全能通用默认模板
+  const userUniDef = workflows.find(
+    (w) => !isBuiltinPresetId(w.id) && w.category === 'universal' && w.is_default,
+  )
+  if (userUniDef) return userUniDef
+
+  // 3. 精确分类默认模板（含内置）或 universal 默认模板
   for (const cat of preferredCategories) {
     const def = workflows.find((w) => w.category === cat && w.is_default)
     if (def) return def
+  }
+
+  // 4. 兜底任意可用模板
+  for (const cat of preferredCategories) {
     const anyMatch = workflows.find((w) => w.category === cat)
     if (anyMatch) return anyMatch
   }
@@ -55,7 +84,6 @@ function readNodeInputValue(graph: Record<string, any> | null, ref?: ComfyFieldR
     return undefined
   }
   const val = node.inputs[ref.field]
-  // 忽略连线数组 ["nodeId", slot]
   if (Array.isArray(val)) return undefined
   return val
 }
@@ -111,4 +139,67 @@ export function extractWorkflowCapabilities(
     defaultAspectRatio: asString(readNodeInputValue(graph, m.aspect_ratio)),
     defaultNegativePrompt: asString(readNodeInputValue(graph, m.negative_prompt)),
   }
+}
+
+/**
+ * 本地快速解析工作流 JSON 为完整的节点列表（在 /inspect /object_info 返回前提供零延迟兜底视图）
+ */
+export function parseNodesLocally(workflowJson?: string): ComfyNodeInfo[] {
+  if (!workflowJson) return []
+  let graph: Record<string, any>
+  try {
+    graph = JSON.parse(workflowJson)
+  } catch {
+    return []
+  }
+  if (!graph || typeof graph !== 'object' || Array.isArray(graph.nodes)) return []
+
+  const ids = Object.keys(graph)
+    .filter((id) => graph[id] && typeof graph[id] === 'object' && graph[id].class_type)
+    .sort((a, b) => {
+      const na = Number(a)
+      const nb = Number(b)
+      if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb
+      return a.localeCompare(b)
+    })
+
+  return ids.map((id) => {
+    const node = graph[id]
+    const inputs = node.inputs && typeof node.inputs === 'object' ? node.inputs : {}
+    const fields: ComfyNodeFieldInfo[] = Object.keys(inputs)
+      .sort()
+      .map((fk) => {
+        const val = inputs[fk]
+        if (Array.isArray(val) && val.length === 2) {
+          return {
+            name: fk,
+            type: 'link',
+            preview: `-> 节点 #${val[0]}`,
+            link_target: `#${val[0]}[${val[1]}]`,
+          }
+        }
+        if (typeof val === 'boolean') {
+          return { name: fk, type: 'boolean', value: val, preview: String(val) }
+        }
+        if (typeof val === 'number') {
+          return { name: fk, type: 'number', value: val, preview: String(val) }
+        }
+        if (typeof val === 'string') {
+          return {
+            name: fk,
+            type: 'string',
+            value: val,
+            preview: val.length > 36 ? val.slice(0, 36) + '...' : val,
+          }
+        }
+        return { name: fk, type: 'other', value: val, preview: JSON.stringify(val) }
+      })
+
+    return {
+      id,
+      class_type: String(node.class_type),
+      title: String(node._meta?.title || node.class_type),
+      fields,
+    }
+  })
 }
