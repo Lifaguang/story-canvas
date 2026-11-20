@@ -446,8 +446,8 @@ export default function Toolbar() {
               toolbarAutoHide
                 ? {
                     color: 'var(--accent)',
-                    backgroundColor: 'rgba(200, 155, 94, 0.16)',
-                    borderColor: 'var(--accent)',
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-border)',
                   }
                 : undefined
             }

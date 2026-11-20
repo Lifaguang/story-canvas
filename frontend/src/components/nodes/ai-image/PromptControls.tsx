@@ -105,8 +105,8 @@ export default memo(function PromptControls({
                   : `当前随机抽卡（点击锁定上次种子: ${lastSeed}）`
               }
               style={{
-                background: seedLocked ? 'rgba(200, 155, 94, 0.18)' : 'var(--surface-2)',
-                border: `1px solid ${seedLocked ? 'var(--accent)' : 'var(--border)'}`,
+                background: seedLocked ? 'var(--accent-soft)' : 'var(--surface-2)',
+                border: `1px solid ${seedLocked ? 'var(--accent-border)' : 'var(--border)'}`,
                 color: seedLocked ? 'var(--accent)' : 'var(--text-muted)',
                 borderRadius: '4px',
                 padding: '3px 6px',
@@ -160,8 +160,8 @@ export default memo(function PromptControls({
               onClick={onOpenNodeInspector}
               title="展开查看并设置当前 ComfyUI 工作流的全部节点参数（比例、尺寸、步数、CFG、采样器、反向词等）"
               style={{
-                background: overrideCount > 0 ? 'rgba(99, 102, 241, 0.18)' : 'var(--surface-2)',
-                border: `1px solid ${overrideCount > 0 ? 'var(--accent)' : 'var(--border)'}`,
+                background: overrideCount > 0 ? 'var(--accent-soft)' : 'var(--surface-2)',
+                border: `1px solid ${overrideCount > 0 ? 'var(--accent-border)' : 'var(--border)'}`,
                 color: overrideCount > 0 ? 'var(--accent)' : 'var(--text-muted)',
                 borderRadius: '4px',
                 padding: '3px 7px',

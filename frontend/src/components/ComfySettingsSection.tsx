@@ -26,10 +26,10 @@ import ComfyNodeInspector from './ComfyNodeInspector'
 import { parseNodesLocally } from '../utils/comfyWorkflow'
 
 const CATEGORY_LABELS: Record<string, { label: string; color: string; bg: string }> = {
-  universal: { label: '全能通用 (0/1/多图自动)', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)' },
-  t2i: { label: '文生图 (T2I)', color: '#22c55e', bg: 'rgba(34, 197, 94, 0.14)' },
-  edit: { label: '参考生图', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.14)' },
-  multi: { label: '参考生图 (多槽)', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.14)' },
+  universal: { label: '全能通用 (0/1/多图自动)', color: 'var(--warning-text)', bg: 'var(--warning-bg)' },
+  t2i: { label: '文生图 (T2I)', color: 'var(--success-text)', bg: 'var(--success-bg)' },
+  edit: { label: '参考生图', color: 'var(--accent)', bg: 'var(--accent-soft)' },
+  multi: { label: '参考生图 (多槽)', color: 'var(--doc-role-color)', bg: 'var(--doc-role-bg)' },
 }
 
 function encodeFieldRef(ref?: ComfyFieldRef | null): string {
@@ -398,8 +398,8 @@ export default function ComfySettingsSection() {
   return (
     <div
       style={{
-        background: 'rgba(99, 102, 241, 0.05)',
-        border: '1px solid rgba(99, 102, 241, 0.22)',
+        background: 'var(--surface-subtle)',
+        border: '1px solid var(--border)',
         borderRadius: '8px',
         padding: '14px 16px',
         marginBottom: '20px',
@@ -424,9 +424,9 @@ export default function ComfySettingsSection() {
               padding: '2px 8px',
               borderRadius: '999px',
               fontWeight: 600,
-              background: online ? 'rgba(34, 197, 94, 0.15)' : 'rgba(148, 163, 184, 0.15)',
-              color: online ? '#22c55e' : 'var(--text-muted)',
-              border: `1px solid ${online ? 'rgba(34, 197, 94, 0.3)' : 'rgba(148, 163, 184, 0.2)'}`,
+              background: online ? 'var(--success-bg)' : 'var(--surface-2)',
+              color: online ? 'var(--success-text)' : 'var(--text-muted)',
+              border: `1px solid ${online ? 'var(--success-border)' : 'var(--border)'}`,
             }}
           >
             {online
@@ -489,9 +489,9 @@ export default function ComfySettingsSection() {
             alignItems: 'center',
             gap: '6px',
             marginBottom: '12px',
-            background: feedback.ok ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-            color: feedback.ok ? '#22c55e' : '#ef4444',
-            border: `1px solid ${feedback.ok ? 'rgba(34, 197, 94, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
+            background: feedback.ok ? 'var(--success-bg)' : 'var(--danger-bg)',
+            color: feedback.ok ? 'var(--success-text)' : 'var(--danger-text)',
+            border: `1px solid ${feedback.ok ? 'var(--success-border)' : 'var(--danger-border)'}`,
           }}
         >
           {feedback.ok ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
@@ -539,7 +539,7 @@ export default function ComfySettingsSection() {
             padding: '12px',
             borderRadius: '6px',
             border: '1px dashed var(--border)',
-            background: 'rgba(255, 255, 255, 0.02)',
+            background: 'var(--surface-subtle)',
             fontSize: '12px',
             color: 'var(--text-muted)',
             lineHeight: 1.5,
@@ -564,8 +564,8 @@ export default function ComfySettingsSection() {
                 justifyContent: 'space-between',
                 padding: '8px 10px',
                 borderRadius: '6px',
-                background: isEditingThis ? 'rgba(99, 102, 241, 0.12)' : 'var(--surface, rgba(255,255,255,0.03))',
-                border: `1px solid ${isEditingThis ? 'var(--accent)' : 'var(--border)'}`,
+                background: isEditingThis ? 'var(--accent-soft)' : 'var(--surface)',
+                border: `1px solid ${isEditingThis ? 'var(--accent-border)' : 'var(--border)'}`,
                 gap: '8px',
               }}
             >
@@ -592,8 +592,8 @@ export default function ComfySettingsSection() {
                       fontSize: '10px',
                       padding: '1px 6px',
                       borderRadius: '4px',
-                      background: 'rgba(234, 179, 8, 0.16)',
-                      color: '#eab308',
+                      background: 'var(--warning-bg)',
+                      color: 'var(--warning-text)',
                       fontWeight: 600,
                     }}
                   >
@@ -769,9 +769,9 @@ export default function ComfySettingsSection() {
                     style={{
                       padding: '8px 10px',
                       borderRadius: '5px',
-                      background: 'rgba(245, 158, 11, 0.12)',
-                      border: '1px solid rgba(245, 158, 11, 0.45)',
-                      color: '#fbbf24',
+                      background: 'var(--warning-bg)',
+                      border: '1px solid var(--warning-border)',
+                      color: 'var(--warning-text)',
                       fontSize: '11.5px',
                       lineHeight: 1.45,
                       display: 'flex',
@@ -921,8 +921,8 @@ export default function ComfySettingsSection() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  background: editorTab === 'nodes' ? 'rgba(99, 102, 241, 0.16)' : 'transparent',
-                  border: `1px solid ${editorTab === 'nodes' ? 'var(--accent)' : 'var(--border)'}`,
+                  background: editorTab === 'nodes' ? 'var(--accent-soft)' : 'transparent',
+                  border: `1px solid ${editorTab === 'nodes' ? 'var(--accent-border)' : 'var(--border)'}`,
                   color: editorTab === 'nodes' ? 'var(--accent)' : 'var(--text-muted)',
                 }}
               >
@@ -941,8 +941,8 @@ export default function ComfySettingsSection() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  background: editorTab === 'mapping' ? 'rgba(99, 102, 241, 0.16)' : 'transparent',
-                  border: `1px solid ${editorTab === 'mapping' ? 'var(--accent)' : 'var(--border)'}`,
+                  background: editorTab === 'mapping' ? 'var(--accent-soft)' : 'transparent',
+                  border: `1px solid ${editorTab === 'mapping' ? 'var(--accent-border)' : 'var(--border)'}`,
                   color: editorTab === 'mapping' ? 'var(--accent)' : 'var(--text-muted)',
                 }}
               >
@@ -951,7 +951,7 @@ export default function ComfySettingsSection() {
               </button>
               <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginLeft: 'auto' }}>
                 {editorTab === 'nodes'
-                  ? '可直改节点默认值，点 📌 固定任意参数到画布生图卡片'
+                  ? '可直改节点默认值，点 📌 固定常用参数到生图编辑面板'
                   : '配置画布 Prompt / 参考图 / 尺寸与 ComfyUI 节点的绑定'}
               </span>
             </div>
@@ -963,7 +963,7 @@ export default function ComfySettingsSection() {
               style={{
                 padding: '10px',
                 borderRadius: '6px',
-                background: 'rgba(255, 255, 255, 0.02)',
+                background: 'var(--surface-subtle)',
                 border: '1px solid var(--border)',
                 width: '100%',
                 minWidth: 0,
@@ -1016,7 +1016,7 @@ export default function ComfySettingsSection() {
                   gap: '8px',
                   padding: '10px',
                   borderRadius: '6px',
-                  background: 'rgba(255, 255, 255, 0.02)',
+                  background: 'var(--surface-subtle)',
                   border: '1px solid var(--border)',
                   width: '100%',
                   minWidth: 0,

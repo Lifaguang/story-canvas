@@ -361,9 +361,9 @@ export default function ComfyNodeInspector({
               key={node.id}
               style={{
                 borderRadius: '6px',
-                border: `1px solid ${isIgnored ? 'rgba(239, 68, 68, 0.35)' : 'var(--border)'}`,
-                background: isIgnored ? 'rgba(239, 68, 68, 0.04)' : 'rgba(255, 255, 255, 0.025)',
-                opacity: isIgnored ? 0.65 : 1,
+                border: `1px solid ${isIgnored ? 'var(--danger-border)' : 'var(--border)'}`,
+                background: isIgnored ? 'var(--danger-bg)' : 'var(--surface-subtle)',
+                opacity: isIgnored ? 0.7 : 1,
                 padding: '8px 10px',
                 display: 'flex',
                 flexDirection: 'column',
@@ -381,7 +381,7 @@ export default function ComfyNodeInspector({
                       fontFamily: 'var(--font-mono)',
                       padding: '1px 6px',
                       borderRadius: '4px',
-                      background: 'rgba(99, 102, 241, 0.16)',
+                      background: 'var(--accent-soft)',
                       color: 'var(--accent)',
                     }}
                   >
@@ -418,8 +418,8 @@ export default function ComfyNodeInspector({
                         fontSize: '10px',
                         padding: '1px 6px',
                         borderRadius: '4px',
-                        background: 'rgba(34, 197, 94, 0.16)',
-                        color: '#22c55e',
+                        background: 'var(--success-bg)',
+                        color: 'var(--success-text)',
                         fontWeight: 600,
                       }}
                     >
@@ -432,8 +432,8 @@ export default function ComfyNodeInspector({
                         fontSize: '10px',
                         padding: '1px 6px',
                         borderRadius: '4px',
-                        background: 'rgba(239, 68, 68, 0.16)',
-                        color: '#ef4444',
+                        background: 'var(--danger-bg)',
+                        color: 'var(--danger-text)',
                         fontWeight: 600,
                       }}
                     >
@@ -452,10 +452,10 @@ export default function ComfyNodeInspector({
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '3px',
-                        background: isIgnored ? 'rgba(239, 68, 68, 0.16)' : 'transparent',
-                        border: `1px solid ${isIgnored ? 'rgba(239, 68, 68, 0.45)' : 'var(--border)'}`,
+                        background: isIgnored ? 'var(--danger-bg)' : 'transparent',
+                        border: `1px solid ${isIgnored ? 'var(--danger-border)' : 'var(--border)'}`,
                         borderRadius: '4px',
-                        color: isIgnored ? '#ef4444' : 'var(--text-muted)',
+                        color: isIgnored ? 'var(--danger-text)' : 'var(--text-muted)',
                         fontSize: '10px',
                         padding: '1px 6px',
                         cursor: 'pointer',
@@ -472,10 +472,10 @@ export default function ComfyNodeInspector({
                       onClick={() => onQuickAssignRole('output', { node_id: node.id, field: '' })}
                       title="指定此节点为最终输出图像节点"
                       style={{
-                        background: isOutputNode ? 'rgba(34, 197, 94, 0.16)' : 'transparent',
-                        border: '1px solid var(--border)',
+                        background: isOutputNode ? 'var(--success-bg)' : 'transparent',
+                        border: `1px solid ${isOutputNode ? 'var(--success-border)' : 'var(--border)'}`,
                         borderRadius: '4px',
-                        color: isOutputNode ? '#22c55e' : 'var(--text-muted)',
+                        color: isOutputNode ? 'var(--success-text)' : 'var(--text-muted)',
                         fontSize: '10px',
                         padding: '1px 6px',
                         cursor: 'pointer',
@@ -562,7 +562,7 @@ export default function ComfyNodeInspector({
                                     fontSize: '9.5px',
                                     padding: '0px 4px',
                                     borderRadius: '3px',
-                                    background: 'rgba(200, 155, 94, 0.16)',
+                                    background: 'var(--accent-soft)',
                                     color: 'var(--accent)',
                                     fontWeight: 600,
                                   }}
@@ -602,10 +602,10 @@ export default function ComfyNodeInspector({
                             <button
                               type="button"
                               onClick={() => onToggleExposed({ node_id: node.id, field: sf.name })}
-                              title={isPinned ? '取消固定到画布生图卡片' : '📌 固定此参数直接显示在画布生图卡片上'}
+                              title={isPinned ? '取消固定到生图面板' : '📌 固定此参数到生图面板常用区'}
                               style={{
-                                background: isPinned ? 'rgba(200, 155, 94, 0.2)' : 'transparent',
-                                border: `1px solid ${isPinned ? 'var(--accent)' : 'var(--border)'}`,
+                                background: isPinned ? 'var(--accent-soft)' : 'transparent',
+                                border: `1px solid ${isPinned ? 'var(--accent-border)' : 'var(--border)'}`,
                                 borderRadius: '4px',
                                 color: isPinned ? 'var(--accent)' : 'var(--text-muted)',
                                 padding: '3px 5px',
@@ -648,12 +648,12 @@ export default function ComfyNodeInspector({
                               title="设为画布正向提示词 (Prompt) 注入字段"
                               style={{
                                 background: isSameRef(mapping?.prompt, node.id, sf.name)
-                                  ? 'rgba(34, 197, 94, 0.16)'
+                                  ? 'var(--success-bg)'
                                   : 'transparent',
-                                border: '1px solid var(--border)',
+                                border: `1px solid ${isSameRef(mapping?.prompt, node.id, sf.name) ? 'var(--success-border)' : 'var(--border)'}`,
                                 borderRadius: '4px',
                                 color: isSameRef(mapping?.prompt, node.id, sf.name)
-                                  ? '#22c55e'
+                                  ? 'var(--success-text)'
                                   : 'var(--text-muted)',
                                 padding: '2px 5px',
                                 fontSize: '10px',

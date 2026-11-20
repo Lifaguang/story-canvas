@@ -72,6 +72,20 @@
   --edge-weak: #6e737d;
   --group-default: #d49b54;
   --danger-light: #f87171;
+  --surface-subtle: rgba(255, 255, 255, 0.028);
+  --accent-soft: rgba(212, 155, 84, 0.14);
+  --accent-border: rgba(212, 155, 84, 0.38);
+  --warning-bg: rgba(245, 158, 11, 0.13);
+  --warning-border: rgba(245, 158, 11, 0.42);
+  --warning-text: #fbbf24;
+  --success-bg: rgba(63, 185, 80, 0.14);
+  --success-border: rgba(63, 185, 80, 0.38);
+  --success-text: #4ade80;
+  --danger-bg: rgba(229, 83, 75, 0.13);
+  --danger-border: rgba(229, 83, 75, 0.42);
+  --danger-text: #f87171;
+  --overlay-scrim: rgba(14, 15, 18, 0.72);
+  --node-ai-bg: rgba(212, 155, 84, 0.08);
 }
 
 /* ── 主题2：纯白（Figma 浅灰高对比画布风） ── */
@@ -130,6 +144,20 @@
   --edge-weak: #94a3b8;
   --group-default: #2563eb;
   --danger-light: #dc2626;
+  --surface-subtle: rgba(15, 23, 42, 0.026);
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --accent-border: rgba(37, 99, 235, 0.34);
+  --warning-bg: rgba(217, 119, 6, 0.10);
+  --warning-border: rgba(217, 119, 6, 0.36);
+  --warning-text: #b45309;
+  --success-bg: rgba(22, 163, 74, 0.10);
+  --success-border: rgba(22, 163, 74, 0.32);
+  --success-text: #15803d;
+  --danger-bg: rgba(220, 38, 38, 0.08);
+  --danger-border: rgba(220, 38, 38, 0.32);
+  --danger-text: #b91c1c;
+  --overlay-scrim: rgba(255, 255, 255, 0.80);
+  --node-ai-bg: rgba(37, 99, 235, 0.06);
 }
 
 /* ── 主题3：暖色（Miro / Craft 温润纸感画布风） ── */
@@ -188,6 +216,20 @@
   --edge-weak: #9c9488;
   --group-default: #9e4747;
   --danger-light: #c45c4f;
+  --surface-subtle: rgba(60, 48, 32, 0.032);
+  --accent-soft: rgba(158, 71, 71, 0.11);
+  --accent-border: rgba(158, 71, 71, 0.36);
+  --warning-bg: rgba(184, 123, 56, 0.12);
+  --warning-border: rgba(184, 123, 56, 0.42);
+  --warning-text: #8c5319;
+  --success-bg: rgba(77, 143, 93, 0.12);
+  --success-border: rgba(77, 143, 93, 0.36);
+  --success-text: #346e42;
+  --danger-bg: rgba(196, 92, 79, 0.10);
+  --danger-border: rgba(196, 92, 79, 0.38);
+  --danger-text: #a33b2f;
+  --overlay-scrim: rgba(251, 249, 244, 0.82);
+  --node-ai-bg: rgba(184, 123, 56, 0.08);
 }
 
 /* ═══════ Base ═══════ */
@@ -3712,4 +3754,300 @@ svg {
 
 .canvas-interacting img {
   pointer-events: none !important;
+}
+
+/* ═══════ AI 生图极简卡片 & 悬停浮条 & 独立编辑面板 ═══════ */
+.node-ai-image {
+  background: var(--card-bg);
+}
+
+.node-icon-badge.ai-img {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.node-type-pill.ai-img {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.ai-img-card-wrap {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  box-sizing: border-box;
+  border-radius: 6px;
+  overflow: visible;
+  will-change: transform;
+}
+
+.ai-img-card-hover-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-top-left-radius: 6px;
+  border-top-right-radius: 6px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.25) 75%, transparent 100%);
+  color: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.ai-img-card-wrap:hover .ai-img-card-hover-bar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ai-img-hover-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ai-img-hover-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.ai-img-progress-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: 6px;
+  background: var(--overlay-scrim);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  text-align: center;
+  color: var(--text);
+}
+
+/* ── AI 生图编辑面板（SidePanel / NodeModal 共用） ── */
+.ai-editor-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ai-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.ai-editor-title-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: calc(var(--font-size-base) + 1px);
+  font-weight: 600;
+  padding: 3px 6px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ai-editor-title-input:hover,
+.ai-editor-title-input:focus {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.ai-editor-title-input:focus {
+  border-color: var(--accent);
+}
+
+.ai-editor-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.ai-editor-tab-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-editor-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ai-editor-tab:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+
+.ai-editor-tab.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ai-editor-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.ai-editor-preview-box {
+  position: relative;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-height: 260px;
+  min-height: 150px;
+  cursor: zoom-in;
+  flex-shrink: 0;
+}
+
+.ai-editor-preview-box img {
+  max-width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  display: block;
+}
+
+.ai-editor-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-editor-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-editor-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.ai-editor-textarea {
+  width: 100%;
+  min-height: 150px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-base);
+  line-height: 1.55;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease;
+}
+
+.ai-editor-textarea:focus {
+  border-color: var(--accent);
+}
+
+.ai-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.ai-editor-banner {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-editor-banner.warning {
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
+}
+
+.ai-editor-banner.danger {
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
+}
+
+.ai-editor-banner.info {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
 }

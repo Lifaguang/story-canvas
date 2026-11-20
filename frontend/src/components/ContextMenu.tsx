@@ -106,8 +106,8 @@ export default function ContextMenu() {
       ? JSON.stringify({ prompt: '', autoGen: false })
       : '{}'
 
-    const width = type === 'group' ? 400 : type === 'image' ? 320 : type === 'ai_image' ? 300 : 250
-    const height = type === 'group' ? 250 : type === 'image' ? 180 : type === 'ai_image' ? 280 : 100
+    const width = type === 'group' ? 400 : type === 'image' ? 320 : 250
+    const height = type === 'group' ? 250 : type === 'image' ? 180 : 100
 
     setNodes(nds => {
       const newNode = {

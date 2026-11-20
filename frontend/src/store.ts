@@ -18,8 +18,8 @@ interface AppState {
   theme: Theme
   setTheme: (t: Theme) => void
 
-  sidePanel: { type: 'doc' | 'chat' | null; nodeId: string | null; title: string }
-  openPanel: (type: 'doc' | 'chat', nodeId: string, title?: string) => void
+  sidePanel: { type: 'doc' | 'chat' | 'ai_image' | null; nodeId: string | null; title: string }
+  openPanel: (type: 'doc' | 'chat' | 'ai_image', nodeId: string, title?: string) => void
   closePanel: () => void
 
   isWindowMode: boolean
@@ -29,9 +29,13 @@ interface AppState {
   toggleToolbarAutoHide: () => void
   setToolbarAutoHide: (v: boolean) => void
 
-  modalNode: { type: 'doc' | 'chat' | null; nodeId: string | null; title: string }
-  openModal: (type: 'doc' | 'chat', nodeId: string, title?: string) => void
+  modalNode: { type: 'doc' | 'chat' | 'ai_image' | null; nodeId: string | null; title: string }
+  openModal: (type: 'doc' | 'chat' | 'ai_image', nodeId: string, title?: string) => void
   closeModal: () => void
+
+  aiGenTasks: Record<string, { running: boolean; progress: string; error: string }>
+  setAiGenTask: (nodeId: string, patch: { running: boolean; progress: string; error: string }) => void
+  clearAiGenTask: (nodeId: string) => void
 
   settingsOpen: boolean
   toggleSettings: () => void
@@ -158,7 +162,17 @@ export const useStore = create<AppState>((set) => ({
   }),
   closeModal: () => set({ 
     modalNode: { type: null, nodeId: null, title: '' },
-    sidePanel: { type: null, nodeId: null, title: '' } 
+    sidePanel: { type: null, nodeId: null, title: '' }
+  }),
+
+  aiGenTasks: {},
+  setAiGenTask: (nodeId, patch) => set((s) => ({
+    aiGenTasks: { ...s.aiGenTasks, [nodeId]: patch },
+  })),
+  clearAiGenTask: (nodeId) => set((s) => {
+    const next = { ...s.aiGenTasks }
+    delete next[nodeId]
+    return { aiGenTasks: next }
   }),
 
   settingsOpen: false,

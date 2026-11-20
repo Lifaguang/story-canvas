@@ -287,6 +287,23 @@ export default function Canvas() {
     document.documentElement.style.setProperty('--vp-zoom', currentViewport.zoom.toString())
   }, [currentViewport.zoom])
 
+  useEffect(() => {
+    const onOpenPreview = (e: Event) => {
+      const detail = (e as CustomEvent<{ src?: string; title?: string }>).detail
+      if (detail?.src) {
+        setPreviewImg({
+          src: detail.src,
+          title: detail.title || '图片预览',
+          scale: 1,
+          offsetX: 0,
+          offsetY: 0,
+        })
+      }
+    }
+    window.addEventListener('open-image-preview', onOpenPreview)
+    return () => window.removeEventListener('open-image-preview', onOpenPreview)
+  }, [])
+
   useLayoutEffect(() => { nodesRef.current = nodes }, [nodes])
   useLayoutEffect(() => { edgesRef.current = edges }, [edges])
 
@@ -1364,10 +1381,11 @@ export default function Canvas() {
     if (gm) {
       if (node.type === 'document') openPanel('doc', node.id, node.data?.title || '')
       else if (node.type === 'chat') openPanel('chat', node.id, node.data?.title || '')
+      else if (node.type === 'ai_image') openPanel('ai_image', node.id, node.data?.title || '')
       return
     }
 
-  if (node.type === 'image' || node.type === 'ai_image') {
+    if (node.type === 'image') {
       const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
       
       // 🌟 同样在这里兼容新版 URL 和老版 Base64
@@ -1388,6 +1406,7 @@ export default function Canvas() {
     if (!(node.data as any)?.group_id && node.type !== 'group') {
       if (node.type === 'document') openPanel('doc', node.id, node.data?.title || '')
       else if (node.type === 'chat') openPanel('chat', node.id, node.data?.title || '')
+      else if (node.type === 'ai_image') openPanel('ai_image', node.id, node.data?.title || '')
     }
   }, [openPanel])
 

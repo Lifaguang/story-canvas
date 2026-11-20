@@ -8,6 +8,7 @@ import { ClipboardList, ClipboardPaste, FileText, Wand2, Brain, Eye, RefreshCw, 
 import PromptModal from './PromptModal' // 🌟 挂载新划分的军火库弹窗
 import ExtractModal from './ExtractModal' // 🌟 挂载独立提炼舱弹窗
 import AiImageGenMenuButton from './AiImageGenMenuButton'
+import AiImageEditor from './AiImageEditor'
 import { getStoredRatio, getRatioConfig } from '../utils/imageGen'
 import { readClipboardText, writeClipboardText } from '../utils/clipboard'
 
@@ -198,6 +199,9 @@ export default function SidePanel() {
         )}
         {sidePanel.type === 'chat' && sidePanel.nodeId && (
           <ChatPanel nodeId={sidePanel.nodeId} />
+        )}
+        {sidePanel.type === 'ai_image' && sidePanel.nodeId && (
+          <AiImageEditor nodeId={sidePanel.nodeId} />
         )}
       </div>
     </>

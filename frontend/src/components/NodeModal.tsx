@@ -5,6 +5,7 @@ import { api } from '../api'
 import { useReactFlow, MarkerType } from 'reactflow'
 import { FileText, MessageSquare, ClipboardList, ClipboardPaste, Sparkles } from 'lucide-react'
 import AiImageGenMenuButton from './AiImageGenMenuButton'
+import AiImageEditor from './AiImageEditor'
 import { getStoredRatio, getRatioConfig } from '../utils/imageGen'
 import { readClipboardText, writeClipboardText } from '../utils/clipboard'
 
@@ -219,7 +220,7 @@ export default function NodeModal() {
 
   // 执行纯文本粘贴，并完美同步底层 React 状态流
   const handleCustomPaste = async () => {
-    if (modalNode.type !== 'doc') return
+    if (modalNode.type !== 'doc' && modalNode.type !== 'ai_image') return
     try {
       const text = await readClipboardText()
       const activeEl = document.activeElement as HTMLTextAreaElement | HTMLInputElement
@@ -496,6 +497,7 @@ export default function NodeModal() {
         <div className="modal-content-wrapper" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', pointerEvents: isResizingState ? 'none' : 'auto', userSelect: isResizingState ? 'none' : 'auto' }}>
           {modalNode.type === 'doc' && modalNode.nodeId && <DocEditor nodeId={modalNode.nodeId} />}
           {modalNode.type === 'chat' && modalNode.nodeId && <ChatPanel nodeId={modalNode.nodeId} />}
+          {modalNode.type === 'ai_image' && modalNode.nodeId && <AiImageEditor nodeId={modalNode.nodeId} />}
         </div>
       </div>
 
@@ -537,10 +539,10 @@ export default function NodeModal() {
               <span>复制</span>
             </button>
             <button
-              className={`bubble-capsule-island paste ${modalNode.type !== 'doc' ? 'disabled' : ''}`}
-              onClick={modalNode.type === 'doc' ? handleCustomPaste : undefined}
-              disabled={modalNode.type !== 'doc'}
-              title={modalNode.type === 'doc' ? '粘贴' : '当前节点类型不可粘贴'}
+              className={`bubble-capsule-island paste ${modalNode.type !== 'doc' && modalNode.type !== 'ai_image' ? 'disabled' : ''}`}
+              onClick={modalNode.type === 'doc' || modalNode.type === 'ai_image' ? handleCustomPaste : undefined}
+              disabled={modalNode.type !== 'doc' && modalNode.type !== 'ai_image'}
+              title={modalNode.type === 'doc' || modalNode.type === 'ai_image' ? '粘贴' : '当前节点类型不可粘贴'}
             >
               <ClipboardPaste size={15} />
               <span>粘贴</span>

@@ -50,16 +50,16 @@ export default memo(function RefImagesBar({
                 background: isExcluded
                   ? 'var(--surface-2)'
                   : isOverflow
-                  ? 'rgba(245, 158, 11, 0.08)'
-                  : 'rgba(200, 155, 94, 0.12)',
+                  ? 'var(--warning-bg)'
+                  : 'var(--accent-soft)',
                 border: isExcluded
                   ? '1px dashed var(--border)'
                   : isOverflow
-                  ? '1px dashed rgba(245, 158, 11, 0.6)'
-                  : '1px solid var(--accent)',
+                  ? '1px dashed var(--warning-border)'
+                  : '1px solid var(--accent-border)',
                 borderRadius: '4px',
                 padding: '1px 5px 1px 2px',
-                opacity: isExcluded ? 0.5 : isOverflow ? 0.65 : 1,
+                opacity: isExcluded ? 0.5 : isOverflow ? 0.72 : 1,
                 flexShrink: 0,
               }}
             >
@@ -75,8 +75,8 @@ export default memo(function RefImagesBar({
                 style={{
                   fontSize: '9px',
                   fontWeight: 600,
-                  color: isOverflow ? '#fbbf24' : 'var(--accent)',
-                  fontFamily: 'DM Mono',
+                  color: isOverflow ? 'var(--warning-text)' : 'var(--accent)',
+                  fontFamily: 'var(--font-mono)',
                 }}
               >
                 &lt;image{labelIdx}&gt;{isOverflow ? '(超)' : ''}
@@ -99,22 +99,22 @@ export default memo(function RefImagesBar({
     <div
       style={{
         background: 'var(--surface-2)',
-        border: '1px solid rgba(200, 155, 94, 0.35)',
-        borderRadius: '6px',
-        padding: '6px 8px',
+        border: '1px solid var(--accent-border)',
+        borderRadius: 'var(--radius)',
+        padding: '8px 10px',
         display: 'flex',
         flexDirection: 'column',
-        gap: '5px',
+        gap: '6px',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          <Palette size={11} style={{ color: 'var(--accent)' }} />
-          <span style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--accent)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <Palette size={12} style={{ color: 'var(--accent)' }} />
+          <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent)' }}>
             {`已连接 ${activeCount} 张参考图 (参考生图)`}
           </span>
         </div>
-        <span style={{ fontSize: '9px', color: hasSlotLimit && activeCount > maxRefSlots ? '#fbbf24' : 'var(--text-muted)' }}>
+        <span style={{ fontSize: '11px', color: hasSlotLimit && activeCount > maxRefSlots ? 'var(--warning-text)' : 'var(--text-muted)' }}>
           {hasSlotLimit && activeCount > maxRefSlots
             ? `仅前 ${maxRefSlots}/${activeCount} 张可注入`
             : '可用 <image1> / 图1 指代'}
@@ -136,20 +136,20 @@ export default memo(function RefImagesBar({
                 position: 'relative',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '5px',
+                gap: '6px',
                 background: isExcluded
                   ? 'var(--surface-3)'
                   : isOverflow
-                  ? 'rgba(245, 158, 11, 0.08)'
-                  : 'rgba(0,0,0,0.25)',
+                  ? 'var(--warning-bg)'
+                  : 'var(--surface)',
                 border: isExcluded
                   ? '1px dashed var(--border)'
                   : isOverflow
-                  ? '1px dashed rgba(245, 158, 11, 0.6)'
-                  : '1px solid var(--accent)',
-                borderRadius: '4px',
-                padding: '2px 6px 2px 3px',
-                opacity: isExcluded ? 0.45 : isOverflow ? 0.65 : 1,
+                  ? '1px dashed var(--warning-border)'
+                  : '1px solid var(--accent-border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '3px 7px 3px 4px',
+                opacity: isExcluded ? 0.5 : isOverflow ? 0.72 : 1,
                 transition: 'all 0.15s ease',
                 flexShrink: 0,
               }}
@@ -160,24 +160,24 @@ export default memo(function RefImagesBar({
                 loading="lazy"
                 decoding="async"
                 draggable={false}
-                style={{ width: '28px', height: '28px', borderRadius: '3px', objectFit: 'cover' }}
+                style={{ width: '32px', height: '32px', borderRadius: '3px', objectFit: 'cover' }}
               />
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 <span
                   style={{
-                    fontSize: '9.5px',
+                    fontSize: '11px',
                     fontWeight: 700,
-                    color: isExcluded ? 'var(--text-muted)' : isOverflow ? '#fbbf24' : 'var(--accent)',
-                    fontFamily: 'DM Mono, monospace',
+                    color: isExcluded ? 'var(--text-muted)' : isOverflow ? 'var(--warning-text)' : 'var(--accent)',
+                    fontFamily: 'var(--font-mono)',
                   }}
                 >
                   &lt;image{labelIdx}&gt;{isOverflow ? ' 超限' : ''}
                 </span>
                 <span
                   style={{
-                    fontSize: '9px',
+                    fontSize: '10.5px',
                     color: 'var(--text-muted)',
-                    maxWidth: '65px',
+                    maxWidth: '80px',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
@@ -203,7 +203,7 @@ export default memo(function RefImagesBar({
                   marginLeft: '2px',
                 }}
               >
-                {isExcluded ? <Plus size={10} /> : <X size={10} />}
+                {isExcluded ? <Plus size={11} /> : <X size={11} />}
               </button>
             </div>
           )

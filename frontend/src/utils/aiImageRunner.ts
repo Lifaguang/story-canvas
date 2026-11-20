@@ -1,0 +1,230 @@
+import type { Edge, Node } from 'reactflow'
+import { api, comfyApi, type ComfyWorkflowData } from '../api'
+import { useStore } from '../store'
+import { extractWorkflowCapabilities } from './comfyWorkflow'
+import { collectUpstreamContext } from '../components/nodes/ai-image/upstream'
+
+export function parseAiNodeData(data: any): Record<string, any> {
+  if (!data) return {}
+  if (typeof data === 'string') {
+    try {
+      return JSON.parse(data || '{}')
+    } catch {
+      return {}
+    }
+  }
+  return typeof data === 'object' ? data : {}
+}
+
+export function persistAiNodeData(
+  nodeId: string,
+  patch: Record<string, any>,
+  getNode: (id: string) => Node | undefined,
+  setNodes: React.Dispatch<React.SetStateAction<Node[]>>,
+  extraNodeMeta?: { title?: string; width?: number; height?: number },
+): Record<string, any> {
+  const curNode = getNode(nodeId)
+  const prevData = parseAiNodeData(curNode?.data)
+  const nextData: Record<string, any> = {
+    ...prevData,
+    ...patch,
+  }
+  if (extraNodeMeta?.title !== undefined) {
+    nextData.title = extraNodeMeta.title
+  }
+  // 清理 undefined 键，保持 JSON 干净
+  for (const key of Object.keys(nextData)) {
+    if (nextData[key] === undefined) {
+      delete nextData[key]
+    }
+  }
+
+  setNodes((nds) =>
+    nds.map((n) => {
+      if (n.id !== nodeId) return n
+      const nextStyle =
+        extraNodeMeta?.width !== undefined || extraNodeMeta?.height !== undefined
+          ? {
+              ...n.style,
+              ...(extraNodeMeta.width !== undefined ? { width: extraNodeMeta.width } : {}),
+              ...(extraNodeMeta.height !== undefined ? { height: extraNodeMeta.height } : {}),
+            }
+          : n.style
+      return {
+        ...n,
+        style: nextStyle,
+        data: nextData,
+      }
+    }),
+  )
+
+  const payload: Record<string, any> = { data: JSON.stringify(nextData) }
+  if (extraNodeMeta?.title !== undefined) payload.title = extraNodeMeta.title
+  if (extraNodeMeta?.width !== undefined) payload.width = extraNodeMeta.width
+  if (extraNodeMeta?.height !== undefined) payload.height = extraNodeMeta.height
+  api.updateNode(nodeId, payload).catch((err: any) => {
+    console.error('[aiImageRunner] 节点数据落库失败:', err)
+  })
+
+  return nextData
+}
+
+export interface RunAiImageGenOptions {
+  nodeId: string
+  prompt: string
+  workflowId: string
+  workflows?: ComfyWorkflowData[]
+  excludedRefIds?: Set<string>
+  paramOverrides?: Record<string, Record<string, any>>
+  ignoredNodes?: string[]
+  seedLocked?: boolean
+  lastSeed?: number | null
+  aspectRatio?: string
+  getEdges: () => Edge[]
+  getNode: (id: string) => Node | undefined
+  setNodes: React.Dispatch<React.SetStateAction<Node[]>>
+}
+
+export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<boolean> {
+  const {
+    nodeId,
+    prompt,
+    workflowId,
+    workflows: initialWorkflows,
+    excludedRefIds = new Set<string>(),
+    paramOverrides = {},
+    ignoredNodes = [],
+    seedLocked = false,
+    lastSeed = null,
+    aspectRatio,
+    getEdges,
+    getNode,
+    setNodes,
+  } = opts
+
+  const targetPrompt = prompt.trim()
+  if (!targetPrompt) return false
+
+  const store = useStore.getState()
+  if (store.aiGenTasks[nodeId]?.running) return false
+
+  const liveCtx = collectUpstreamContext(nodeId, getEdges, getNode)
+  const liveActiveRefs = liveCtx.refImages.filter((r) => !excludedRefIds.has(r.nodeId))
+  const refSrcs = liveActiveRefs.map((r) => r.src)
+
+  let workflows = initialWorkflows || []
+  if (workflows.length === 0) {
+    try {
+      const list = await comfyApi.getWorkflows()
+      if (Array.isArray(list)) workflows = list
+    } catch {}
+  }
+  const caps = extractWorkflowCapabilities(workflows, workflowId, liveActiveRefs.length)
+  const effectiveWorkflowId =
+    workflowId === 'auto' && caps.workflow ? caps.workflow.id : workflowId
+
+  const taskId = `comfy_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  store.setAiGenTask(nodeId, {
+    running: true,
+    progress: '提交任务到 ComfyUI...',
+    error: '',
+  })
+
+  const pollTimer = window.setInterval(async () => {
+    try {
+      const prog = await comfyApi.getProgress(taskId)
+      if (prog.max_steps > 0 && prog.step > 0) {
+        useStore.getState().setAiGenTask(nodeId, {
+          running: true,
+          progress: `ComfyUI 采样中 ${prog.step} / ${prog.max_steps} 步...`,
+          error: '',
+        })
+      } else if (prog.message) {
+        useStore.getState().setAiGenTask(nodeId, {
+          running: true,
+          progress: prog.message,
+          error: '',
+        })
+      }
+    } catch {
+      // ignore transient polling error
+    }
+  }, 500)
+
+  const cleanOverrides: Record<string, Record<string, any>> = {}
+  for (const [nid, fm] of Object.entries(paramOverrides)) {
+    if (fm && Object.keys(fm).length > 0) cleanOverrides[nid] = fm
+  }
+  const hasOverrides = Object.keys(cleanOverrides).length > 0
+  const resolvedAspectRatio = aspectRatio && aspectRatio.trim() ? aspectRatio.trim() : 'workflow'
+
+  try {
+    const res = await comfyApi.generate({
+      task_id: taskId,
+      workflow_id: effectiveWorkflowId,
+      prompt: targetPrompt,
+      aspect_ratio: resolvedAspectRatio,
+      seed: seedLocked && lastSeed ? lastSeed : -1,
+      image_urls: refSrcs,
+      param_overrides: hasOverrides ? cleanOverrides : undefined,
+      ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
+    })
+
+    if (res && res.url) {
+      const curNode = getNode(nodeId)
+      const prevData = parseAiNodeData(curNode?.data)
+      const existingTitle = String(prevData.title || '').trim()
+      const isDefaultTitle =
+        !existingTitle ||
+        existingTitle === 'AI 生图' ||
+        existingTitle === '新图片' ||
+        existingTitle.startsWith('融合：') ||
+        existingTitle.startsWith('编辑：')
+      const prefix = refSrcs.length > 0 ? '参考：' : ''
+      const newTitle = isDefaultTitle
+        ? prefix + targetPrompt.slice(0, 12) + (targetPrompt.length > 12 ? '...' : '')
+        : existingTitle
+
+      const imgWidth = res.width || 1024
+      const imgHeight = res.height || 1024
+      const currentWidth = curNode?.style?.width ? Number(curNode.style.width) : 320
+      const targetWidth = currentWidth >= 220 ? currentWidth : 320
+      const adaptiveHeight = Math.max(120, Math.round(targetWidth / (imgWidth / imgHeight)))
+
+      persistAiNodeData(
+        nodeId,
+        {
+          prompt: targetPrompt,
+          workflow_id: workflowId,
+          workflow_name: res.workflow_name,
+          seed_used: res.seed_used,
+          seed_locked: seedLocked,
+          param_overrides: hasOverrides ? cleanOverrides : undefined,
+          ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
+          autoGen: false,
+          ref_count: refSrcs.length,
+          width: imgWidth,
+          height: imgHeight,
+          url: res.url,
+          asset_id: res.asset_id,
+          base64: undefined,
+        },
+        getNode,
+        setNodes,
+        { title: newTitle, width: targetWidth, height: adaptiveHeight },
+      )
+      useStore.getState().clearAiGenTask(nodeId)
+      return true
+    }
+    throw new Error('ComfyUI 未返回有效图片')
+  } catch (err: any) {
+    useStore.getState().setAiGenTask(nodeId, {
+      running: false,
+      progress: '',
+      error: err?.message || 'ComfyUI 生成失败，请检查本地 ComfyUI 服务与工作流设置',
+    })
+    return false
+  } finally {
+    window.clearInterval(pollTimer)
+  }
+}
