@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import ReactFlow, {
   Node,
   Edge,
@@ -276,6 +277,7 @@ export default function Canvas() {
   } | null>(null);
 
   const isDragging = useRef(false);
+  const didDragPreview = useRef(false);
   const startX = useRef(0);
   const startY = useRef(0);
   const currentViewX = useRef(0);
@@ -303,6 +305,19 @@ export default function Canvas() {
     window.addEventListener('open-image-preview', onOpenPreview)
     return () => window.removeEventListener('open-image-preview', onOpenPreview)
   }, [])
+
+  useEffect(() => {
+    if (!previewImg) return
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setPreviewImg(null)
+      }
+    }
+    document.addEventListener('keydown', onEsc, true)
+    return () => document.removeEventListener('keydown', onEsc, true)
+  }, [previewImg])
 
   useLayoutEffect(() => { nodesRef.current = nodes }, [nodes])
   useLayoutEffect(() => { edgesRef.current = edges }, [edges])
@@ -2121,13 +2136,14 @@ export default function Canvas() {
         </svg>
       )}
 
-      {previewImg && (
+      {previewImg && createPortal(
         <div 
           className="modal-backdrop" 
           onClick={() => {
-            if (!isDragging.current) setPreviewImg(null);
+            if (!didDragPreview.current) setPreviewImg(null);
+            didDragPreview.current = false;
           }}
-          style={{ zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', cursor: 'grab' }}
+          style={{ position: 'fixed', inset: 0, zIndex: 20000, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', cursor: 'grab' }}
           
           onMouseDown={(e) => {
             if (e.button === 2) {
@@ -2140,6 +2156,7 @@ export default function Canvas() {
               e.preventDefault(); 
               e.stopPropagation();
               isDragging.current = true;
+              didDragPreview.current = false;
               startX.current = e.clientX;
               startY.current = e.clientY;
               currentViewX.current = previewImg.offsetX;
@@ -2153,6 +2170,9 @@ export default function Canvas() {
             e.stopPropagation();
             const dx = e.clientX - startX.current;
             const dy = e.clientY - startY.current;
+            if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+              didDragPreview.current = true;
+            }
             
             setPreviewImg(prev => prev ? ({
               ...prev,
@@ -2181,6 +2201,34 @@ export default function Canvas() {
             e.stopPropagation();
           }}
         >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPreviewImg(null);
+            }}
+            title="关闭预览 (Esc)"
+            style={{
+              position: 'fixed',
+              top: '18px',
+              right: '22px',
+              zIndex: 20001,
+              width: '34px',
+              height: '34px',
+              borderRadius: '50%',
+              border: '1px solid rgba(255, 255, 255, 0.25)',
+              background: 'rgba(0, 0, 0, 0.55)',
+              color: '#ffffff',
+              fontSize: '20px',
+              lineHeight: 1,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            ×
+          </button>
           <img 
             src={previewImg.src} 
             alt="preview-big" 
@@ -2201,7 +2249,8 @@ export default function Canvas() {
               pointerEvents: 'auto', 
             }} 
           />
-        </div>
+        </div>,
+        document.body
       )}
     </div> 
   )

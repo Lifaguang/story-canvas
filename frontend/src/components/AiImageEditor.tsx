@@ -543,14 +543,14 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
         </button>
       </div>
 
-      {/* ── 多窗口浮动模式专属：成图预览区（侧边栏模式不显示，直接在画布查看） ── */}
-      {isWindowMode && (hasImage || generating) && (
-        <div style={{ padding: '12px 14px 0' }}>
+      {/* ── 主工作区：多窗口模式下采用左右分栏（左大图预览 + 右创作/参数区），侧边栏模式仅展示创作/参数区 ── */}
+      <div className="ai-editor-workspace">
+        {isWindowMode && (hasImage || generating) && (
           <div
-            className="ai-editor-preview-box"
+            className="ai-editor-window-preview"
             onClick={() => {
               if (hasImage) {
-                window.dispatchEvent(new CustomEvent('open-image-preview', { detail: { src: fullUrl } }))
+                window.dispatchEvent(new CustomEvent('open-image-preview', { detail: { src: fullUrl, title } }))
               }
             }}
             title={hasImage ? '点击全屏查看大图' : undefined}
@@ -560,10 +560,10 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
               <button
                 type="button"
                 className="ai-img-hover-btn"
-                style={{ position: 'absolute', top: 8, right: 8 }}
+                style={{ position: 'absolute', top: 12, right: 12 }}
                 onClick={(e) => {
                   e.stopPropagation()
-                  window.dispatchEvent(new CustomEvent('open-image-preview', { detail: { src: fullUrl } }))
+                  window.dispatchEvent(new CustomEvent('open-image-preview', { detail: { src: fullUrl, title } }))
                 }}
                 title="全屏放大预览"
               >
@@ -572,16 +572,16 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
             )}
             {generating && (
               <div className="ai-img-progress-scrim" style={{ cursor: 'default' }}>
-                <Loader2 size={22} className="spin-animate" style={{ color: 'var(--accent)' }} />
-                <span style={{ fontSize: '12.5px', fontWeight: 500 }}>
+                <Loader2 size={24} className="spin-animate" style={{ color: 'var(--accent)' }} />
+                <span style={{ fontSize: '13px', fontWeight: 500 }}>
                   {progressText || 'ComfyUI 正在执行生图...'}
                 </span>
               </div>
             )}
           </div>
-        </div>
-      )}
+        )}
 
+        <div className="ai-editor-main-col">
       {/* ── 双 Tab 导航栏：创作配置 / 节点参数 ── */}
       <div className="ai-editor-tabs">
         <div className="ai-editor-tab-group">
@@ -965,6 +965,8 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
             </>
           )}
         </button>
+      </div>
+        </div>
       </div>
     </div>
   )

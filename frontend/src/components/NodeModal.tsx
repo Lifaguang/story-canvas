@@ -59,7 +59,8 @@ export default function NodeModal() {
 
   useEffect(() => {
     if (isOpen && !isInitialized.current) {
-      const defaultWidth = 900
+      const targetWidth = modalNode.type === 'ai_image' ? 1040 : 900
+      const defaultWidth = Math.min(targetWidth, window.innerWidth - 48)
       const defaultHeight = window.innerHeight * 0.82
       const initialBounds = {
         left: Math.max(20, (window.innerWidth - defaultWidth) / 2),
@@ -73,7 +74,7 @@ export default function NodeModal() {
     } else if (!isOpen) {
       isInitialized.current = false
     }
-  }, [isOpen])
+  }, [isOpen, modalNode.type])
 
   useEffect(() => {
     currentBoundsRef.current = bounds
