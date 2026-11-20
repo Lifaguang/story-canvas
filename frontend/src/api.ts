@@ -417,11 +417,6 @@ export const comfyApi = {
       method: 'DELETE',
     }),
 
-  resetPresets: () =>
-    req<{ ok: boolean; workflows: ComfyWorkflowData[] }>('/comfy/workflows/reset-presets', {
-      method: 'POST',
-    }),
-
   getProgress: (taskId: string) =>
     req<ComfyTaskProgress>(`/comfy/progress/${encodeURIComponent(taskId)}`),
 

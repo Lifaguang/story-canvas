@@ -268,10 +268,10 @@ func TestComfyWorkflowsAndEndToEndGenerate(t *testing.T) {
 		t.Fatalf("expected comfy config online=true, got status=%d body=%s", cfgRec.Code, cfgRec.Body.String())
 	}
 
-	// 3. 验证内置预设工作流已自动初始化
+	// 3. 验证初始无冗余内置预设（干净列表）并支持用户导入自定义工作流
 	wfRec := doJSONReq(t, router, "GET", "/api/comfy/workflows", "", nil)
-	if wfRec.Code != 200 || !strings.Contains(wfRec.Body.String(), "preset-t2i-standard") {
-		t.Fatalf("expected builtin workflows, got status=%d body=%s", wfRec.Code, wfRec.Body.String())
+	if wfRec.Code != 200 || strings.TrimSpace(wfRec.Body.String()) != "[]" {
+		t.Fatalf("expected clean empty workflows before import, got status=%d body=%s", wfRec.Code, wfRec.Body.String())
 	}
 
 	// 4. 验证 UI 格式 JSON 被友好拦截
@@ -280,6 +280,32 @@ func TestComfyWorkflowsAndEndToEndGenerate(t *testing.T) {
 	})
 	if badParse.Code != 400 {
 		t.Fatalf("expected 400 for non-API workflow JSON, got %d", badParse.Code)
+	}
+
+	// 4.5 导入自定义单图编辑工作流并设为默认
+	createWfRec := doJSONReq(t, router, "POST", "/api/comfy/workflows", "", map[string]any{
+		"name":       "我的单图编辑工作流",
+		"category":   "edit",
+		"is_default": true,
+		"workflow_json": `{
+			"1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "model.safetensors"}},
+			"2": {"class_type": "LoadImage", "inputs": {"image": "init.png"}, "_meta": {"title": "SC_IMAGE_1"}},
+			"4": {"class_type": "CLIPTextEncode", "inputs": {"text": "base", "clip": ["1", 1]}, "_meta": {"title": "SC_PROMPT"}},
+			"6": {"class_type": "KSampler", "inputs": {"seed": 1, "steps": 20, "cfg": 7, "positive": ["4", 0]}},
+			"8": {"class_type": "SaveImage", "inputs": {"images": ["6", 0]}, "_meta": {"title": "SC_OUTPUT"}}
+		}`,
+	})
+	if createWfRec.Code != 200 {
+		t.Fatalf("create workflow failed status=%d body=%s", createWfRec.Code, createWfRec.Body.String())
+	}
+	var createdWf struct {
+		Workflow struct {
+			ID string `json:"id"`
+		} `json:"workflow"`
+	}
+	_ = json.Unmarshal(createWfRec.Body.Bytes(), &createdWf)
+	if createdWf.Workflow.ID == "" {
+		t.Fatalf("expected created workflow id, got body=%s", createWfRec.Body.String())
 	}
 
 	// 5. 创建项目并测试端到端 /api/comfy/generate（含参考图上传 + 资产自动落盘）
@@ -311,8 +337,8 @@ func TestComfyWorkflowsAndEndToEndGenerate(t *testing.T) {
 	if !genResp.Success || genResp.AssetID == "" || !strings.Contains(genResp.URL, "/api/projects/"+proj.ID+"/assets/") {
 		t.Fatalf("unexpected generate response: %+v", genResp)
 	}
-	if genResp.WorkflowID != "preset-edit-single" {
-		t.Fatalf("expected auto-selected edit workflow for 1 reference image, got %s", genResp.WorkflowID)
+	if genResp.WorkflowID != createdWf.Workflow.ID {
+		t.Fatalf("expected auto-selected custom edit workflow %s, got %s", createdWf.Workflow.ID, genResp.WorkflowID)
 	}
 	assetOnDisk := filepath.Join(tmp, "data", "projects", proj.ID, "assets", genResp.AssetID)
 	if _, err := os.Stat(assetOnDisk); err != nil {

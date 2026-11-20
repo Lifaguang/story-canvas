@@ -37,65 +37,14 @@ func getComfyBaseURL() string {
 	return strings.TrimRight(urlStr, "/")
 }
 
-func ensureDefaultComfyWorkflows() {
-	if database.GlobalDB == nil {
-		return
-	}
-	var count int
-	if err := database.GlobalDB.QueryRow("SELECT COUNT(*) FROM comfy_workflows").Scan(&count); err != nil {
-		return
-	}
-	if count == 0 {
-		seedBuiltinWorkflows()
-		return
-	}
-	presets := comfy.BuiltinWorkflowPresets()
-	now := time.Now().Format("2006-01-02 15:04:05")
-	for _, wf := range presets {
-		if wf.ID != "preset-qwen21-pe-gguf" && wf.ID != "preset-qwen21-pe-edit" {
-			continue
-		}
-		var exists int
-		_ = database.GlobalDB.QueryRow("SELECT COUNT(*) FROM comfy_workflows WHERE id = ?", wf.ID).Scan(&exists)
-		if exists == 0 {
-			mappingBytes, _ := json.Marshal(wf.Mapping)
-			_, _ = database.ExecWrite(database.GlobalDB,
-				`INSERT OR IGNORE INTO comfy_workflows (id, name, category, description, workflow_json, mapping_json, is_default, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-				wf.ID, wf.Name, wf.Category, wf.Description, wf.WorkflowJSON, string(mappingBytes), now, now,
-			)
-		} else if wf.ID == "preset-qwen21-pe-edit" {
-			var curDesc string
-			_ = database.GlobalDB.QueryRow("SELECT description FROM comfy_workflows WHERE id = ?", wf.ID).Scan(&curDesc)
-			if strings.Contains(curDesc, "内置 2 路 LoadImage") {
-				mappingBytes, _ := json.Marshal(wf.Mapping)
-				_, _ = database.ExecWrite(database.GlobalDB,
-					`UPDATE comfy_workflows SET description = ?, workflow_json = ?, mapping_json = ?, updated_at = ? WHERE id = ?`,
-					wf.Description, wf.WorkflowJSON, string(mappingBytes), now, wf.ID,
-				)
-			}
-		}
-	}
-}
+var legacyPresetsCleaned bool
 
-func seedBuiltinWorkflows() {
-	if database.GlobalDB == nil {
+func ensureDefaultComfyWorkflows() {
+	if database.GlobalDB == nil || legacyPresetsCleaned {
 		return
 	}
-	presets := comfy.BuiltinWorkflowPresets()
-	now := time.Now().Format("2006-01-02 15:04:05")
-	for _, wf := range presets {
-		mappingBytes, _ := json.Marshal(wf.Mapping)
-		defInt := 0
-		if wf.IsDefault {
-			defInt = 1
-		}
-		_, _ = database.ExecWrite(database.GlobalDB,
-			`INSERT OR REPLACE INTO comfy_workflows (id, name, category, description, workflow_json, mapping_json, is_default, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			wf.ID, wf.Name, wf.Category, wf.Description, wf.WorkflowJSON, string(mappingBytes), defInt, now, now,
-		)
-	}
+	_, _ = database.ExecWrite(database.GlobalDB, "DELETE FROM comfy_workflows WHERE id LIKE 'preset-%'")
+	legacyPresetsCleaned = true
 }
 
 func listComfyWorkflowsFromDB() ([]models.ComfyWorkflow, error) {
@@ -498,15 +447,6 @@ func (h *RouterHandler) handleDeleteComfyWorkflow(w http.ResponseWriter, r *http
 		)
 	}
 	jsonOK(w, map[string]string{"status": "ok"})
-}
-
-func (h *RouterHandler) handleResetComfyPresets(w http.ResponseWriter, r *http.Request) {
-	seedBuiltinWorkflows()
-	list, _ := listComfyWorkflowsFromDB()
-	jsonOK(w, map[string]any{
-		"ok":        true,
-		"workflows": list,
-	})
 }
 
 func (h *RouterHandler) handleGetComfyProgress(w http.ResponseWriter, r *http.Request) {

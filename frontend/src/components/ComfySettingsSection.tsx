@@ -10,7 +10,6 @@ import {
   Trash2,
   Sliders,
   Star,
-  RotateCcw,
   ChevronDown,
   ChevronUp,
   Cpu,
@@ -368,16 +367,6 @@ export default function ComfySettingsSection() {
     }
   }
 
-  const handleResetPresets = async () => {
-    try {
-      const res = await comfyApi.resetPresets()
-      setWorkflows(res.workflows || [])
-      setFeedback({ ok: true, msg: '已恢复内置的文生图 / 单图编辑 / 多图融合标准预设模板' })
-    } catch (err: any) {
-      setFeedback({ ok: false, msg: err.message || '恢复预设失败' })
-    }
-  }
-
   // 构建所有可选字段列表（供下拉映射器使用）
   const buildFieldOptions = (filterType?: 'string' | 'number' | 'image') => {
     const opts: Array<{ value: string; label: string }> = []
@@ -541,18 +530,25 @@ export default function ComfySettingsSection() {
             <Plus size={12} />
             <span>粘贴新建</span>
           </button>
-          <button
-            type="button"
-            className="btn-sm"
-            onClick={handleResetPresets}
-            title="恢复内置的标准文生图、单图编辑、多图融合预设模板"
-            style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11.5px' }}
-          >
-            <RotateCcw size={12} />
-            <span>恢复预设</span>
-          </button>
         </div>
       </div>
+
+      {workflows.length === 0 && !editingWf && (
+        <div
+          style={{
+            padding: '12px',
+            borderRadius: '6px',
+            border: '1px dashed var(--border)',
+            background: 'rgba(255, 255, 255, 0.02)',
+            fontSize: '12px',
+            color: 'var(--text-muted)',
+            lineHeight: 1.5,
+            marginBottom: '6px',
+          }}
+        >
+          尚未导入任何 ComfyUI 工作流。请在 ComfyUI 网页端导出 <code style={{ fontFamily: 'var(--font-mono)' }}>Export (API)</code> 格式的 JSON 文件，点击上方 <strong>「导入 API JSON」</strong> 或 <strong>「粘贴新建」</strong> 即可使用。
+        </div>
+      )}
 
       {/* 工作流卡片列表 */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: editingWf ? '14px' : '4px' }}>

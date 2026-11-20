@@ -136,17 +136,19 @@ func TestParseAndAutoDetectWithLinkPenetration(t *testing.T) {
 }
 
 func TestQwenImage21PEWorkflowMultiHopAndDynamicSize(t *testing.T) {
-	presets := BuiltinWorkflowPresets()
-	var qwenJSON string
-	for _, p := range presets {
-		if p.ID == "preset-qwen21-pe-gguf" {
-			qwenJSON = p.WorkflowJSON
-			break
-		}
-	}
-	if qwenJSON == "" {
-		t.Fatalf("missing preset-qwen21-pe-gguf in BuiltinWorkflowPresets")
-	}
+	const qwenJSON = `{
+  "107": {"inputs": {"text": "initial"}, "class_type": "Text", "_meta": {"title": "user prompt"}},
+  "140": {"inputs": {"images": ["191", 0]}, "class_type": "PreviewImage", "_meta": {"title": "预览图像"}},
+  "167": {"inputs": {"clip_name": "qwen3vl_8b_bf16.safetensors", "type": "qwen_image"}, "class_type": "CLIPLoader"},
+  "168": {"inputs": {"vae_name": "qwen_image_2.1_vae_bf16.safetensors"}, "class_type": "VAELoader"},
+  "186": {"inputs": {"unet_name": "qwen_image_2.1_bf16.safetensors"}, "class_type": "UNETLoader"},
+  "189": {"inputs": {"noise_seed": 157837549079443, "steps": 25, "cfg": 1, "model": ["186", 0], "positive": ["241", 0], "negative": ["242", 1], "latent_image": ["242", 2]}, "class_type": "KSamplerAdvanced"},
+  "191": {"inputs": {"samples": ["189", 0], "vae": ["168", 0]}, "class_type": "VAEDecode"},
+  "213": {"inputs": {"Prompt": ["107", 0], "Task": "Auto (by images)", "Seed": -1, "Target Megapixels": 2.3, "Aspect Ratio": "Auto (model decides)"}, "class_type": "QwenImage21PromptEnhancer"},
+  "241": {"inputs": {"conditioning": ["242", 0], "clip": ["167", 0]}, "class_type": "PromptEnhancerReleaseTextEncoder"},
+  "242": {"inputs": {"prompts": ["256", 0], "negative_prompt": "", "resolution": 1024, "width": ["213", 4], "height": ["213", 5], "clip": ["167", 0], "vae": ["168", 0]}, "class_type": "QwenImage21TextEncodeList"},
+  "256": {"inputs": {"text_0": "", "text": ["213", 0]}, "class_type": "ShowText|pysssss"}
+}`
 
 	summary, err := ParseAndAnalyzeWorkflow(qwenJSON)
 	if err != nil {
@@ -534,98 +536,116 @@ func TestComfyClientEndToEndMockServer(t *testing.T) {
 }
 
 func TestRejectUploadedImagesWithoutLoadImageAndQwenEditPreset(t *testing.T) {
-	presets := BuiltinWorkflowPresets()
-	var t2iPreset, editPreset *struct {
-		json    string
-		mapping any
+	const t2iJSON = `{
+  "107": {"inputs": {"text": "base"}, "class_type": "Text", "_meta": {"title": "user prompt"}},
+  "189": {"inputs": {"noise_seed": 1, "steps": 25, "cfg": 1, "positive": ["213", 0]}, "class_type": "KSamplerAdvanced"},
+  "213": {"inputs": {"Prompt": ["107", 0], "Task": "Auto (by images)"}, "class_type": "QwenImage21PromptEnhancer"},
+  "140": {"inputs": {"images": ["189", 0]}, "class_type": "PreviewImage"}
+}`
+	t2iSummary, err := ParseAndAnalyzeWorkflow(t2iJSON)
+	if err != nil {
+		t.Fatalf("parse t2iJSON failed: %v", err)
 	}
-	for _, p := range presets {
-		if p.ID == "preset-qwen21-pe-gguf" {
-			t2iPreset = &struct {
-				json    string
-				mapping any
-			}{p.WorkflowJSON, p.Mapping}
-			if _, _, err := BuildExecutablePrompt(p.WorkflowJSON, p.Mapping, ExecParams{
-				Prompt:         "使用image1生成",
-				UploadedImages: []string{"uploaded_ref.png"},
-				Seed:           42,
-			}); err == nil {
-				t.Fatalf("expected error when passing reference images to a pure T2I workflow with 0 LoadImage slots")
-			}
-		}
-		if p.ID == "preset-qwen21-pe-edit" {
-			editPreset = &struct {
-				json    string
-				mapping any
-			}{p.WorkflowJSON, p.Mapping}
-			if len(p.Mapping.Images) != 10 {
-				t.Fatalf("expected 10 LoadImage slots on preset-qwen21-pe-edit, got %d", len(p.Mapping.Images))
-			}
-			// 1 张参考图：自动注入 257，自动剥离空闲 258~266
-			g1, _, err := BuildExecutablePrompt(p.WorkflowJSON, p.Mapping, ExecParams{
-				Category:       p.Category,
-				Prompt:         "将 <image1> 人物置于竹林黄昏",
-				UploadedImages: []string{"ref_one.png"},
-				Seed:           100,
-			})
-			if err != nil {
-				t.Fatalf("preset-qwen21-pe-edit 1-img failed: %v", err)
-			}
-			n257 := g1["257"].(map[string]any)["inputs"].(map[string]any)
-			if n257["image"] != "ref_one.png" {
-				t.Fatalf("expected 257.image='ref_one.png', got %v", n257["image"])
-			}
-			if _, exists258 := g1["258"]; exists258 {
-				t.Fatalf("expected unused LoadImage 258 detached when only 1 ref image supplied")
-			}
-			if _, exists266 := g1["266"]; exists266 {
-				t.Fatalf("expected unused LoadImage 266 detached when only 1 ref image supplied")
-			}
-			n213 := g1["213"].(map[string]any)["inputs"].(map[string]any)
-			if _, hasImg2 := n213["Image 2"]; hasImg2 {
-				t.Fatalf("expected Image 2 link detached on 213")
-			}
-			// 9 张参考图：全部注入 257~265，仅剥离空闲 266
-			nineImgs := []string{"r1.png", "r2.png", "r3.png", "r4.png", "r5.png", "r6.png", "r7.png", "r8.png", "r9.png"}
-			g9, _, err := BuildExecutablePrompt(p.WorkflowJSON, p.Mapping, ExecParams{
-				Category:       p.Category,
-				Prompt:         "融合 9 张参考图",
-				UploadedImages: nineImgs,
-				Seed:           101,
-			})
-			if err != nil {
-				t.Fatalf("preset-qwen21-pe-edit 9-img failed: %v", err)
-			}
-			n265 := g9["265"].(map[string]any)["inputs"].(map[string]any)
-			if n265["image"] != "r9.png" {
-				t.Fatalf("expected 265.image='r9.png', got %v", n265["image"])
-			}
-			if _, exists266 := g9["266"]; exists266 {
-				t.Fatalf("expected unused LoadImage 266 detached when 9 ref images supplied")
-			}
-			n242_9 := g9["242"].(map[string]any)["inputs"].(map[string]any)
-			if _, hasImg10 := n242_9["image_10"]; hasImg10 {
-				t.Fatalf("expected image_10 link detached on 242 for 9 images")
-			}
-			// 10 张参考图：全部保留 257~266
-			tenImgs := append(nineImgs, "r10.png")
-			g10, _, err := BuildExecutablePrompt(p.WorkflowJSON, p.Mapping, ExecParams{
-				Category:       p.Category,
-				Prompt:         "融合 10 张参考图",
-				UploadedImages: tenImgs,
-				Seed:           102,
-			})
-			if err != nil {
-				t.Fatalf("preset-qwen21-pe-edit 10-img failed: %v", err)
-			}
-			n266 := g10["266"].(map[string]any)["inputs"].(map[string]any)
-			if n266["image"] != "r10.png" {
-				t.Fatalf("expected 266.image='r10.png', got %v", n266["image"])
-			}
-		}
+	if _, _, err := BuildExecutablePrompt(t2iJSON, t2iSummary.SuggestedMapping, ExecParams{
+		Prompt:         "使用image1生成",
+		UploadedImages: []string{"uploaded_ref.png"},
+		Seed:           42,
+	}); err == nil {
+		t.Fatalf("expected error when passing reference images to a pure T2I workflow with 0 LoadImage slots")
 	}
-	if t2iPreset == nil || editPreset == nil {
-		t.Fatalf("missing preset-qwen21-pe-gguf or preset-qwen21-pe-edit")
+
+	const edit10JSON = `{
+  "107": {"inputs": {"text": "base"}, "class_type": "Text", "_meta": {"title": "user prompt"}},
+  "213": {"inputs": {
+    "Image 1": ["257", 0], "Image 2": ["258", 0], "Image 3": ["259", 0], "Image 4": ["260", 0], "Image 5": ["261", 0],
+    "Image 6": ["262", 0], "Image 7": ["263", 0], "Image 8": ["264", 0], "Image 9": ["265", 0], "Image 10": ["266", 0],
+    "Prompt": ["107", 0], "Task": "Auto (by images)"
+  }, "class_type": "QwenImage21PromptEnhancer"},
+  "242": {"inputs": {
+    "prompts": ["213", 0], "negative_prompt": "",
+    "image_1": ["257", 0], "image_2": ["258", 0], "image_3": ["259", 0], "image_4": ["260", 0], "image_5": ["261", 0],
+    "image_6": ["262", 0], "image_7": ["263", 0], "image_8": ["264", 0], "image_9": ["265", 0], "image_10": ["266", 0]
+  }, "class_type": "QwenImage21TextEncodeList"},
+  "189": {"inputs": {"noise_seed": 1, "steps": 25, "cfg": 1, "positive": ["242", 0]}, "class_type": "KSamplerAdvanced"},
+  "140": {"inputs": {"images": ["189", 0]}, "class_type": "PreviewImage"},
+  "257": {"inputs": {"image": "r1.png"}, "class_type": "LoadImage"},
+  "258": {"inputs": {"image": "r2.png"}, "class_type": "LoadImage"},
+  "259": {"inputs": {"image": "r3.png"}, "class_type": "LoadImage"},
+  "260": {"inputs": {"image": "r4.png"}, "class_type": "LoadImage"},
+  "261": {"inputs": {"image": "r5.png"}, "class_type": "LoadImage"},
+  "262": {"inputs": {"image": "r6.png"}, "class_type": "LoadImage"},
+  "263": {"inputs": {"image": "r7.png"}, "class_type": "LoadImage"},
+  "264": {"inputs": {"image": "r8.png"}, "class_type": "LoadImage"},
+  "265": {"inputs": {"image": "r9.png"}, "class_type": "LoadImage"},
+  "266": {"inputs": {"image": "r10.png"}, "class_type": "LoadImage"}
+}`
+	editSummary, err := ParseAndAnalyzeWorkflow(edit10JSON)
+	if err != nil {
+		t.Fatalf("parse edit10JSON failed: %v", err)
+	}
+	editMapping := editSummary.SuggestedMapping
+	editMapping.DetachUnusedImages = true
+	if len(editMapping.Images) != 10 {
+		t.Fatalf("expected 10 LoadImage slots, got %d", len(editMapping.Images))
+	}
+
+	// 1 张参考图：自动注入 257，自动剥离空闲 258~266
+	g1, _, err := BuildExecutablePrompt(edit10JSON, editMapping, ExecParams{
+		Category:       "edit",
+		Prompt:         "将 <image1> 人物置于竹林黄昏",
+		UploadedImages: []string{"ref_one.png"},
+		Seed:           100,
+	})
+	if err != nil {
+		t.Fatalf("1-img failed: %v", err)
+	}
+	if g1["257"].(map[string]any)["inputs"].(map[string]any)["image"] != "ref_one.png" {
+		t.Fatalf("expected 257.image='ref_one.png'")
+	}
+	if _, exists258 := g1["258"]; exists258 {
+		t.Fatalf("expected unused LoadImage 258 detached when only 1 ref image supplied")
+	}
+	if _, exists266 := g1["266"]; exists266 {
+		t.Fatalf("expected unused LoadImage 266 detached when only 1 ref image supplied")
+	}
+	if _, hasImg2 := g1["213"].(map[string]any)["inputs"].(map[string]any)["Image 2"]; hasImg2 {
+		t.Fatalf("expected Image 2 link detached on 213")
+	}
+
+	// 9 张参考图：全部注入 257~265，仅剥离空闲 266
+	nineImgs := []string{"r1.png", "r2.png", "r3.png", "r4.png", "r5.png", "r6.png", "r7.png", "r8.png", "r9.png"}
+	g9, _, err := BuildExecutablePrompt(edit10JSON, editMapping, ExecParams{
+		Category:       "edit",
+		Prompt:         "融合 9 张参考图",
+		UploadedImages: nineImgs,
+		Seed:           101,
+	})
+	if err != nil {
+		t.Fatalf("9-img failed: %v", err)
+	}
+	if g9["265"].(map[string]any)["inputs"].(map[string]any)["image"] != "r9.png" {
+		t.Fatalf("expected 265.image='r9.png'")
+	}
+	if _, exists266 := g9["266"]; exists266 {
+		t.Fatalf("expected unused LoadImage 266 detached when 9 ref images supplied")
+	}
+	if _, hasImg10 := g9["242"].(map[string]any)["inputs"].(map[string]any)["image_10"]; hasImg10 {
+		t.Fatalf("expected image_10 link detached on 242 for 9 images")
+	}
+
+	// 10 张参考图：全部保留 257~266
+	tenImgs := append(nineImgs, "r10.png")
+	g10, _, err := BuildExecutablePrompt(edit10JSON, editMapping, ExecParams{
+		Category:       "edit",
+		Prompt:         "融合 10 张参考图",
+		UploadedImages: tenImgs,
+		Seed:           102,
+	})
+	if err != nil {
+		t.Fatalf("10-img failed: %v", err)
+	}
+	if g10["266"].(map[string]any)["inputs"].(map[string]any)["image"] != "r10.png" {
+		t.Fatalf("expected 266.image='r10.png'")
 	}
 }
 
