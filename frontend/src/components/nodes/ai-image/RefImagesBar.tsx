@@ -111,7 +111,7 @@ export default memo(function RefImagesBar({
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           <Palette size={11} style={{ color: 'var(--accent)' }} />
           <span style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--accent)' }}>
-            {activeCount > 1 ? `已连接 ${activeCount} 张参考图 (多图融合)` : `已连接 1 张参考图 (图片编辑)`}
+            {`已连接 ${activeCount} 张参考图 (参考生图)`}
           </span>
         </div>
         <span style={{ fontSize: '9px', color: hasSlotLimit && activeCount > maxRefSlots ? '#fbbf24' : 'var(--text-muted)' }}>

@@ -108,39 +108,28 @@ func selectComfyWorkflowForTask(requestedID string, refImageCount int) (*models.
 		return nil, fmt.Errorf("未配置任何 ComfyUI 工作流模板，请先在设置中导入或恢复预设工作流")
 	}
 
-	primaryCat := "t2i"
 	preferredCategories := []string{"t2i", "universal"}
 	if refImageCount == 1 {
-		primaryCat = "edit"
-		preferredCategories = []string{"edit", "universal", "multi", "t2i"}
+		preferredCategories = []string{"edit", "multi", "universal", "t2i"}
 	} else if refImageCount >= 2 {
-		primaryCat = "multi"
-		preferredCategories = []string{"multi", "universal", "edit", "t2i"}
+		preferredCategories = []string{"multi", "edit", "universal", "t2i"}
 	}
 
-	// 1. 用户自定义的精确分类默认模板
-	for i := range workflows {
-		if !isBuiltinPresetID(workflows[i].ID) && workflows[i].Category == primaryCat && workflows[i].IsDefault {
-			return &workflows[i], nil
+	// 1. 用户自定义默认模板（有参考图时 edit 与 multi 均视为参考生图模板）
+	for _, cat := range preferredCategories {
+		if cat == "universal" || (refImageCount > 0 && cat == "t2i") {
+			continue
+		}
+		for i := range workflows {
+			if !isBuiltinPresetID(workflows[i].ID) && workflows[i].Category == cat && workflows[i].IsDefault {
+				return &workflows[i], nil
+			}
 		}
 	}
 	// 2. 用户自定义的全能/通用默认模板 (当需要参考图时，要求模板自身至少含 1 个 LoadImage 槽位)
 	for i := range workflows {
 		if !isBuiltinPresetID(workflows[i].ID) && workflows[i].Category == "universal" && workflows[i].IsDefault {
 			if refImageCount == 0 || len(workflows[i].Mapping.Images) > 0 {
-				return &workflows[i], nil
-			}
-		}
-	}
-	// 2.5 当画布连接 >= 3 张参考图且无自定义 multi 默认模板时，优先选用能完整容纳所有参考图槽位的工作流（如 10 槽 Qwen 编辑模板），避免被 2 槽预设截断
-	if refImageCount >= 3 {
-		for i := range workflows {
-			if workflows[i].IsDefault && len(workflows[i].Mapping.Images) >= refImageCount {
-				return &workflows[i], nil
-			}
-		}
-		for i := range workflows {
-			if len(workflows[i].Mapping.Images) >= refImageCount {
 				return &workflows[i], nil
 			}
 		}

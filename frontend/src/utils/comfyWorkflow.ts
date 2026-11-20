@@ -42,17 +42,21 @@ export function resolveActiveWorkflow(
     if (matched) return matched
   }
 
-  const primaryCat = refImageCount >= 2 ? 'multi' : refImageCount === 1 ? 'edit' : 't2i'
   const preferredCategories =
     refImageCount >= 2
-      ? ['multi', 'universal', 'edit', 't2i']
+      ? ['multi', 'edit', 'universal', 't2i']
       : refImageCount === 1
-      ? ['edit', 'universal', 'multi', 't2i']
+      ? ['edit', 'multi', 'universal', 't2i']
       : ['t2i', 'universal']
 
-  // 1. 用户自定义精确分类默认模板
+  // 1. 用户自定义默认模板（有参考图时优先匹配任意参考图模板 edit/multi）
   const userExactDef = workflows.find(
-    (w) => !isBuiltinPresetId(w.id) && w.category === primaryCat && w.is_default,
+    (w) =>
+      !isBuiltinPresetId(w.id) &&
+      w.is_default &&
+      (refImageCount === 0
+        ? w.category === 't2i'
+        : w.category === preferredCategories[0] || w.category === preferredCategories[1]),
   )
   if (userExactDef) return userExactDef
 
@@ -65,16 +69,6 @@ export function resolveActiveWorkflow(
       (refImageCount === 0 || (w.mapping?.images?.length || 0) > 0),
   )
   if (userUniDef) return userUniDef
-
-  // 2.5 若连接了 >= 3 张参考图且无自定义 multi 默认模板，优先选用槽位数量足够承载全部参考图的模板（如 10 槽编辑模板）
-  if (refImageCount >= 3) {
-    const defWithSlots = workflows.find(
-      (w) => w.is_default && (w.mapping?.images?.length || 0) >= refImageCount,
-    )
-    if (defWithSlots) return defWithSlots
-    const anyWithSlots = workflows.find((w) => (w.mapping?.images?.length || 0) >= refImageCount)
-    if (anyWithSlots) return anyWithSlots
-  }
 
   // 3. 精确分类默认模板（含内置）或可用 universal 默认模板
   for (const cat of preferredCategories) {

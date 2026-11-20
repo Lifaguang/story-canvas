@@ -28,8 +28,8 @@ import { parseNodesLocally } from '../utils/comfyWorkflow'
 const CATEGORY_LABELS: Record<string, { label: string; color: string; bg: string }> = {
   universal: { label: '全能通用 (0/1/多图自动)', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)' },
   t2i: { label: '文生图 (T2I)', color: '#22c55e', bg: 'rgba(34, 197, 94, 0.14)' },
-  edit: { label: '单图参考/编辑', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.14)' },
-  multi: { label: '多图融合 (Multi)', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.14)' },
+  edit: { label: '参考生图', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.14)' },
+  multi: { label: '参考生图 (多槽)', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.14)' },
 }
 
 function encodeFieldRef(ref?: ComfyFieldRef | null): string {
@@ -732,8 +732,8 @@ export default function ComfySettingsSection() {
               }}
             >
               <option value="t2i">文生图 (无参考图时自动匹配)</option>
-              <option value="edit">单图参考/编辑 (1张参考图时匹配)</option>
-              <option value="multi">多图融合 (≥2张参考图时匹配)</option>
+              <option value="edit">参考生图 (接入 ≥1 张参考图时匹配，单槽支持自动扩容)</option>
+              <option value="multi">参考生图 · 固定多槽 (兼容多 LoadImage 模板)</option>
               {editingWf.category === 'universal' && (
                 <option value="universal">全能通用 (旧版配置 · 建议按是否有 LoadImage 分开)</option>
               )}

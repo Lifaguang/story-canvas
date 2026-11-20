@@ -86,7 +86,7 @@ export default memo(function PromptControls({
             <option value="auto">⚡ 自动匹配 ({autoModeHint})</option>
             {workflows.map((wf) => (
               <option key={wf.id} value={wf.id}>
-                [{wf.category === 'universal' ? '全能' : wf.category === 'multi' ? '多图' : wf.category === 'edit' ? '编辑' : '文生图'}] {wf.name}
+                [{wf.category === 'universal' ? '全能' : wf.category === 'multi' || wf.category === 'edit' ? '参考生图' : '文生图'}] {wf.name}
                 {wf.is_default ? ' ★' : ''}
               </option>
             ))}

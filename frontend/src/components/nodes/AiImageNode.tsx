@@ -389,7 +389,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
       )
     }
 
-    if (activeRefImages.length > slotCount) {
+    if (slotCount > 1 && activeRefImages.length > slotCount) {
       const capableWf = workflows.find((w) => (w.mapping?.images?.length || 0) >= activeRefImages.length)
       return (
         <div
@@ -955,7 +955,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 refImages={refImages}
                 excludedRefIds={excludedRefIds}
                 onToggleExclude={toggleExcludeRef}
-                maxRefSlots={workflowCaps.workflow?.mapping?.images?.length}
+                maxRefSlots={(workflowCaps.workflow?.mapping?.images?.length ?? 0) === 1 ? undefined : workflowCaps.workflow?.mapping?.images?.length}
                 compact
               />
 
@@ -1286,7 +1286,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
               refImages={refImages}
               excludedRefIds={excludedRefIds}
               onToggleExclude={toggleExcludeRef}
-              maxRefSlots={workflowCaps.workflow?.mapping?.images?.length}
+              maxRefSlots={(workflowCaps.workflow?.mapping?.images?.length ?? 0) === 1 ? undefined : workflowCaps.workflow?.mapping?.images?.length}
             />
 
             {Boolean(textUpstreamNodeId) && (
