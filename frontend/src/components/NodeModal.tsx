@@ -59,7 +59,7 @@ export default function NodeModal() {
 
   useEffect(() => {
     if (isOpen && !isInitialized.current) {
-      const targetWidth = modalNode.type === 'ai_image' ? 1340 : 900
+      const targetWidth = modalNode.type === 'ai_image' ? 1940 : 900
       const defaultWidth = Math.min(targetWidth, window.innerWidth - 48)
       const defaultHeight = window.innerHeight * 0.82
       const initialBounds = {
