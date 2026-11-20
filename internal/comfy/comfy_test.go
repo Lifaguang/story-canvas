@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"story-canvas/internal/models"
 )
 
 const sampleAPIT2IWorkflow = `{
@@ -759,5 +761,71 @@ func TestExecuteWorkflowFailFastOnNodeErrorsAndNoImage(t *testing.T) {
 	defer cancel2()
 	if _, _, err := ExecuteWorkflow(ctx2, srv2.URL, map[string]any{}, "489", "t-noimg"); err == nil || !strings.Contains(err.Error(), "未产生任何图像输出") {
 		t.Fatalf("expected immediate no-image failure, got %v", err)
+	}
+}
+
+func TestObjectInfoV3DynamicComboSubFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/object_info/SaveImageAdvanced" {
+			_, _ = w.Write([]byte(`{
+				"SaveImageAdvanced": {
+					"display_name": "Save Image Advanced",
+					"category": "image",
+					"input": {
+						"required": {
+							"format": ["COMFY_DYNAMICCOMBO_V3", {
+								"options": [
+									{
+										"key": "png",
+										"inputs": {
+											"required": {
+												"bit_depth": ["COMBO", {"options": ["8-bit", "16-bit"]}],
+												"input_color_space": ["COMBO", {"options": ["sRGB"]}]
+											}
+										}
+									},
+									{
+										"key": "exr",
+										"inputs": {
+											"required": {
+												"bit_depth": ["COMBO", {"options": ["16-bit float", "32-bit float"]}],
+												"input_color_space": ["COMBO", {"options": ["sRGB", "HDR"]}]
+											}
+										}
+									}
+								]
+							}]
+						}
+					}
+				}
+			}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	nodes := []models.ComfyNodeInfo{{
+		ID:        "489",
+		ClassType: "SaveImageAdvanced",
+		Fields: []models.ComfyNodeFieldInfo{
+			{Name: "format", Type: "string", Value: "exr"},
+			{Name: "format.bit_depth", Type: "string", Value: "32-bit float"},
+			{Name: "format.input_color_space", Type: "string", Value: "HDR"},
+		},
+	}}
+	enriched := EnrichNodesWithObjectInfo(srv.URL, nodes)
+	fMap := map[string]models.ComfyNodeFieldInfo{}
+	for _, f := range enriched[0].Fields {
+		fMap[f.Name] = f
+	}
+	if fMap["format"].Type != "combo" || len(fMap["format"].Options) != 2 {
+		t.Fatalf("expected format combo options [png, exr], got %+v", fMap["format"])
+	}
+	if fMap["format.bit_depth"].Type != "combo" || len(fMap["format.bit_depth"].Options) != 2 || fMap["format.bit_depth"].Options[1] != "32-bit float" {
+		t.Fatalf("expected active exr branch options [16-bit float, 32-bit float] for format.bit_depth, got %+v", fMap["format.bit_depth"])
+	}
+	if fMap["format.input_color_space"].Type != "combo" || len(fMap["format.input_color_space"].Options) != 2 {
+		t.Fatalf("expected active exr branch options [sRGB, HDR] for format.input_color_space, got %+v", fMap["format.input_color_space"])
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,7 +51,7 @@ func parseObjectInfoSpec(raw any, optional bool) objectInfoFieldSchema {
 		return schema
 	}
 
-	// Case 2: ["INT" | "FLOAT" | "STRING" | "BOOLEAN" | "COMBO", {config}]
+	// Case 2: ["INT" | "FLOAT" | "STRING" | "BOOLEAN" | "COMBO" | "COMFY_DYNAMICCOMBO_V3", {config}]
 	if typeStr, isStr := first.(string); isStr {
 		switch typeStr {
 		case "INT", "FLOAT":
@@ -59,7 +60,7 @@ func parseObjectInfoSpec(raw any, optional bool) objectInfoFieldSchema {
 			schema.Type = "string"
 		case "BOOLEAN":
 			schema.Type = "boolean"
-		case "COMBO":
+		case "COMBO", "COMFY_DYNAMICCOMBO_V3":
 			schema.Type = "combo"
 		}
 	}
@@ -94,6 +95,94 @@ func parseObjectInfoSpec(raw any, optional bool) objectInfoFieldSchema {
 	}
 
 	return schema
+}
+
+func appendUniqueOptions(dst []string, src []string) []string {
+	seen := make(map[string]bool, len(dst)+len(src))
+	for _, s := range dst {
+		seen[s] = true
+	}
+	for _, s := range src {
+		if !seen[s] {
+			dst = append(dst, s)
+			seen[s] = true
+		}
+	}
+	return dst
+}
+
+// collectObjectInfoFields 递归展开 ComfyUI V3 COMFY_DYNAMICCOMBO_V3 嵌套子字段（如 format.bit_depth、format.input_color_space、algorithm.target_luminance）
+func collectObjectInfoFields(prefix string, branchScope string, specs map[string]any, optional bool, out map[string]objectInfoFieldSchema) {
+	for k, raw := range specs {
+		fullKey := k
+		if prefix != "" {
+			fullKey = prefix + "." + k
+		}
+		fs := parseObjectInfoSpec(raw, optional)
+
+		// 1. 存入分支精确键（如 "format=exr::format.bit_depth"）
+		if branchScope != "" {
+			out[branchScope+"::"+fullKey] = fs
+		}
+
+		// 2. 合并存入通用键（多分支共用子字段名时合并可选枚举）
+		if existing, exists := out[fullKey]; exists {
+			existing.Options = appendUniqueOptions(existing.Options, fs.Options)
+			if existing.Type == "" {
+				existing.Type = fs.Type
+			}
+			if existing.Min == nil {
+				existing.Min = fs.Min
+			}
+			if existing.Max == nil {
+				existing.Max = fs.Max
+			}
+			if existing.Step == nil {
+				existing.Step = fs.Step
+			}
+			out[fullKey] = existing
+		} else {
+			out[fullKey] = fs
+		}
+
+		// 3. 若此字段是 COMFY_DYNAMICCOMBO_V3，继续递归展开其各 option.inputs.{required,optional}
+		arr, ok := raw.([]any)
+		if !ok || len(arr) < 2 {
+			continue
+		}
+		cfg, ok := arr[1].(map[string]any)
+		if !ok {
+			continue
+		}
+		opts, ok := cfg["options"].([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range opts {
+			optMap, isObj := item.(map[string]any)
+			if !isObj {
+				continue
+			}
+			keyStr := ""
+			if kv, hasKey := optMap["key"]; hasKey {
+				keyStr = fmt.Sprint(kv)
+			}
+			inputsMap, hasInputs := optMap["inputs"].(map[string]any)
+			if !hasInputs {
+				continue
+			}
+			nextScope := ""
+			if keyStr != "" {
+				nextScope = fullKey + "=" + keyStr
+			}
+			if reqSub, ok := inputsMap["required"].(map[string]any); ok {
+				collectObjectInfoFields(fullKey, nextScope, reqSub, false, out)
+			}
+			if optSub, ok := inputsMap["optional"].(map[string]any); ok {
+				collectObjectInfoFields(fullKey, nextScope, optSub, true, out)
+			}
+		}
+	}
 }
 
 func fetchSingleClassObjectInfo(baseURL string, classType string) (objectInfoNodeSchema, bool) {
@@ -147,12 +236,8 @@ func fetchSingleClassObjectInfo(baseURL string, classType string) (objectInfoNod
 		Fields:      make(map[string]objectInfoFieldSchema),
 		FetchedAt:   time.Now(),
 	}
-	for k, raw := range entry.Input.Required {
-		schema.Fields[k] = parseObjectInfoSpec(raw, false)
-	}
-	for k, raw := range entry.Input.Optional {
-		schema.Fields[k] = parseObjectInfoSpec(raw, true)
-	}
+	collectObjectInfoFields("", "", entry.Input.Required, false, schema.Fields)
+	collectObjectInfoFields("", "", entry.Input.Optional, true, schema.Fields)
 
 	objectInfoCacheMu.Lock()
 	objectInfoCache[cacheKey] = schema
@@ -214,10 +299,28 @@ func EnrichNodesWithObjectInfo(rawBaseURL string, nodes []models.ComfyNodeInfo) 
 			out[i].Category = s.Category
 		}
 
+		fieldValues := make(map[string]string, len(n.Fields))
+		for _, f := range n.Fields {
+			if f.Value != nil {
+				fieldValues[f.Name] = fmt.Sprint(f.Value)
+			}
+		}
+
 		enrichedFields := make([]models.ComfyNodeFieldInfo, len(n.Fields))
 		for j, f := range n.Fields {
 			enrichedFields[j] = f
-			if fs, hasField := s.Fields[f.Name]; hasField {
+			var fs objectInfoFieldSchema
+			var hasField bool
+			if dotIdx := strings.LastIndex(f.Name, "."); dotIdx > 0 {
+				parentKey := f.Name[:dotIdx]
+				if parentVal, okParent := fieldValues[parentKey]; okParent && parentVal != "" {
+					fs, hasField = s.Fields[parentKey+"="+parentVal+"::"+f.Name]
+				}
+			}
+			if !hasField {
+				fs, hasField = s.Fields[f.Name]
+			}
+			if hasField {
 				enrichedFields[j].Optional = fs.Optional
 				if f.Type != "link" {
 					if len(fs.Options) > 0 {
