@@ -69,6 +69,12 @@ func parseObjectInfoSpec(raw any, optional bool) objectInfoFieldSchema {
 			if opts, ok := cfg["options"].([]any); ok {
 				schema.Type = "combo"
 				for _, item := range opts {
+					if m, isObj := item.(map[string]any); isObj {
+						if k, hasKey := m["key"]; hasKey {
+							schema.Options = append(schema.Options, fmt.Sprint(k))
+							continue
+						}
+					}
 					schema.Options = append(schema.Options, fmt.Sprint(item))
 				}
 			}
