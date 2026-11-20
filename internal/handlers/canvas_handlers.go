@@ -552,9 +552,9 @@ func (h *RouterHandler) handleGCAssets(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		name := e.Name()
-		// 跳过缩略图，由 DeleteAssetFile 连带清理
+		// 跳过缩略图与 EXR 预览图，由 DeleteAssetFile 连带清理
 		stem := strings.TrimSuffix(name, filepath.Ext(name))
-		if strings.HasSuffix(stem, "_thumb") {
+		if strings.HasSuffix(stem, "_thumb") || strings.HasSuffix(stem, "_preview") {
 			continue
 		}
 		if !referenced[name] {

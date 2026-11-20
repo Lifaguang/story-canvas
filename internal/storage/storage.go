@@ -67,9 +67,11 @@ func (s *StorageManager) SaveUploadedFile(projectID string, filename string, r i
 		return nil, fmt.Errorf("写入资产文件失败: %w", err)
 	}
 
-	// 探测图片真实宽高（若非标准格式或非图片则为 0）
+	// 探测图片真实宽高（若为 .exr 则同步生成 sRGB PNG 预览并探测其真实尺寸）
 	var imgWidth, imgHeight int
-	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+	if IsEXRExtension(targetPath) {
+		imgWidth, imgHeight = GetEXRDimensions(targetPath)
+	} else if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
 		imgWidth = cfg.Width
 		imgHeight = cfg.Height
 	}
@@ -205,6 +207,15 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 		}
 	}
 
+	// 若为 .exr HDR 资产且未显式请求原始下载 (?raw=1 / ?download=1)，自动分发配套 sRGB PNG 预览供网页直接渲染
+	if IsEXRExtension(assetPath) && r.URL.Query().Get("raw") != "1" && r.URL.Query().Get("download") != "1" {
+		if previewPath, err := EnsureEXRPreviewPNG(assetPath); err == nil && previewPath != "" {
+			http.ServeFile(w, r, previewPath)
+			_ = stat
+			return
+		}
+	}
+
 	// 默认分发原图（当缩略图未就绪或请求原图时无缝输出）
 	http.ServeFile(w, r, assetPath)
 	_ = stat
@@ -215,7 +226,7 @@ func (s *StorageManager) BaseDir() string {
 	return s.baseDir
 }
 
-// DeleteAssetFile 删除指定项目的某个资产文件及其关联缩略图
+// DeleteAssetFile 删除指定项目的某个资产文件及其关联缩略图/预览图
 func (s *StorageManager) DeleteAssetFile(projectID string, fileName string) {
 	if projectID == "" || fileName == "" {
 		return
@@ -228,7 +239,7 @@ func (s *StorageManager) DeleteAssetFile(projectID string, fileName string) {
 
 	ext := filepath.Ext(cleanName)
 	base := strings.TrimSuffix(cleanName, ext)
-	for _, thumbName := range []string{base + "_thumb.jpg", base + "_thumb.png", base + "_thumb" + ext} {
-		_ = os.Remove(filepath.Join(assetDir, thumbName))
+	for _, extraName := range []string{base + "_thumb.jpg", base + "_thumb.png", base + "_thumb" + ext, base + "_preview.png"} {
+		_ = os.Remove(filepath.Join(assetDir, extraName))
 	}
 }

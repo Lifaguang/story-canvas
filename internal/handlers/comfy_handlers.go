@@ -19,6 +19,7 @@ import (
 	"story-canvas/internal/comfy"
 	"story-canvas/internal/database"
 	"story-canvas/internal/models"
+	"story-canvas/internal/storage"
 
 	"github.com/google/uuid"
 )
@@ -472,6 +473,13 @@ func (h *RouterHandler) resolveReferenceImageBytes(defaultProjectID string, ref 
 			}
 			filePart = filepath.Base(filePart)
 			absPath := h.storageMgr.GetAssetAbsolutePath(projID, filePart)
+			if storage.IsEXRExtension(absPath) {
+				if previewPath, err := storage.EnsureEXRPreviewPNG(absPath); err == nil {
+					if data, err := os.ReadFile(previewPath); err == nil {
+						return data, strings.TrimSuffix(filePart, filepath.Ext(filePart)) + ".png", nil
+					}
+				}
+			}
 			data, err := os.ReadFile(absPath)
 			if err == nil {
 				return data, filePart, nil
@@ -487,6 +495,13 @@ func (h *RouterHandler) resolveReferenceImageBytes(defaultProjectID string, ref 
 		}
 		filePart = filepath.Base(filePart)
 		absPath := h.storageMgr.GetAssetAbsolutePath(defaultProjectID, filePart)
+		if storage.IsEXRExtension(absPath) {
+			if previewPath, err := storage.EnsureEXRPreviewPNG(absPath); err == nil {
+				if data, err := os.ReadFile(previewPath); err == nil {
+					return data, strings.TrimSuffix(filePart, filepath.Ext(filePart)) + ".png", nil
+				}
+			}
+		}
 		if data, err := os.ReadFile(absPath); err == nil {
 			return data, filePart, nil
 		}

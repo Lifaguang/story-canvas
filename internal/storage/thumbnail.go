@@ -71,7 +71,18 @@ func GenerateThumbnail(srcPath string, maxDim int) (string, error) {
 		}
 	}
 
-	file, err := os.Open(srcPath)
+	decodePath := srcPath
+	decodeExt := ext
+	if IsEXRExtension(srcPath) {
+		previewPath, err := EnsureEXRPreviewPNG(srcPath)
+		if err != nil {
+			return "", err
+		}
+		decodePath = previewPath
+		decodeExt = ".png"
+	}
+
+	file, err := os.Open(decodePath)
 	if err != nil {
 		return "", fmt.Errorf("无法打开原图: %w", err)
 	}
@@ -87,14 +98,14 @@ func GenerateThumbnail(srcPath string, maxDim int) (string, error) {
 
 	// 原图本身尺寸已经很小，直接拷贝原图为缩略图
 	if w <= maxDim && h <= maxDim {
-		thumbPath := base + "_thumb" + ext
+		thumbPath := base + "_thumb" + decodeExt
 		if fi, err := os.Stat(thumbPath); err == nil && fi.Size() > 0 {
 			return thumbPath, nil
 		}
-		if err := copyFile(srcPath, thumbPath); err == nil {
+		if err := copyFile(decodePath, thumbPath); err == nil {
 			return thumbPath, nil
 		}
-		return srcPath, nil
+		return decodePath, nil
 	}
 
 	// 计算缩放后尺寸，保持原始比例
