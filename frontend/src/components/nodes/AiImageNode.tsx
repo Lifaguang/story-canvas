@@ -1,7 +1,7 @@
 import { memo, useRef, useState, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { Handle, Position, NodeResizer, useReactFlow, useStore as useReactFlowStore } from 'reactflow'
-import { Sparkles, Wand2, Loader2, X, Copy, Check, Palette, Layers, Sliders, RotateCcw } from 'lucide-react'
+import { Sparkles, Wand2, Loader2, X, Copy, Check, Palette, Layers, Sliders, RotateCcw, Save } from 'lucide-react'
 import { useStore } from '../../store'
 import { api, comfyApi, type ComfyWorkflowData, type ComfyNodeInfo, type ComfyNodeFieldInfo } from '../../api'
 import { extractWorkflowCapabilities, parseNodesLocally } from '../../utils/comfyWorkflow'
@@ -62,6 +62,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectedNodes, setInspectedNodes] = useState<ComfyNodeInfo[]>([])
   const [inspectLoading, setInspectLoading] = useState(false)
+  const [syncingWorkflow, setSyncingWorkflow] = useState(false)
   const [progressText, setProgressText] = useState<string>('')
 
   const [generating, setGenerating] = useState<boolean>(
@@ -160,6 +161,61 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
       return next
     })
   }, [])
+
+  const persistOverridesToNode = useCallback(
+    (nextOverrides: Record<string, Record<string, any>>, nextIgnored: string[]) => {
+      const cleanOverrides: Record<string, Record<string, any>> = {}
+      for (const [nid, fm] of Object.entries(nextOverrides)) {
+        if (fm && Object.keys(fm).length > 0) cleanOverrides[nid] = fm
+      }
+      const nextData: Record<string, any> = {
+        ...parsedData,
+        workflow_id: workflowId,
+        param_overrides: Object.keys(cleanOverrides).length > 0 ? cleanOverrides : undefined,
+        ignored_nodes: nextIgnored.length > 0 ? nextIgnored : undefined,
+      }
+      api.updateNode(id, { data: JSON.stringify(nextData) }).catch(() => {})
+    },
+    [id, parsedData, workflowId],
+  )
+
+  const handleSyncToWorkflow = useCallback(async () => {
+    const wf = workflowCaps.workflow
+    if (!wf) return
+    setSyncingWorkflow(true)
+    try {
+      const parsedGraph = JSON.parse(wf.workflow_json || '{}')
+      for (const [nid, fm] of Object.entries(paramOverrides)) {
+        const nodeObj = parsedGraph?.[nid]
+        if (!nodeObj || !nodeObj.inputs || typeof nodeObj.inputs !== 'object') continue
+        for (const [fk, fv] of Object.entries(fm || {})) {
+          if (Array.isArray(nodeObj.inputs[fk])) continue
+          nodeObj.inputs[fk] = fv
+        }
+      }
+      const nextIgnored = Array.from(new Set([...(wf.mapping?.ignored_nodes || []), ...ignoredNodes]))
+      const nextMapping = {
+        ...(wf.mapping || {}),
+        ignored_nodes: nextIgnored.length > 0 ? nextIgnored : undefined,
+      }
+      await comfyApi.updateWorkflow(wf.id, {
+        workflow_json: JSON.stringify(parsedGraph, null, 2),
+        mapping: nextMapping,
+      })
+      const refreshed = await comfyApi.getWorkflows()
+      if (Array.isArray(refreshed)) {
+        setWorkflows(refreshed)
+      }
+      setParamOverrides({})
+      setIgnoredNodes([])
+      persistOverridesToNode({}, [])
+      setInspectorOpen(false)
+    } catch (err: any) {
+      setGenError(err?.message || '同步参数到工作流失败')
+    } finally {
+      setSyncingWorkflow(false)
+    }
+  }, [workflowCaps.workflow, paramOverrides, ignoredNodes, persistOverridesToNode])
 
   const renderPinnedParams = (compact = false) => {
     if (!pinnedRefs.length || !inspectedNodes.length) return null
@@ -385,6 +441,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
     (nextId: string) => {
       if (nextId !== workflowId) {
         setParamOverrides({})
+        setIgnoredNodes([])
       }
       setWorkflowId(nextId)
     },
@@ -534,10 +591,13 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
     }
     const hasOverrides = Object.keys(cleanOverrides).length > 0
 
+    const effectiveWorkflowId =
+      workflowId === 'auto' && workflowCaps.workflow ? workflowCaps.workflow.id : workflowId
+
     try {
       const res = await comfyApi.generate({
         task_id: taskId,
-        workflow_id: workflowId,
+        workflow_id: effectiveWorkflowId,
         prompt: targetPrompt,
         aspect_ratio: resolvedAspectRatio,
         seed: seedLocked && lastSeed ? lastSeed : -1,
@@ -1326,7 +1386,10 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
           <div
             className="nodrag nopan nowheel"
             onClick={(e) => {
-              if (e.target === e.currentTarget) setInspectorOpen(false)
+              if (e.target === e.currentTarget) {
+                persistOverridesToNode(paramOverrides, ignoredNodes)
+                setInspectorOpen(false)
+              }
             }}
             onWheel={(e) => e.stopPropagation()}
             style={{
@@ -1399,29 +1462,54 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                   {overrideCount > 0 && (
-                    <button
-                      type="button"
-                      className="btn-sm"
-                      onClick={() => {
-                        setParamOverrides({})
-                        setIgnoredNodes([])
-                      }}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        fontSize: '11.5px',
-                        padding: '4px 10px',
-                      }}
-                    >
-                      <RotateCcw size={11} />
-                      <span>全部重置 ({overrideCount})</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => {
+                          setParamOverrides({})
+                          setIgnoredNodes([])
+                          persistOverridesToNode({}, [])
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          fontSize: '11.5px',
+                          padding: '4px 10px',
+                        }}
+                      >
+                        <RotateCcw size={11} />
+                        <span>全部重置 ({overrideCount})</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={handleSyncToWorkflow}
+                        disabled={syncingWorkflow}
+                        title="将当前修改的参数和忽略节点直接写入工作流模板默认值（所有使用该工作流的卡片生效）"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          fontSize: '11.5px',
+                          padding: '4px 10px',
+                          borderColor: 'var(--accent)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        {syncingWorkflow ? <Loader2 size={11} className="spin" /> : <Save size={11} />}
+                        <span>同步到工作流</span>
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
                     className="btn-sm primary"
-                    onClick={() => setInspectorOpen(false)}
+                    onClick={() => {
+                      persistOverridesToNode(paramOverrides, ignoredNodes)
+                      setInspectorOpen(false)
+                    }}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
