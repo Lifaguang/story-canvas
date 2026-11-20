@@ -567,7 +567,56 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 		}
 	}
 
+	if len(m.Images) > 1 {
+		slotOrder := make(map[string]int, len(m.Images))
+		for _, ref := range m.Images {
+			slotOrder[ref.NodeID] = 999999
+		}
+		for _, rn := range rawNodes {
+			for fk, fv := range rn.Inputs {
+				srcID, isLink := isLinkValue(fv)
+				if !isLink {
+					continue
+				}
+				if _, isImg := slotOrder[srcID]; !isImg {
+					continue
+				}
+				if _, num, ok := parseDynamicSlotKey(fk); ok && num < slotOrder[srcID] {
+					slotOrder[srcID] = num
+				}
+			}
+		}
+		allHaveSlot := true
+		for _, ref := range m.Images {
+			if slotOrder[ref.NodeID] >= 999999 {
+				allHaveSlot = false
+				break
+			}
+		}
+		if allHaveSlot {
+			sort.SliceStable(m.Images, func(i, j int) bool {
+				return slotOrder[m.Images[i].NodeID] < slotOrder[m.Images[j].NodeID]
+			})
+		}
+	}
+
 	return m
+}
+
+// parseDynamicSlotKey 解析类似 "images.image_1" / "images.image1" / "images.image0" 的动态编号端口名
+func parseDynamicSlotKey(key string) (prefix string, num int, ok bool) {
+	idx := len(key)
+	for idx > 0 && key[idx-1] >= '0' && key[idx-1] <= '9' {
+		idx--
+	}
+	if idx == len(key) || idx == 0 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(key[idx:])
+	if err != nil {
+		return "", 0, false
+	}
+	return key[:idx], n, true
 }
 
 func generateRandomSeed() int64 {
@@ -838,9 +887,23 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		}
 	}
 
-	// 万能/全能工作流或启用 DetachUnusedImages 时：未填入参考图的 LoadImage 槽位自动断线跳过
-	if mapping.DetachUnusedImages || params.Category == "universal" {
+	// 单图槽位动态扩容：若模板只配置了 1 个 LoadImage，但画布接入了多张图，自动克隆 LoadImage 并按后缀编号递增连入下游动态端口（如 images.image_1 / images.image1 / images.image0）
+	if len(mapping.Images) == 1 && len(params.UploadedImages) > 1 {
+		baseNodeID := mapping.Images[0].NodeID
+		for i := 1; i < len(params.UploadedImages); i++ {
+			if strings.TrimSpace(params.UploadedImages[i]) != "" {
+				expandImageSlot(graph, baseNodeID, i, params.UploadedImages[i])
+			}
+		}
+	}
+
+	// 多图槽位自动裁剪：接入 N (>0) 张图时，自动剥离多余的空闲 LoadImage 槽位（仅在 universal/DetachUnusedImages 时才允许 0 图剥离）
+	if len(params.UploadedImages) > 0 {
 		for i := len(params.UploadedImages); i < len(mapping.Images); i++ {
+			detachUnusedImageChain(graph, mapping.Images[i].NodeID)
+		}
+	} else if mapping.DetachUnusedImages || params.Category == "universal" {
+		for i := 0; i < len(mapping.Images); i++ {
 			detachUnusedImageChain(graph, mapping.Images[i].NodeID)
 		}
 	}
@@ -934,5 +997,90 @@ func bypassIgnoredNode(graph map[string]map[string]any, nodeID string) {
 
 	delete(graph, nodeID)
 }
+
+// expandImageSlot 在模板仅包含 1 个 LoadImage 时，动态克隆出第 slotOffset+1 个 LoadImage 节点，
+// 并自动将其连入所有引用 baseNodeID 且端口名以 0 或 1 结尾的下游动态端口（如 images.image_1 -> images.image_2、images.image1 -> images.image2、images.image0 -> images.image1）。
+func expandImageSlot(graph map[string]map[string]any, baseNodeID string, slotOffset int, imgName string) {
+	if baseNodeID == "" || slotOffset <= 0 {
+		return
+	}
+	baseNode, ok := graph[baseNodeID]
+	if !ok {
+		return
+	}
+
+	newID := fmt.Sprintf("auto_img_%d", slotOffset+1)
+	for {
+		if _, exists := graph[newID]; !exists {
+			break
+		}
+		newID += "_x"
+	}
+
+	newInputs := map[string]any{"image": imgName}
+	if baseInputs, ok := baseNode["inputs"].(map[string]any); ok {
+		for k, v := range baseInputs {
+			if k == "image" {
+				continue
+			}
+			if _, isLink := isLinkValue(v); !isLink {
+				newInputs[k] = v
+			}
+		}
+	}
+
+	ct, _ := baseNode["class_type"].(string)
+	if ct == "" {
+		ct = "LoadImage"
+	}
+	graph[newID] = map[string]any{
+		"class_type": ct,
+		"inputs":     newInputs,
+		"_meta": map[string]any{
+			"title": fmt.Sprintf("自动扩展参考图 #%d", slotOffset+1),
+		},
+	}
+
+	for otherID, otherNode := range graph {
+		if otherID == baseNodeID || otherID == newID {
+			continue
+		}
+		otherInputs, ok := otherNode["inputs"].(map[string]any)
+		if !ok {
+			continue
+		}
+		// 先收集匹配键，避免边遍历边修改 map
+		type linkPatch struct {
+			newKey  string
+			outSlot any
+		}
+		var patches []linkPatch
+		for fk, fv := range otherInputs {
+			srcID, isLink := isLinkValue(fv)
+			if !isLink || srcID != baseNodeID {
+				continue
+			}
+			prefix, baseNum, ok := parseDynamicSlotKey(fk)
+			if !ok || (baseNum != 0 && baseNum != 1) {
+				continue
+			}
+			arr, _ := fv.([]any)
+			var outSlot any = 0
+			if len(arr) >= 2 {
+				outSlot = arr[1]
+			}
+			patches = append(patches, linkPatch{
+				newKey:  fmt.Sprintf("%s%d", prefix, baseNum+slotOffset),
+				outSlot: outSlot,
+			})
+		}
+		for _, p := range patches {
+			if _, exists := otherInputs[p.newKey]; !exists {
+				otherInputs[p.newKey] = []any{newID, p.outSlot}
+			}
+		}
+	}
+}
+
 
 

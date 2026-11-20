@@ -913,3 +913,140 @@ func TestBypassIgnoredNodeRewiresLinks(t *testing.T) {
 	}
 }
 
+func TestSingleSlotAutoExpandDynamicPorts(t *testing.T) {
+	wfJSON := `{
+		"1": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "edit"}},
+		"470": {"class_type": "LoadImage", "inputs": {"image": "placeholder.png"}},
+		"520": {
+			"class_type": "TextGenerateV2",
+			"inputs": {
+				"prompt": ["1", 0],
+				"images.image1": ["470", 0]
+			}
+		},
+		"535": {
+			"class_type": "TextEncodeQwenImage21",
+			"inputs": {
+				"prompt": ["520", 0],
+				"images.image_1": ["470", 0]
+			}
+		},
+		"461": {
+			"class_type": "SaveImageAdvanced",
+			"inputs": {"images": ["535", 0]}
+		}
+	}`
+
+	summary, err := ParseAndAnalyzeWorkflow(wfJSON)
+	if err != nil {
+		t.Fatalf("ParseWorkflowJSON failed: %v", err)
+	}
+	if len(summary.SuggestedMapping.Images) != 1 || summary.SuggestedMapping.Images[0].NodeID != "470" {
+		t.Fatalf("expected 1 LoadImage mapping [470], got %+v", summary.SuggestedMapping.Images)
+	}
+
+	out, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
+		Category:       "multi",
+		Prompt:         "merge three images",
+		UploadedImages: []string{"a.png", "b.png", "c.png"},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt failed: %v", err)
+	}
+
+	node470 := out["470"].(map[string]any)["inputs"].(map[string]any)
+	if node470["image"] != "a.png" {
+		t.Fatalf("expected 470 to have a.png, got %v", node470["image"])
+	}
+	nodeImg2 := out["auto_img_2"].(map[string]any)["inputs"].(map[string]any)
+	if nodeImg2["image"] != "b.png" {
+		t.Fatalf("expected auto_img_2 to have b.png, got %v", nodeImg2["image"])
+	}
+	nodeImg3 := out["auto_img_3"].(map[string]any)["inputs"].(map[string]any)
+	if nodeImg3["image"] != "c.png" {
+		t.Fatalf("expected auto_img_3 to have c.png, got %v", nodeImg3["image"])
+	}
+
+	inputs520 := out["520"].(map[string]any)["inputs"].(map[string]any)
+	if l2, ok := inputs520["images.image2"].([]any); !ok || l2[0] != "auto_img_2" {
+		t.Fatalf("expected 520 images.image2 -> auto_img_2, got %#v", inputs520["images.image2"])
+	}
+	if l3, ok := inputs520["images.image3"].([]any); !ok || l3[0] != "auto_img_3" {
+		t.Fatalf("expected 520 images.image3 -> auto_img_3, got %#v", inputs520["images.image3"])
+	}
+
+	inputs535 := out["535"].(map[string]any)["inputs"].(map[string]any)
+	if l2, ok := inputs535["images.image_2"].([]any); !ok || l2[0] != "auto_img_2" {
+		t.Fatalf("expected 535 images.image_2 -> auto_img_2, got %#v", inputs535["images.image_2"])
+	}
+	if l3, ok := inputs535["images.image_3"].([]any); !ok || l3[0] != "auto_img_3" {
+		t.Fatalf("expected 535 images.image_3 -> auto_img_3, got %#v", inputs535["images.image_3"])
+	}
+}
+
+func TestMultiSlotOrderedAndAutoPruneWithoutZeroDetach(t *testing.T) {
+	wfJSON := `{
+		"1": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "edit"}},
+		"470": {"class_type": "LoadImage", "inputs": {"image": "p1.png"}},
+		"475": {"class_type": "LoadImage", "inputs": {"image": "p2.png"}},
+		"523": {"class_type": "LoadImage", "inputs": {"image": "p3.png"}},
+		"528": {"class_type": "LoadImage", "inputs": {"image": "p5.png"}},
+		"526": {"class_type": "LoadImage", "inputs": {"image": "p6.png"}},
+		"535": {
+			"class_type": "TextEncodeQwenImage21",
+			"inputs": {
+				"prompt": ["1", 0],
+				"images.image_1": ["470", 0],
+				"images.image_2": ["475", 0],
+				"images.image_3": ["523", 0],
+				"images.image_4": ["528", 0],
+				"images.image_5": ["526", 0]
+			}
+		},
+		"461": {"class_type": "SaveImageAdvanced", "inputs": {"images": ["535", 0]}}
+	}`
+
+	summary, err := ParseAndAnalyzeWorkflow(wfJSON)
+	if err != nil {
+		t.Fatalf("ParseWorkflowJSON failed: %v", err)
+	}
+	imgs := summary.SuggestedMapping.Images
+	if len(imgs) != 5 || imgs[3].NodeID != "528" || imgs[4].NodeID != "526" {
+		t.Fatalf("expected slot-ordered images [470,475,523,528,526], got %+v", imgs)
+	}
+
+	// 传入 2 张图：保留 470, 475，自动剥离 523, 528, 526
+	out2, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
+		Category:       "multi",
+		Prompt:         "two images",
+		UploadedImages: []string{"u1.png", "u2.png"},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt(2) failed: %v", err)
+	}
+	if _, exists := out2["523"]; exists {
+		t.Fatalf("expected unused slot 523 to be detached")
+	}
+	if _, exists := out2["528"]; exists {
+		t.Fatalf("expected unused slot 528 to be detached")
+	}
+	inputs535 := out2["535"].(map[string]any)["inputs"].(map[string]any)
+	if _, exists := inputs535["images.image_3"]; exists {
+		t.Fatalf("expected images.image_3 link to be removed")
+	}
+
+	// 传入 0 张图（非 universal）：不剥离 LoadImage 槽位
+	out0, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
+		Category:       "multi",
+		Prompt:         "zero images",
+		UploadedImages: nil,
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt(0) failed: %v", err)
+	}
+	if _, exists := out0["470"]; !exists {
+		t.Fatalf("expected 470 to remain when 0 images passed to non-universal workflow")
+	}
+}
+
+
