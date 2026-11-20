@@ -314,6 +314,7 @@ export interface ComfyWorkflowMapping {
   images?: ComfyFieldRef[]
   detach_unused_images?: boolean
   exposed_params?: ComfyFieldRef[]
+  ignored_nodes?: string[]
   output_node_id?: string
 }
 
@@ -336,6 +337,7 @@ export interface ComfyNodeFieldInfo {
   preview: string
   link_target?: string
   options?: string[]
+  branch_options?: Record<string, string[]>
   min?: number
   max?: number
   step?: number
@@ -435,6 +437,7 @@ export const comfyApi = {
     image_urls?: string[]
     image_base64?: string
     param_overrides?: Record<string, Record<string, any>>
+    ignored_nodes?: string[]
   }) =>
     req<{
       success: boolean

@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { Pin, Link2, RotateCcw, Search, Sliders } from 'lucide-react'
+import { Pin, Link2, RotateCcw, Search, Sliders, Ban } from 'lucide-react'
 import type { ComfyNodeInfo, ComfyNodeFieldInfo, ComfyWorkflowMapping, ComfyFieldRef } from '../api'
 
 interface ComfyNodeInspectorProps {
@@ -13,6 +13,8 @@ interface ComfyNodeInspectorProps {
     role: 'prompt' | 'negative_prompt' | 'seed' | 'steps' | 'cfg' | 'image' | 'output',
     ref: ComfyFieldRef,
   ) => void
+  ignoredNodes?: string[]
+  onToggleIgnoreNode?: (nodeId: string) => void
   maxHeight?: string
 }
 
@@ -49,6 +51,8 @@ export default function ComfyNodeInspector({
   mapping,
   onToggleExposed,
   onQuickAssignRole,
+  ignoredNodes = [],
+  onToggleIgnoreNode,
   maxHeight = '420px',
 }: ComfyNodeInspectorProps) {
   const [searchQuery, setSearchQuery] = useState('')
@@ -61,6 +65,8 @@ export default function ComfyNodeInspector({
     }
     return s
   }, [mapping?.exposed_params])
+
+  const ignoredSet = useMemo(() => new Set(ignoredNodes), [ignoredNodes])
 
   const filteredNodes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -82,20 +88,54 @@ export default function ComfyNodeInspector({
     })
   }, [nodes, searchQuery, viewMode])
 
-  const renderFieldInput = (nodeId: string, field: ComfyNodeFieldInfo) => {
+  const handleFieldChange = (node: ComfyNodeInfo, fieldName: string, nextVal: any) => {
+    onChangeValue?.(node.id, fieldName, nextVal)
+    // 当父级动态分支下拉（如 format）切换时，自动将不合法的子字段（如 format.bit_depth / format.input_color_space）收敛到新分支的第一个合法选项
+    const prefix = `${fieldName}.`
+    const branchKey = String(nextVal)
+    for (const sib of node.fields) {
+      if (!sib.name.startsWith(prefix) || !sib.branch_options) continue
+      const newOpts = sib.branch_options[branchKey]
+      if (!Array.isArray(newOpts) || newOpts.length === 0) continue
+      const sibHasOverride =
+        overrides[node.id] !== undefined && Object.prototype.hasOwnProperty.call(overrides[node.id], sib.name)
+      const curSibVal = sibHasOverride ? overrides[node.id][sib.name] : sib.value
+      if (!newOpts.includes(String(curSibVal ?? ''))) {
+        onChangeValue?.(node.id, sib.name, newOpts[0])
+      }
+    }
+  }
+
+  const renderFieldInput = (node: ComfyNodeInfo, field: ComfyNodeFieldInfo) => {
+    const nodeId = node.id
     const hasOverride =
       overrides[nodeId] !== undefined && Object.prototype.hasOwnProperty.call(overrides[nodeId], field.name)
     const currentValue = hasOverride ? overrides[nodeId][field.name] : field.value
 
-    if (field.type === 'combo' && Array.isArray(field.options) && field.options.length > 0) {
+    let activeOptions = field.options
+    if (field.branch_options && field.name.includes('.')) {
+      const parentKey = field.name.slice(0, field.name.lastIndexOf('.'))
+      const parentField = node.fields.find((f) => f.name === parentKey)
+      const parentHasOverride =
+        overrides[nodeId] !== undefined && Object.prototype.hasOwnProperty.call(overrides[nodeId], parentKey)
+      const parentVal = parentHasOverride ? overrides[nodeId][parentKey] : parentField?.value
+      if (parentVal !== undefined && parentVal !== null) {
+        const branchOpts = field.branch_options[String(parentVal)]
+        if (Array.isArray(branchOpts) && branchOpts.length > 0) {
+          activeOptions = branchOpts
+        }
+      }
+    }
+
+    if (field.type === 'combo' && Array.isArray(activeOptions) && activeOptions.length > 0) {
       const strVal = currentValue !== undefined && currentValue !== null ? String(currentValue) : ''
-      const optionsWithCurrent = field.options.includes(strVal) || !strVal
-        ? field.options
-        : [strVal, ...field.options]
+      const optionsWithCurrent = activeOptions.includes(strVal) || !strVal
+        ? activeOptions
+        : [strVal, ...activeOptions]
       return (
         <select
           value={strVal}
-          onChange={(e) => onChangeValue?.(nodeId, field.name, e.target.value)}
+          onChange={(e) => handleFieldChange(node, field.name, e.target.value)}
           disabled={!onChangeValue}
           style={{
             width: '100%',
@@ -314,14 +354,16 @@ export default function ComfyNodeInspector({
           const linkFields = node.fields.filter((f) => f.type === 'link')
           const scalarFields = node.fields.filter((f) => f.type !== 'link')
           const isOutputNode = mapping?.output_node_id === node.id
+          const isIgnored = ignoredSet.has(node.id)
 
           return (
             <div
               key={node.id}
               style={{
                 borderRadius: '6px',
-                border: '1px solid var(--border)',
-                background: 'rgba(255, 255, 255, 0.025)',
+                border: `1px solid ${isIgnored ? 'rgba(239, 68, 68, 0.35)' : 'var(--border)'}`,
+                background: isIgnored ? 'rgba(239, 68, 68, 0.04)' : 'rgba(255, 255, 255, 0.025)',
+                opacity: isIgnored ? 0.65 : 1,
                 padding: '8px 10px',
                 display: 'flex',
                 flexDirection: 'column',
@@ -345,7 +387,7 @@ export default function ComfyNodeInspector({
                   >
                     #{node.id}
                   </span>
-                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text)' }}>
+                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text)', textDecoration: isIgnored ? 'line-through' : 'none' }}>
                     {node.title}
                   </span>
                   <span
@@ -384,26 +426,65 @@ export default function ComfyNodeInspector({
                       输出图像
                     </span>
                   )}
+                  {isIgnored && (
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        padding: '1px 6px',
+                        borderRadius: '4px',
+                        background: 'rgba(239, 68, 68, 0.16)',
+                        color: '#ef4444',
+                        fontWeight: 600,
+                      }}
+                    >
+                      已忽略 (旁路)
+                    </span>
+                  )}
                 </div>
 
-                {onQuickAssignRole && (
-                  <button
-                    type="button"
-                    onClick={() => onQuickAssignRole('output', { node_id: node.id, field: '' })}
-                    title="指定此节点为最终输出图像节点"
-                    style={{
-                      background: isOutputNode ? 'rgba(34, 197, 94, 0.16)' : 'transparent',
-                      border: '1px solid var(--border)',
-                      borderRadius: '4px',
-                      color: isOutputNode ? '#22c55e' : 'var(--text-muted)',
-                      fontSize: '10px',
-                      padding: '1px 6px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {isOutputNode ? '✓ 当前输出' : '设为输出'}
-                  </button>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  {onToggleIgnoreNode && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleIgnoreNode(node.id)}
+                      title={isIgnored ? '取消忽略，恢复此节点参与生图' : '忽略(旁路)此节点：生图时自动透传上游连线并跳过该节点'}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        background: isIgnored ? 'rgba(239, 68, 68, 0.16)' : 'transparent',
+                        border: `1px solid ${isIgnored ? 'rgba(239, 68, 68, 0.45)' : 'var(--border)'}`,
+                        borderRadius: '4px',
+                        color: isIgnored ? '#ef4444' : 'var(--text-muted)',
+                        fontSize: '10px',
+                        padding: '1px 6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Ban size={10} />
+                      <span>{isIgnored ? '已忽略' : '忽略'}</span>
+                    </button>
+                  )}
+
+                  {onQuickAssignRole && (
+                    <button
+                      type="button"
+                      onClick={() => onQuickAssignRole('output', { node_id: node.id, field: '' })}
+                      title="指定此节点为最终输出图像节点"
+                      style={{
+                        background: isOutputNode ? 'rgba(34, 197, 94, 0.16)' : 'transparent',
+                        border: '1px solid var(--border)',
+                        borderRadius: '4px',
+                        color: isOutputNode ? '#22c55e' : 'var(--text-muted)',
+                        fontSize: '10px',
+                        padding: '1px 6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {isOutputNode ? '✓ 当前输出' : '设为输出'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* 上游连线拓扑展示 */}
@@ -493,7 +574,7 @@ export default function ComfyNodeInspector({
                           )}
                         </div>
 
-                        <div style={{ minWidth: 0 }}>{renderFieldInput(node.id, sf)}</div>
+                        <div style={{ minWidth: 0 }}>{renderFieldInput(node, sf)}</div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '3px', paddingTop: '2px' }}>
                           {hasOverride && onResetField && (

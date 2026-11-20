@@ -316,6 +316,25 @@ func EnrichNodesWithObjectInfo(rawBaseURL string, nodes []models.ComfyNodeInfo) 
 				if parentVal, okParent := fieldValues[parentKey]; okParent && parentVal != "" {
 					fs, hasField = s.Fields[parentKey+"="+parentVal+"::"+f.Name]
 				}
+				if f.Type != "link" {
+					prefix := parentKey + "="
+					suffix := "::" + f.Name
+					var branchOpts map[string][]string
+					for k, bSchema := range s.Fields {
+						if strings.HasPrefix(k, prefix) && strings.HasSuffix(k, suffix) && len(bSchema.Options) > 0 {
+							branchVal := strings.TrimSuffix(strings.TrimPrefix(k, prefix), suffix)
+							if branchVal != "" {
+								if branchOpts == nil {
+									branchOpts = make(map[string][]string)
+								}
+								branchOpts[branchVal] = bSchema.Options
+							}
+						}
+					}
+					if len(branchOpts) > 0 {
+						enrichedFields[j].BranchOptions = branchOpts
+					}
+				}
 			}
 			if !hasField {
 				fs, hasField = s.Fields[f.Name]

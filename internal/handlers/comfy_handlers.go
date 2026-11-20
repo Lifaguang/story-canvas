@@ -620,6 +620,7 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		ImageURLs      []string                  `json:"image_urls"`
 		ImageBase64    string                    `json:"image_base64"`
 		ParamOverrides map[string]map[string]any `json:"param_overrides"`
+		IgnoredNodes   []string                  `json:"ignored_nodes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonErr(w, "解析生图请求失败: "+err.Error(), 400)
@@ -691,6 +692,7 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		CFG:            req.CFG,
 		UploadedImages: uploadedNames,
 		ParamOverrides: req.ParamOverrides,
+		IgnoredNodes:   req.IgnoredNodes,
 	})
 	if err != nil {
 		jsonErr(w, "构建 ComfyUI 执行参数失败: "+err.Error(), 400)

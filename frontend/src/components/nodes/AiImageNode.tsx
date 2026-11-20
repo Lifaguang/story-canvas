@@ -56,6 +56,9 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
       ? parsedData.param_overrides
       : {},
   )
+  const [ignoredNodes, setIgnoredNodes] = useState<string[]>(() =>
+    Array.isArray(parsedData.ignored_nodes) ? parsedData.ignored_nodes : [],
+  )
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectedNodes, setInspectedNodes] = useState<ComfyNodeInfo[]>([])
   const [inspectLoading, setInspectLoading] = useState(false)
@@ -102,10 +105,9 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
   const activeRefImages = refImages.filter((img) => !excludedRefIds.has(img.nodeId))
   const workflowCaps = extractWorkflowCapabilities(workflows, workflowId, activeRefImages.length)
 
-  const overrideCount = Object.values(paramOverrides).reduce(
-    (sum, fMap) => sum + Object.keys(fMap || {}).length,
-    0,
-  )
+  const overrideCount =
+    Object.values(paramOverrides).reduce((sum, fMap) => sum + Object.keys(fMap || {}).length, 0) +
+    ignoredNodes.length
   const pinnedRefs = workflowCaps.workflow?.mapping?.exposed_params || []
 
   useEffect(() => {
@@ -541,6 +543,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
         seed: seedLocked && lastSeed ? lastSeed : -1,
         image_urls: refSrcs,
         param_overrides: hasOverrides ? cleanOverrides : undefined,
+        ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
       })
 
       if (res && res.url) {
@@ -564,6 +567,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
           seed_used: res.seed_used,
           seed_locked: seedLocked,
           param_overrides: hasOverrides ? cleanOverrides : undefined,
+          ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
           autoGen: false,
           ref_count: refSrcs.length,
           width: imgWidth,
@@ -1398,7 +1402,10 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                     <button
                       type="button"
                       className="btn-sm"
-                      onClick={() => setParamOverrides({})}
+                      onClick={() => {
+                        setParamOverrides({})
+                        setIgnoredNodes([])
+                      }}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -1433,6 +1440,12 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
                 <ComfyNodeInspector
                   nodes={inspectedNodes}
                   overrides={paramOverrides}
+                  ignoredNodes={ignoredNodes}
+                  onToggleIgnoreNode={(nodeId) =>
+                    setIgnoredNodes((prev) =>
+                      prev.includes(nodeId) ? prev.filter((x) => x !== nodeId) : [...prev, nodeId],
+                    )
+                  }
                   onChangeValue={handleChangeOverride}
                   onResetField={handleResetOverride}
                   mapping={workflowCaps.workflow.mapping}

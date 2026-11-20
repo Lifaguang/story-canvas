@@ -33,6 +33,7 @@ type ExecParams struct {
 	Seed           int64
 	UploadedImages []string
 	ParamOverrides map[string]map[string]any // nodeID -> fieldName -> value
+	IgnoredNodes   []string                  // 需要忽略(旁路)的节点 ID
 }
 
 type rawComfyNode struct {
@@ -844,10 +845,94 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		}
 	}
 
+	// 忽略(旁路)指定节点：自动将上游主连线透传给所有下游节点后移除该节点
+	ignoredSeen := make(map[string]bool)
+	var ignoredList []string
+	for _, id := range mapping.IgnoredNodes {
+		id = strings.TrimSpace(id)
+		if id != "" && !ignoredSeen[id] {
+			ignoredSeen[id] = true
+			ignoredList = append(ignoredList, id)
+		}
+	}
+	for _, id := range params.IgnoredNodes {
+		id = strings.TrimSpace(id)
+		if id != "" && !ignoredSeen[id] {
+			ignoredSeen[id] = true
+			ignoredList = append(ignoredList, id)
+		}
+	}
+	for _, id := range ignoredList {
+		bypassIgnoredNode(graph, id)
+	}
+
 	out := make(map[string]any, len(graph))
 	for k, v := range graph {
 		out[k] = v
 	}
 	return out, seedUsed, nil
 }
+
+// bypassIgnoredNode 忽略(旁路)指定节点：
+// 1. 若节点存在上游输入连线（优先匹配常见主流字段，否则取第一个连线输入），将该连线透传给所有引用此节点的下游输入槽位；
+// 2. 若节点没有上游输入连线，则从下游节点的 inputs 中删除引用该节点的字段；
+// 3. 从执行图中删除该节点。
+func bypassIgnoredNode(graph map[string]map[string]any, nodeID string) {
+	node, exists := graph[nodeID]
+	if !exists {
+		return
+	}
+
+	var upstreamLink any
+	if inputs, ok := node["inputs"].(map[string]any); ok {
+		preferredKeys := []string{
+			"image", "images", "model", "samples", "latent",
+			"conditioning", "positive", "negative", "text", "prompt", "source",
+		}
+		for _, pk := range preferredKeys {
+			if val, exists := inputs[pk]; exists {
+				if _, isLink := isLinkValue(val); isLink {
+					upstreamLink = val
+					break
+				}
+			}
+		}
+		if upstreamLink == nil {
+			keys := make([]string, 0, len(inputs))
+			for k := range inputs {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if _, isLink := isLinkValue(inputs[k]); isLink {
+					upstreamLink = inputs[k]
+					break
+				}
+			}
+		}
+	}
+
+	for otherID, otherNode := range graph {
+		if otherID == nodeID {
+			continue
+		}
+		otherInputs, ok := otherNode["inputs"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for fk, fv := range otherInputs {
+			srcID, isLink := isLinkValue(fv)
+			if isLink && srcID == nodeID {
+				if upstreamLink != nil {
+					otherInputs[fk] = upstreamLink
+				} else {
+					delete(otherInputs, fk)
+				}
+			}
+		}
+	}
+
+	delete(graph, nodeID)
+}
+
 

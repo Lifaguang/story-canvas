@@ -973,6 +973,17 @@ export default function ComfySettingsSection() {
               <ComfyNodeInspector
                 nodes={parsedNodes}
                 mapping={editingWf.mapping}
+                ignoredNodes={editingWf.mapping.ignored_nodes || []}
+                onToggleIgnoreNode={(nodeId) => {
+                  const prev = editingWf.mapping.ignored_nodes || []
+                  const next = prev.includes(nodeId)
+                    ? prev.filter((id) => id !== nodeId)
+                    : [...prev, nodeId]
+                  setEditingWf({
+                    ...editingWf,
+                    mapping: { ...editingWf.mapping, ignored_nodes: next },
+                  })
+                }}
                 onChangeValue={handleUpdateWorkflowNodeValue}
                 onToggleExposed={handleToggleExposed}
                 onQuickAssignRole={handleQuickAssignRole}

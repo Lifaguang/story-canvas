@@ -145,6 +145,7 @@ type ComfyWorkflowMapping struct {
 	Images             []ComfyFieldRef `json:"images,omitempty"`
 	DetachUnusedImages bool            `json:"detach_unused_images,omitempty"` // 为真或 category=="universal" 时自动剥离未传入参考图的 LoadImage 节点连线
 	ExposedParams      []ComfyFieldRef `json:"exposed_params,omitempty"`       // 固定到画布卡片上直接可调的任意 ComfyUI 节点字段
+	IgnoredNodes       []string        `json:"ignored_nodes,omitempty"`        // 旁路忽略的节点 ID 列表（生图时不参与执行，自动透传上下游连线）
 	OutputNodeID       string          `json:"output_node_id,omitempty"`
 }
 
@@ -163,16 +164,17 @@ type ComfyWorkflow struct {
 
 // ComfyNodeFieldInfo 供前端可视化节点检查器展示的完整输入字段描述
 type ComfyNodeFieldInfo struct {
-	Name       string   `json:"name"`
-	Type       string   `json:"type"` // "string" | "number" | "boolean" | "combo" | "link" | "other"
-	Value      any      `json:"value,omitempty"`
-	Preview    string   `json:"preview"`
-	LinkTarget string   `json:"link_target,omitempty"`
-	Options    []string `json:"options,omitempty"` // 来自 ComfyUI /object_info 的下拉可选项
-	Min        *float64 `json:"min,omitempty"`
-	Max        *float64 `json:"max,omitempty"`
-	Step       *float64 `json:"step,omitempty"`
-	Optional   bool     `json:"optional,omitempty"`
+	Name          string              `json:"name"`
+	Type          string              `json:"type"` // "string" | "number" | "boolean" | "combo" | "link" | "other"
+	Value         any                 `json:"value,omitempty"`
+	Preview       string              `json:"preview"`
+	LinkTarget    string              `json:"link_target,omitempty"`
+	Options       []string            `json:"options,omitempty"`        // 来自 ComfyUI /object_info 的下拉可选项
+	BranchOptions map[string][]string `json:"branch_options,omitempty"` // 按父字段值索引的动态分支选项（COMFY_DYNAMICCOMBO_V3）
+	Min           *float64            `json:"min,omitempty"`
+	Max           *float64            `json:"max,omitempty"`
+	Step          *float64            `json:"step,omitempty"`
+	Optional      bool                `json:"optional,omitempty"`
 }
 
 // ComfyNodeInfo 供前端可视化节点检查器展示的单个完整工作流节点信息

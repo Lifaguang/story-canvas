@@ -828,4 +828,88 @@ func TestObjectInfoV3DynamicComboSubFields(t *testing.T) {
 	if fMap["format.input_color_space"].Type != "combo" || len(fMap["format.input_color_space"].Options) != 2 {
 		t.Fatalf("expected active exr branch options [sRGB, HDR] for format.input_color_space, got %+v", fMap["format.input_color_space"])
 	}
+	if pngDepth := fMap["format.bit_depth"].BranchOptions["png"]; len(pngDepth) != 2 || pngDepth[0] != "8-bit" || pngDepth[1] != "16-bit" {
+		t.Fatalf("expected png branch_options [8-bit, 16-bit] for format.bit_depth, got %+v", fMap["format.bit_depth"].BranchOptions)
+	}
+	if pngCS := fMap["format.input_color_space"].BranchOptions["png"]; len(pngCS) != 1 || pngCS[0] != "sRGB" {
+		t.Fatalf("expected png branch_options [sRGB] for format.input_color_space, got %+v", fMap["format.input_color_space"].BranchOptions)
+	}
 }
+
+func TestBypassIgnoredNodeRewiresLinks(t *testing.T) {
+	wfJSON := `{
+		"1": {
+			"class_type": "CLIPTextEncode",
+			"inputs": {"text": "hello"}
+		},
+		"459": {
+			"class_type": "VAEDecode",
+			"inputs": {}
+		},
+		"485": {
+			"class_type": "ImageSDRToHDR",
+			"inputs": {
+				"image": ["459", 0],
+				"algorithm": "reinhard"
+			}
+		},
+		"489": {
+			"class_type": "SaveImageAdvanced",
+			"inputs": {
+				"images": ["485", 0],
+				"format": "png"
+			}
+		},
+		"99": {
+			"class_type": "OptionalStyle",
+			"inputs": {"style": "cinematic"}
+		},
+		"100": {
+			"class_type": "Consumer",
+			"inputs": {"extra": ["99", 0], "main": ["459", 0]}
+		}
+	}`
+
+	mapping := models.ComfyWorkflowMapping{
+		Prompt:       &models.ComfyFieldRef{NodeID: "1", Field: "text"},
+		OutputNodeID: "489",
+		IgnoredNodes: []string{"485"},
+	}
+	out, _, err := BuildExecutablePrompt(wfJSON, mapping, ExecParams{
+		Prompt:       "test prompt",
+		IgnoredNodes: []string{"99"},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt failed: %v", err)
+	}
+
+	if _, exists := out["485"]; exists {
+		t.Fatalf("expected ignored node 485 to be removed from graph")
+	}
+	if _, exists := out["99"]; exists {
+		t.Fatalf("expected ignored node 99 to be removed from graph")
+	}
+
+	node489, ok := out["489"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected node 489 in graph")
+	}
+	inputs489 := node489["inputs"].(map[string]any)
+	imgLink, ok := inputs489["images"].([]any)
+	if !ok || len(imgLink) != 2 || imgLink[0] != "459" {
+		t.Fatalf("expected node 489 images to be rewired to [459, 0], got %#v", inputs489["images"])
+	}
+
+	node100, ok := out["100"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected node 100 in graph")
+	}
+	inputs100 := node100["inputs"].(map[string]any)
+	if _, stillHasExtra := inputs100["extra"]; stillHasExtra {
+		t.Fatalf("expected dangling input 'extra' referencing sourceless ignored node 99 to be deleted, got %#v", inputs100)
+	}
+	if _, hasMain := inputs100["main"]; !hasMain {
+		t.Fatalf("expected unrelated input 'main' on node 100 to remain intact")
+	}
+}
+
