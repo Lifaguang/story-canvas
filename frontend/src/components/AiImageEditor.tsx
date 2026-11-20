@@ -797,7 +797,7 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
             </div>
 
             {/* 3. 提示词编辑区 */}
-            <div className="ai-editor-section" style={{ flex: 1 }}>
+            <div className="ai-editor-section" style={{ flex: 1, minHeight: 0 }}>
               <div className="ai-editor-section-header">
                 <span className="ai-editor-section-label">画面提示词</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>

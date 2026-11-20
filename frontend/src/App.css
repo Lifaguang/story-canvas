@@ -3991,8 +3991,9 @@ svg {
 }
 
 .ai-editor-textarea {
+  flex: 1;
   width: 100%;
-  min-height: 150px;
+  min-height: 360px;
   resize: vertical;
   padding: 10px 12px;
   border-radius: var(--radius);
