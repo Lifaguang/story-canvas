@@ -511,7 +511,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
       if (upNode.type === 'document') {
         const doc = await api.getDoc(upNode.id)
         if (doc && doc.content) {
-          const clean = doc.content.replace(/#+|\*+|`+/g, '').trim().slice(0, 300)
+          const clean = doc.content.replace(/#+|\*+|`+/g, '').trim()
           setPrompt(clean)
         }
       } else if (upNode.type === 'chat') {
@@ -521,7 +521,7 @@ export default memo(function AiImageNode({ id, data, selected }: any) {
             const msgs = JSON.parse(conv.messages)
             const last = msgs[msgs.length - 1]
             if (last && last.content) {
-              setPrompt(String(last.content).slice(0, 300))
+              setPrompt(String(last.content).trim())
             }
           } catch {}
         }
