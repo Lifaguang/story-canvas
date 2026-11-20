@@ -535,15 +535,22 @@ export default function ContextMenu() {
                     }
                     const rawTitle = String(parsedData.title || node.data?.title || 'download').trim() || 'download'
 
-                    // 1. 桌面端优先调用 Wails 原生系统保存对话框（直接拷贝原始无损文件，支持 PNG / EXR / JPG / WebP）
-                    const wailsSave = (window as any).go?.main?.App?.SaveImageToFile
-                    if (typeof wailsSave === 'function') {
-                      try {
-                        await wailsSave(rawUrl, rawB64, rawTitle)
+                    // 1. 优先调用后端原生系统保存对话框接口（支持 PNG / EXR / JPG / WebP 原始无损文件落盘，不依赖前端跨域 <a download>）
+                    try {
+                      const token = useStore.getState().token || ''
+                      const res = await fetch('http://127.0.0.1:8088/api/assets/save-dialog', {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                        },
+                        body: JSON.stringify({ url: rawUrl, base64: rawB64, title: rawTitle }),
+                      })
+                      if (res.ok) {
                         return
-                      } catch (err: any) {
-                        console.error('[ContextMenu] Wails 原生保存图片失败:', err)
                       }
+                    } catch (err) {
+                      console.warn('[ContextMenu] /api/assets/save-dialog 调用异常，转为浏览器 Blob 下载:', err)
                     }
 
                     // 2. 浏览器端 Fallback：通过 fetch 拉取原始字节流转同源 Blob URL 下载，解决跨域 <a download> 失效问题

@@ -31,7 +31,9 @@ func main() {
 	storageMgr := storage.NewStorageManager(dataDir)
 
 	// 3. 构建 API 路由与鉴权拦截器
+	app := NewApp(dataDir)
 	router := handlers.NewRouterHandler(storageMgr)
+	router.SetNativeSaveImageFunc(app.SaveImageToFile)
 	handler := corsMiddleware(auth.AuthMiddleware(router))
 
 	// 4. 同步尝试完成 127.0.0.1:8088 监听，确保窗口打开前网络服务 100% 准备就绪
@@ -48,7 +50,6 @@ func main() {
 	}
 
 	// 5. 启动 Wails 桌面窗口
-	app := NewApp(dataDir)
 	err = wails.Run(&options.App{
 		Title:            "Story Canvas — 故事创作白板",
 		Width:            1600,

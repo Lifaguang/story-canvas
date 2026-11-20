@@ -45,11 +45,23 @@ func (a *App) SaveImageToFile(assetURL string, base64Data string, suggestedTitle
 		if parsed, err := url.Parse(cleanURL); err == nil && parsed.Path != "" {
 			cleanURL = parsed.Path
 		}
-		// 解析形如 /assets/{projectID}/{fileName} 的本地资产路径
+		// 兼容 /api/projects/{projectID}/assets/{fileName} 与 /assets/{projectID}/{fileName}
 		parts := strings.Split(strings.Trim(cleanURL, "/"), "/")
-		if len(parts) >= 3 && parts[0] == "assets" {
-			projID := filepath.Base(parts[1])
-			fileName := filepath.Base(parts[2])
+		var projID, fileName string
+		for i, seg := range parts {
+			if seg == "assets" {
+				if i >= 1 && i+1 < len(parts) && (i >= 2 && parts[i-2] == "projects") {
+					projID = filepath.Base(parts[i-1])
+					fileName = filepath.Base(parts[i+1])
+					break
+				} else if i == 0 && len(parts) >= 3 {
+					projID = filepath.Base(parts[1])
+					fileName = filepath.Base(parts[2])
+					break
+				}
+			}
+		}
+		if projID != "" && fileName != "" {
 			if e := filepath.Ext(fileName); e != "" {
 				ext = e
 			}

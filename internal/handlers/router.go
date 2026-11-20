@@ -33,8 +33,9 @@ func BroadcastCanvasEvent(projectID string, highlightNodeID string) {
 }
 
 type RouterHandler struct {
-	storageMgr *storage.StorageManager
-	mux        *http.ServeMux
+	storageMgr      *storage.StorageManager
+	mux             *http.ServeMux
+	nativeSaveImage func(assetURL, base64Data, suggestedTitle string) (string, error)
 }
 
 func NewRouterHandler(storageMgr *storage.StorageManager) *RouterHandler {
@@ -44,6 +45,32 @@ func NewRouterHandler(storageMgr *storage.StorageManager) *RouterHandler {
 	}
 	h.registerRoutes()
 	return h
+}
+
+func (h *RouterHandler) SetNativeSaveImageFunc(fn func(assetURL, base64Data, suggestedTitle string) (string, error)) {
+	h.nativeSaveImage = fn
+}
+
+func (h *RouterHandler) handleSaveImageDialog(w http.ResponseWriter, r *http.Request) {
+	if h.nativeSaveImage == nil {
+		jsonErr(w, "desktop save dialog unavailable", http.StatusNotImplemented)
+		return
+	}
+	var req struct {
+		URL    string `json:"url"`
+		Base64 string `json:"base64"`
+		Title  string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+	savedPath, err := h.nativeSaveImage(req.URL, req.Base64, req.Title)
+	if err != nil {
+		jsonErr(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, map[string]any{"saved_path": savedPath})
 }
 
 func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +134,7 @@ func (h *RouterHandler) registerRoutes() {
 	m.HandleFunc("GET /api/projects/{projectId}/assets/{file}", h.handleGetAsset)
 	m.HandleFunc("POST /api/assets/from-base64", h.handleUploadBase64Asset)
 	m.HandleFunc("POST /api/assets/gc", h.handleGCAssets)
+	m.HandleFunc("POST /api/assets/save-dialog", h.handleSaveImageDialog)
 
 	// 项目管理
 	m.HandleFunc("GET /api/projects", h.handleListProjects)
