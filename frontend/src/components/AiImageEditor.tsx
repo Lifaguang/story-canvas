@@ -15,6 +15,7 @@ import {
   Maximize2,
   AlertCircle,
   X,
+  Pencil,
 } from 'lucide-react'
 import { api, comfyApi, type ComfyWorkflowData, type ComfyNodeInfo, type ComfyNodeFieldInfo } from '../api'
 import { useStore } from '../store'
@@ -44,6 +45,7 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
 
   const [activeTab, setActiveTab] = useState<'compose' | 'params'>('compose')
   const [title, setTitle] = useState<string>(parsedData.title || 'AI 生图')
+  const [editingTitle, setEditingTitle] = useState(false)
   const [prompt, setPrompt] = useState<string>(parsedData.prompt || '')
   const [workflowId, setWorkflowId] = useState<string>(parsedData.workflow_id || 'auto')
   const [seedLocked, setSeedLocked] = useState<boolean>(Boolean(parsedData.seed_locked))
@@ -506,22 +508,63 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
 
   return (
     <div className="ai-editor-root">
-      {/* ── 顶部栏：图标 + 可编辑标题 + 元数据 + 关闭 ── */}
-      <div className="ai-editor-header">
+      {/* ── 顶部栏：图标 + 紧凑标题（双击或点铅笔编辑）+ 宽敞拖拽留白区 + 元数据 + 关闭 ── */}
+      <div className="ai-editor-header" style={isWindowMode ? { paddingRight: '46px', cursor: 'grab' } : undefined}>
         <span className="node-icon-badge ai-img" style={{ width: 24, height: 24, borderRadius: 6, flexShrink: 0 }}>
           <Sparkles size={13} />
         </span>
-        <input
-          type="text"
-          className="ai-editor-title-input"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          onBlur={handleTitleBlur}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur()
-          }}
-          placeholder="未命名生图节点"
-        />
+        {editingTitle ? (
+          <input
+            type="text"
+            autoFocus
+            className="ai-editor-title-input"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => {
+              setEditingTitle(false)
+              handleTitleBlur()
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setEditingTitle(false)
+                handleTitleBlur()
+              } else if (e.key === 'Escape') {
+                setTitle(parsedData.title || 'AI 生图')
+                setEditingTitle(false)
+              }
+            }}
+            placeholder="未命名生图节点"
+          />
+        ) : (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
+            <span
+              className="ai-editor-title-text"
+              onDoubleClick={() => setEditingTitle(true)}
+              title={`${title}（双击重命名）`}
+            >
+              {title}
+            </span>
+            <button
+              type="button"
+              onClick={() => setEditingTitle(true)}
+              title="重命名"
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+                padding: '3px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                borderRadius: '4px',
+                flexShrink: 0,
+              }}
+            >
+              <Pencil size={12} />
+            </button>
+          </div>
+        )}
+        <div style={{ flex: 1, minWidth: 24 }} title={isWindowMode ? '按住此处拖动窗口' : undefined} />
         {parsedData.width && parsedData.height && (
           <span
             style={{
