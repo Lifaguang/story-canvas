@@ -216,6 +216,10 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 		}
 	}
 
+	if r.URL.Query().Get("download") == "1" {
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", cleanName))
+	}
+
 	// 默认分发原图（当缩略图未就绪或请求原图时无缝输出）
 	http.ServeFile(w, r, assetPath)
 	_ = stat

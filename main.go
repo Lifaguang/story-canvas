@@ -48,7 +48,7 @@ func main() {
 	}
 
 	// 5. 启动 Wails 桌面窗口
-	app := NewApp()
+	app := NewApp(dataDir)
 	err = wails.Run(&options.App{
 		Title:            "Story Canvas — 故事创作白板",
 		Width:            1600,

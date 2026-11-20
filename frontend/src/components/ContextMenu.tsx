@@ -526,14 +526,63 @@ export default function ContextMenu() {
                     setContextMenu(null)
                     const node = getNodes().find(n => n.id === nid)
                     if (!node) return
-                    const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
-                    const imgSrc = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : parsedData.base64
-                    if (!imgSrc) { alert('暂无图片内容'); return }
-                    
-                    const a = document.createElement('a')
-                    a.href = imgSrc
-                    a.download = `${parsedData.title || node.data?.title || 'download'}.png`
-                    a.click()
+                    const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : (node.data || {})
+                    const rawUrl: string = parsedData.url || ''
+                    const rawB64: string = parsedData.base64 || ''
+                    if (!rawUrl && !rawB64) {
+                      alert('暂无图片内容')
+                      return
+                    }
+                    const rawTitle = String(parsedData.title || node.data?.title || 'download').trim() || 'download'
+
+                    // 1. 桌面端优先调用 Wails 原生系统保存对话框（直接拷贝原始无损文件，支持 PNG / EXR / JPG / WebP）
+                    const wailsSave = (window as any).go?.main?.App?.SaveImageToFile
+                    if (typeof wailsSave === 'function') {
+                      try {
+                        await wailsSave(rawUrl, rawB64, rawTitle)
+                        return
+                      } catch (err: any) {
+                        console.error('[ContextMenu] Wails 原生保存图片失败:', err)
+                      }
+                    }
+
+                    // 2. 浏览器端 Fallback：通过 fetch 拉取原始字节流转同源 Blob URL 下载，解决跨域 <a download> 失效问题
+                    const extMatch = rawUrl.match(/\.([a-zA-Z0-9]+)(?:[?#]|$)/)
+                    const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.png'
+                    const safeName = rawTitle.replace(/[\\/:*?"<>|]/g, '_').trim() || 'download'
+                    const filename = safeName.toLowerCase().endsWith(ext) ? safeName : `${safeName}${ext}`
+
+                    if (rawUrl) {
+                      const fullUrl = rawUrl.startsWith('http')
+                        ? rawUrl
+                        : `http://127.0.0.1:8088${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`
+                      const downloadUrl = `${fullUrl}${fullUrl.includes('?') ? '&' : '?'}download=1`
+                      try {
+                        const resp = await fetch(downloadUrl)
+                        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+                        const blob = await resp.blob()
+                        const blobUrl = URL.createObjectURL(blob)
+                        const a = document.createElement('a')
+                        a.href = blobUrl
+                        a.download = filename
+                        document.body.appendChild(a)
+                        a.click()
+                        document.body.removeChild(a)
+                        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 5000)
+                        return
+                      } catch (err) {
+                        console.error('[ContextMenu] Blob 下载图片失败:', err)
+                      }
+                    }
+
+                    if (rawB64) {
+                      const a = document.createElement('a')
+                      a.href = rawB64
+                      a.download = filename
+                      document.body.appendChild(a)
+                      a.click()
+                      document.body.removeChild(a)
+                    }
                   }}
                 >
                   <Save size={15} />
