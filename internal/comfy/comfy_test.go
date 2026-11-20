@@ -628,3 +628,116 @@ func TestRejectUploadedImagesWithoutLoadImageAndQwenEditPreset(t *testing.T) {
 		t.Fatalf("missing preset-qwen21-pe-gguf or preset-qwen21-pe-edit")
 	}
 }
+
+func TestPreviewAnyComfySwitchAndResolutionSelector(t *testing.T) {
+	const switchWorkflow = `{
+  "13": {
+    "class_type": "ResolutionSelector",
+    "inputs": { "aspect_ratio": "16:9 (Widescreen)", "megapixels": 2, "multiple": 8 }
+  },
+  "459:452": {
+    "class_type": "TextEncodeQwenImage21",
+    "inputs": { "prompt": ["459:472", 0], "negative_prompt": "dim", "resolution": 1024 }
+  },
+  "459:472": {
+    "class_type": "PreviewAny",
+    "inputs": { "source": ["459:474", 0] }
+  },
+  "459:474": {
+    "class_type": "ComfySwitchNode",
+    "inputs": { "switch": false, "on_false": "original prompt", "on_true": ["459:471", 0] }
+  },
+  "459:471": {
+    "class_type": "TextGenerate",
+    "inputs": { "prompt": "ignored" }
+  },
+  "459:458": {
+    "class_type": "KSampler",
+    "inputs": { "seed": 111, "steps": 25, "cfg": 1, "positive": ["459:452", 0], "negative": ["459:452", 1] }
+  },
+  "489": {
+    "class_type": "SaveImage",
+    "inputs": { "images": ["459:458", 0] }
+  }
+}`
+	summary, err := ParseAndAnalyzeWorkflow(switchWorkflow)
+	if err != nil {
+		t.Fatalf("ParseAndAnalyzeWorkflow failed: %v", err)
+	}
+	m := summary.SuggestedMapping
+	if m.Prompt == nil || m.Prompt.NodeID != "459:474" || m.Prompt.Field != "on_false" {
+		t.Fatalf("expected Prompt traced to 459:474.on_false, got %+v", m.Prompt)
+	}
+
+	// auto 比例下应保留 ResolutionSelector 原有效枚举 "16:9 (Widescreen)"，不注入无效的 "Auto (model decides)"
+	gAuto, _, err := BuildExecutablePrompt(switchWorkflow, m, ExecParams{
+		Prompt:      "雨夜古街",
+		AspectRatio: "auto",
+		Seed:        42,
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt auto failed: %v", err)
+	}
+	if gAuto["13"].(map[string]any)["inputs"].(map[string]any)["aspect_ratio"] != "16:9 (Widescreen)" {
+		t.Fatalf("expected ResolutionSelector aspect_ratio preserved under auto, got %v", gAuto["13"])
+	}
+	if gAuto["459:474"].(map[string]any)["inputs"].(map[string]any)["on_false"] != "雨夜古街" {
+		t.Fatalf("expected prompt injected into 459:474.on_false")
+	}
+
+	// 显式选择 9:16 应映射为 "9:16 (Portrait Widescreen)"
+	g916, _, err := BuildExecutablePrompt(switchWorkflow, m, ExecParams{
+		Prompt:      "雨夜古街",
+		AspectRatio: "9:16",
+		Seed:        43,
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt 9:16 failed: %v", err)
+	}
+	if g916["13"].(map[string]any)["inputs"].(map[string]any)["aspect_ratio"] != "9:16 (Portrait Widescreen)" {
+		t.Fatalf("expected 9:16 mapped to '9:16 (Portrait Widescreen)', got %v", g916["13"])
+	}
+}
+
+func TestExecuteWorkflowFailFastOnNodeErrorsAndNoImage(t *testing.T) {
+	// 1. /prompt 返回 HTTP 200 但带 node_errors 时立即报错
+	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/prompt" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"prompt_id":   "pid-err",
+				"node_errors": map[string]any{"13": map[string]any{"errors": []string{"Value not in list"}}},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv1.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, _, err := ExecuteWorkflow(ctx, srv1.URL, map[string]any{}, "489", "t-ne"); err == nil || !strings.Contains(err.Error(), "节点校验失败") {
+		t.Fatalf("expected immediate node_errors failure, got %v", err)
+	}
+
+	// 2. ComfyUI completed=true 但仅输出文本节点（无图像）时立即报错，不死等超时
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/prompt":
+			_ = json.NewEncoder(w).Encode(map[string]any{"prompt_id": "pid-text-only"})
+		case "/history/pid-text-only":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"pid-text-only": map[string]any{
+					"status":  map[string]any{"status_str": "success", "completed": true},
+					"outputs": map[string]any{"459:472": map[string]any{"text": []string{"only text"}}},
+				},
+			})
+		}
+	}))
+	defer srv2.Close()
+
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	if _, _, err := ExecuteWorkflow(ctx2, srv2.URL, map[string]any{}, "489", "t-noimg"); err == nil || !strings.Contains(err.Error(), "未产生任何图像输出") {
+		t.Fatalf("expected immediate no-image failure, got %v", err)
+	}
+}

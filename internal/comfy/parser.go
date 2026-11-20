@@ -191,8 +191,8 @@ func ParseAndAnalyzeWorkflow(rawJSON string) (*ParsedWorkflowSummary, error) {
 	}, nil
 }
 
-var textFieldCandidates = []string{"text", "prompt", "Prompt", "positive", "clip_l", "t5xxl", "string", "value"}
-var positiveLinkCandidates = []string{"Prompt", "prompt", "prompts", "text", "positive", "conditioning", "string", "value"}
+var textFieldCandidates = []string{"text", "prompt", "Prompt", "positive", "clip_l", "t5xxl", "string", "value", "on_false", "on_true"}
+var positiveLinkCandidates = []string{"Prompt", "prompt", "prompts", "text", "positive", "conditioning", "string", "value", "source"}
 var negativeFieldCandidates = []string{"negative_prompt", "negative", "neg_prompt"}
 
 func pickPositiveStringField(rn rawComfyNode) string {
@@ -232,7 +232,7 @@ func pickNegativeStringField(rn rawComfyNode) string {
 	return pickPositiveStringField(rn)
 }
 
-// tracePositiveTextOrigin 顺着正向连线向上游多跳穿透（优先沿着连线回溯到最源头的用户输入节点，如 #107 user prompt）
+// tracePositiveTextOrigin 顺着正向连线向上游多跳穿透（优先沿着连线回溯到最源头的用户输入节点，如 #107 user prompt / ComfySwitchNode）
 func tracePositiveTextOrigin(startNodeID string, rawNodes map[string]rawComfyNode, depth int) *models.ComfyFieldRef {
 	if depth > 8 || startNodeID == "" {
 		return nil
@@ -242,7 +242,25 @@ func tracePositiveTextOrigin(startNodeID string, rawNodes map[string]rawComfyNod
 		return nil
 	}
 
-	// 1. 优先沿着上游文本/条件连线继续回溯（穿透 ReleaseTextEncoder -> TextEncodeList -> ShowText -> PromptEnhancer -> Text）
+	// 0. 优先处理开关分支节点 (ComfySwitchNode)：根据 switch 布尔值只沿当前激活分支回溯或提取
+	if rn.ClassType == "ComfySwitchNode" || (rn.Inputs["on_false"] != nil && rn.Inputs["on_true"] != nil) {
+		sw, _ := rn.Inputs["switch"].(bool)
+		activeKey := "on_false"
+		if sw {
+			activeKey = "on_true"
+		}
+		if val, has := rn.Inputs[activeKey]; has {
+			if upID, isLink := isLinkValue(val); isLink {
+				if res := tracePositiveTextOrigin(upID, rawNodes, depth+1); res != nil {
+					return res
+				}
+			} else if _, isStr := val.(string); isStr {
+				return &models.ComfyFieldRef{NodeID: startNodeID, Field: activeKey}
+			}
+		}
+	}
+
+	// 1. 优先沿着上游文本/条件连线继续回溯（穿透 ReleaseTextEncoder -> TextEncodeList -> PreviewAny -> ComfySwitchNode -> ShowText -> PromptEnhancer -> Text）
 	for _, cand := range positiveLinkCandidates {
 		if v, exists := rn.Inputs[cand]; exists {
 			if upID, isLink := isLinkValue(v); isLink {
@@ -263,7 +281,7 @@ func tracePositiveTextOrigin(startNodeID string, rawNodes map[string]rawComfyNod
 		if strings.Contains(lowerK, "neg") {
 			continue
 		}
-		if strings.Contains(lowerK, "prompt") || lowerK == "text" || lowerK == "conditioning" || lowerK == "positive" {
+		if strings.Contains(lowerK, "prompt") || lowerK == "text" || lowerK == "conditioning" || lowerK == "positive" || lowerK == "source" {
 			if upID, isLink := isLinkValue(rn.Inputs[k]); isLink {
 				if res := tracePositiveTextOrigin(upID, rawNodes, depth+1); res != nil {
 					return res
@@ -686,7 +704,47 @@ func detachUnusedImageChain(graph map[string]map[string]any, rootNodeID string) 
 	}
 }
 
-// BuildExecutablePrompt 根据映射配置与自由节点参数覆盖，构建可执行 ComfyUI 工作流图
+var resolutionSelectorRatioMap = map[string]string{
+	"1:1":  "1:1 (Square)",
+	"2:3":  "2:3 (Portrait Photo)",
+	"3:2":  "3:2 (Photo)",
+	"3:4":  "3:4 (Portrait Standard)",
+	"4:3":  "4:3 (Standard)",
+	"9:16": "9:16 (Portrait Widescreen)",
+	"16:9": "16:9 (Widescreen)",
+	"21:9": "21:9 (Ultrawide)",
+}
+
+func resolveAspectRatioComboValue(graph map[string]map[string]any, ref *models.ComfyFieldRef, ratioStr string, isAuto bool) string {
+	if ref == nil {
+		return ""
+	}
+	node, ok := graph[ref.NodeID]
+	if !ok {
+		return ""
+	}
+	ct, _ := node["class_type"].(string)
+	curAR := getScalarString(graph, ref)
+	lowerCur := strings.ToLower(curAR)
+	isResolutionSelector := ct == "ResolutionSelector" || (strings.Contains(curAR, "(") && !strings.Contains(lowerCur, "auto"))
+
+	if isAuto {
+		if strings.Contains(ct, "PromptEnhancer") && !strings.Contains(lowerCur, "auto") {
+			return "Auto (model decides)"
+		}
+		return ""
+	}
+
+	if isResolutionSelector {
+		if mapped, ok := resolutionSelectorRatioMap[ratioStr]; ok {
+			return mapped
+		}
+		return ""
+	}
+	return ratioStr
+}
+
+	// BuildExecutablePrompt 根据映射配置与自由节点参数覆盖，构建可执行 ComfyUI 工作流图
 func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, params ExecParams) (map[string]any, int64, error) {
 	var graph map[string]map[string]any
 	if err := json.Unmarshal([]byte(rawJSON), &graph); err != nil {
@@ -713,13 +771,13 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 			setFieldWithLinkPenetration(graph, mapping.Height, params.Height, []string{"height", "value", "int"}, true)
 		}
 		if mapping.AspectRatio != nil && ratioStr != "" && ratioStr != "original" {
-			setFieldWithLinkPenetration(graph, mapping.AspectRatio, ratioStr, []string{"Aspect Ratio", "aspect_ratio"}, false)
+			if targetAR := resolveAspectRatioComboValue(graph, mapping.AspectRatio, ratioStr, false); targetAR != "" {
+				setFieldWithLinkPenetration(graph, mapping.AspectRatio, targetAR, []string{"Aspect Ratio", "aspect_ratio"}, false)
+			}
 		}
 	} else if !isWorkflowFixed && mapping.AspectRatio != nil {
-		// 当用户在画布选择“自动比例”且工作流支持 Aspect Ratio 时，若当前值本身就包含 auto 则原样保留其枚举值
-		curAR := strings.ToLower(getScalarString(graph, mapping.AspectRatio))
-		if !strings.Contains(curAR, "auto") {
-			setFieldWithLinkPenetration(graph, mapping.AspectRatio, "Auto (model decides)", []string{"Aspect Ratio", "aspect_ratio"}, false)
+		if targetAR := resolveAspectRatioComboValue(graph, mapping.AspectRatio, ratioStr, true); targetAR != "" {
+			setFieldWithLinkPenetration(graph, mapping.AspectRatio, targetAR, []string{"Aspect Ratio", "aspect_ratio"}, false)
 		}
 	}
 

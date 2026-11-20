@@ -235,6 +235,14 @@ func ExecuteWorkflow(ctx context.Context, rawBaseURL string, promptGraph map[str
 	if err := json.Unmarshal(respBytes, &promptResp); err != nil {
 		return nil, "", fmt.Errorf("解析 ComfyUI /prompt 响应失败: %w", err)
 	}
+	if promptResp.Error != nil {
+		errJSON, _ := json.Marshal(promptResp.Error)
+		return nil, "", fmt.Errorf("ComfyUI 拒绝执行工作流: %s", string(errJSON))
+	}
+	if len(promptResp.NodeErrors) > 0 {
+		neJSON, _ := json.Marshal(promptResp.NodeErrors)
+		return nil, "", fmt.Errorf("ComfyUI 节点校验失败（请检查参数或下拉枚举值）: %s", string(neJSON))
+	}
 	if promptResp.PromptID == "" {
 		return nil, "", fmt.Errorf("ComfyUI 未返回有效的 prompt_id: %s", string(respBytes))
 	}
@@ -420,31 +428,55 @@ func checkHistoryOutput(ctx context.Context, client *http.Client, base string, p
 		return nil, true, fmt.Errorf("ComfyUI 工作流执行失败")
 	}
 
-	if len(item.Outputs) == 0 {
-		return nil, false, nil
+	isWebImage := func(name string) bool {
+		lower := strings.ToLower(name)
+		return strings.HasSuffix(lower, ".png") ||
+			strings.HasSuffix(lower, ".jpg") ||
+			strings.HasSuffix(lower, ".jpeg") ||
+			strings.HasSuffix(lower, ".webp")
 	}
 
 	// 1. 若绑定了指定输出节点 ID，优先取该节点
 	if preferredNodeID != "" {
 		if out, ok := item.Outputs[preferredNodeID]; ok && len(out.Images) > 0 {
 			img := out.Images[len(out.Images)-1]
+			if isWebImage(img.Filename) {
+				return &img, true, nil
+			}
+			// 若指定节点输出的是 .exr 等非网页直显格式，先看看同次运行里是否有其他 PNG/JPG 输出节点
+			for _, otherOut := range item.Outputs {
+				for i := range otherOut.Images {
+					if isWebImage(otherOut.Images[i].Filename) {
+						cand := otherOut.Images[i]
+						return &cand, true, nil
+					}
+				}
+			}
 			return &img, true, nil
 		}
 	}
 
-	// 2. 优先选取 type == "output" (SaveImage) 的产物，其次取 temp (PreviewImage)
+	// 2. 优先选取 type == "output" (SaveImage) 的网页可渲染图像，其次取 temp (PreviewImage)
 	var fallback *comfyImageOutput
 	for _, out := range item.Outputs {
 		for i := range out.Images {
 			img := out.Images[i]
-			if img.Type == "output" || img.Type == "" {
+			if (img.Type == "output" || img.Type == "") && isWebImage(img.Filename) {
 				return &img, true, nil
 			}
-			fallback = &img
+			if fallback == nil || isWebImage(img.Filename) {
+				copyImg := img
+				fallback = &copyImg
+			}
 		}
 	}
 	if fallback != nil {
 		return fallback, true, nil
+	}
+
+	// 3. 若 ComfyUI 已明确执行完成（completed=true 或 success），但无任何图像输出（例如仅执行了 PreviewAny 文本节点或输出被跳过），立刻结束等待
+	if item.Status.Completed || item.Status.StatusStr == "success" {
+		return nil, true, fmt.Errorf("ComfyUI 已完成执行，但未产生任何图像输出（请检查工作流采样与输出节点是否有效连接）")
 	}
 	return nil, false, nil
 }
