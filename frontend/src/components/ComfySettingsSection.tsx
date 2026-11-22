@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Palette,
   RefreshCw,
@@ -672,36 +673,86 @@ export default function ComfySettingsSection() {
         })}
       </div>
 
-      {/* 可视化节点/字段映射器弹窗面版 */}
-      {editingWf && (
-        <div
-          style={{
-            marginTop: '10px',
-            padding: '12px',
-            borderRadius: '6px',
-            background: 'var(--surface)',
-            border: '1px solid var(--accent)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px',
-            width: '100%',
-            minWidth: 0,
-            boxSizing: 'border-box',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', minWidth: 0 }}>
-            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {editingWf.id ? `配置工作流映射：${editingWf.name}` : '导入 / 新建 ComfyUI 工作流'}
-            </span>
-            <button
-              type="button"
-              className="btn-sm"
-              onClick={() => setEditingWf(null)}
-              style={{ fontSize: '11px', padding: '2px 8px', flexShrink: 0 }}
+      {/* 可视化节点/字段映射器独立弹窗 */}
+      {editingWf &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 10020,
+              background: 'var(--modal-backdrop, rgba(0, 0, 0, 0.58))',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '24px',
+            }}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setEditingWf(null)
+            }}
+          >
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              style={{
+                width: 'min(1040px, 92vw)',
+                maxHeight: '88vh',
+                borderRadius: '10px',
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+                boxShadow: '0 20px 56px rgba(0, 0, 0, 0.45)',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                boxSizing: 'border-box',
+              }}
             >
-              收起
-            </button>
-          </div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  padding: '12px 16px',
+                  borderBottom: '1px solid var(--border)',
+                  background: 'var(--surface-2, var(--surface))',
+                  flexShrink: 0,
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '14px',
+                    fontWeight: 600,
+                    color: 'var(--accent)',
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {editingWf.id ? `配置工作流映射：${editingWf.name}` : '导入 / 新建 ComfyUI 工作流'}
+                </span>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => setEditingWf(null)}
+                  style={{ fontSize: '12px', padding: '3px 10px', flexShrink: 0 }}
+                >
+                  关闭
+                </button>
+              </div>
+
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: 'auto',
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
 
           {/* 基本信息：名称 + 分类 + 默认勾选 */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', minWidth: 0 }}>
@@ -1308,27 +1359,41 @@ export default function ComfySettingsSection() {
             )
           })()}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-            <button
-              type="button"
-              className="btn-sm"
-              onClick={() => setEditingWf(null)}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn-sm primary"
-              onClick={handleSaveWorkflow}
-              disabled={savingWf}
-              style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
-            >
-              {savingWf ? <Loader2 size={12} className="spin" /> : null}
-              <span>保存工作流与映射</span>
-            </button>
-          </div>
-        </div>
-      )}
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  gap: '8px',
+                  padding: '12px 16px',
+                  borderTop: '1px solid var(--border)',
+                  background: 'var(--surface-2, var(--surface))',
+                  flexShrink: 0,
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => setEditingWf(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn-sm primary"
+                  onClick={handleSaveWorkflow}
+                  disabled={savingWf}
+                  style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+                >
+                  {savingWf ? <Loader2 size={12} className="spin" /> : null}
+                  <span>保存工作流与映射</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }
