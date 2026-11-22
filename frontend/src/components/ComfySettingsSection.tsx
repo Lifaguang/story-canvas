@@ -695,8 +695,9 @@ export default function ComfySettingsSection() {
             <div
               onMouseDown={(e) => e.stopPropagation()}
               style={{
-                width: 'min(1040px, 92vw)',
-                maxHeight: '88vh',
+                width: 'min(1560px, 94vw)',
+                height: '92vh',
+                maxHeight: '94vh',
                 borderRadius: '10px',
                 background: 'var(--surface)',
                 border: '1px solid var(--border)',
