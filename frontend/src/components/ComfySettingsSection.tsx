@@ -1056,7 +1056,7 @@ export default function ComfySettingsSection() {
                 onChangeValue={handleUpdateWorkflowNodeValue}
                 onToggleExposed={handleToggleExposed}
                 onQuickAssignRole={handleQuickAssignRole}
-                maxHeight="60vh"
+                maxHeight="66vh"
               />
             </div>
           )}
