@@ -33,6 +33,14 @@ const CATEGORY_LABELS: Record<string, { label: string; color: string; bg: string
   video: { label: '视频生成', color: 'var(--accent)', bg: 'var(--accent-soft)' },
 }
 
+const CATEGORY_SORT_ORDER: Record<string, number> = {
+  t2i: 0,
+  edit: 1,
+  multi: 2,
+  universal: 3,
+  video: 4,
+}
+
 function encodeFieldRef(ref?: ComfyFieldRef | null): string {
   if (!ref || !ref.node_id || !ref.field) return ''
   return `${ref.node_id}:::${ref.field}`
@@ -553,7 +561,14 @@ export default function ComfySettingsSection() {
 
       {/* 工作流卡片列表 */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: editingWf ? '14px' : '4px' }}>
-        {workflows.map((wf) => {
+        {[...workflows]
+          .sort((a, b) => {
+            const diff = (CATEGORY_SORT_ORDER[a.category] ?? 9) - (CATEGORY_SORT_ORDER[b.category] ?? 9)
+            if (diff !== 0) return diff
+            if (a.is_default !== b.is_default) return a.is_default ? -1 : 1
+            return a.name.localeCompare(b.name, 'zh-CN')
+          })
+          .map((wf) => {
           const catMeta = CATEGORY_LABELS[wf.category] || CATEGORY_LABELS.t2i
           const isEditingThis = editingWf?.id === wf.id
           return (

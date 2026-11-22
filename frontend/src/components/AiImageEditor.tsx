@@ -850,7 +850,15 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
                   }}
                 >
                   <option value="auto">⚡ 自动匹配 ({autoModeHint})</option>
-                  {workflows.map((wf) => (
+                  {[...workflows]
+                    .sort((a, b) => {
+                      const order: Record<string, number> = { t2i: 0, edit: 1, multi: 2, universal: 3, video: 4 }
+                      const diff = (order[a.category] ?? 9) - (order[b.category] ?? 9)
+                      if (diff !== 0) return diff
+                      if (a.is_default !== b.is_default) return a.is_default ? -1 : 1
+                      return a.name.localeCompare(b.name, 'zh-CN')
+                    })
+                    .map((wf) => (
                     <option key={wf.id} value={wf.id}>
                       [{wf.category === 'video' ? '视频' : wf.category === 'universal' ? '全能' : wf.category === 'multi' || wf.category === 'edit' ? '参考生图' : '文生图'}] {wf.name}
                       {wf.is_default ? ' ★' : ''}
