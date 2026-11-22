@@ -137,7 +137,14 @@ export default function ComfyNodeInspector({
       return (
         <select
           value={strVal}
-          onChange={(e) => handleFieldChange(node, field.name, e.target.value)}
+          onChange={(e) => {
+            const raw = e.target.value
+            const nextVal =
+              typeof field.value === 'number' && raw.trim() !== '' && Number.isFinite(Number(raw))
+                ? Number(raw)
+                : raw
+            handleFieldChange(node, field.name, nextVal)
+          }}
           disabled={!onChangeValue}
           style={{
             width: '100%',

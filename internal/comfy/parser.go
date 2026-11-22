@@ -1009,6 +1009,13 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 				if _, isLink := isLinkValue(existing); isLink {
 					continue
 				}
+				if _, isNum := existing.(float64); isNum {
+					if strVal, isStr := fv.(string); isStr && strings.TrimSpace(strVal) != "" {
+						if parsed, err := strconv.ParseFloat(strings.TrimSpace(strVal), 64); err == nil {
+							fv = parsed
+						}
+					}
+				}
 			}
 			inputs[fk] = fv
 		}
