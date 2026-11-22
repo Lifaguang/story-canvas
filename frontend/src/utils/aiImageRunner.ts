@@ -73,6 +73,7 @@ export interface RunAiImageGenOptions {
   nodeId: string
   prompt: string
   workflowId: string
+  mediaMode?: 'image' | 'video'
   workflows?: ComfyWorkflowData[]
   excludedRefIds?: Set<string>
   paramOverrides?: Record<string, Record<string, any>>
@@ -90,6 +91,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
     nodeId,
     prompt,
     workflowId,
+    mediaMode = 'image',
     workflows: initialWorkflows,
     excludedRefIds = new Set<string>(),
     paramOverrides = {},
@@ -111,6 +113,8 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
   const liveCtx = collectUpstreamContext(nodeId, getEdges, getNode)
   const liveActiveRefs = liveCtx.refImages.filter((r) => !excludedRefIds.has(r.nodeId))
   const refSrcs = liveActiveRefs.map((r) => r.src)
+  const videoSrcs = liveCtx.refVideos.filter((r) => !excludedRefIds.has(r.nodeId)).map((r) => r.src)
+  const audioSrcs = liveCtx.refAudio.filter((r) => !excludedRefIds.has(r.nodeId)).map((r) => r.src)
 
   let workflows = initialWorkflows || []
   if (workflows.length === 0) {
@@ -119,7 +123,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       if (Array.isArray(list)) workflows = list
     } catch {}
   }
-  const caps = extractWorkflowCapabilities(workflows, workflowId, liveActiveRefs.length)
+  const caps = extractWorkflowCapabilities(workflows, workflowId, liveActiveRefs.length, mediaMode)
   const effectiveWorkflowId =
     workflowId === 'auto' && caps.workflow ? caps.workflow.id : workflowId
 
@@ -166,6 +170,9 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       aspect_ratio: resolvedAspectRatio,
       seed: seedLocked && lastSeed ? lastSeed : -1,
       image_urls: refSrcs,
+      video_urls: videoSrcs.length > 0 ? videoSrcs : undefined,
+      audio_urls: audioSrcs.length > 0 ? audioSrcs : undefined,
+      media_mode: mediaMode,
       param_overrides: hasOverrides ? cleanOverrides : undefined,
       ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
     })
@@ -177,16 +184,18 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       const isDefaultTitle =
         !existingTitle ||
         existingTitle === 'AI 生图' ||
+        existingTitle === 'AI 生视频' ||
         existingTitle === '新图片' ||
         existingTitle.startsWith('融合：') ||
         existingTitle.startsWith('编辑：')
-      const prefix = refSrcs.length > 0 ? '参考：' : ''
+      const prefix = mediaMode === 'video' ? '视频：' : refSrcs.length > 0 ? '参考：' : ''
       const newTitle = isDefaultTitle
         ? prefix + targetPrompt.slice(0, 12) + (targetPrompt.length > 12 ? '...' : '')
         : existingTitle
 
-      const imgWidth = res.width || 1024
-      const imgHeight = res.height || 1024
+      const isVideoOut = res.media_type === 'video' || /\.(mp4|webm|mov|mkv|gif)(?:[?#]|$)/i.test(res.url)
+      const imgWidth = res.width || (isVideoOut ? 1280 : 1024)
+      const imgHeight = res.height || (isVideoOut ? 720 : 1024)
       const currentWidth = curNode?.style?.width ? Number(curNode.style.width) : 320
       const targetWidth = currentWidth >= 220 ? currentWidth : 320
       const adaptiveHeight = Math.max(120, Math.round(targetWidth / (imgWidth / imgHeight)))
@@ -199,6 +208,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
           workflow_name: res.workflow_name,
           seed_used: res.seed_used,
           seed_locked: seedLocked,
+          media_type: isVideoOut ? 'video' : 'image',
           param_overrides: hasOverrides ? cleanOverrides : undefined,
           ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
           autoGen: false,
@@ -216,7 +226,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       useStore.getState().clearAiGenTask(nodeId)
       return true
     }
-    throw new Error('ComfyUI 未返回有效图片')
+    throw new Error('ComfyUI 未返回有效媒体')
   } catch (err: any) {
     useStore.getState().setAiGenTask(nodeId, {
       running: false,

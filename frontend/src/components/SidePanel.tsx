@@ -200,8 +200,8 @@ export default function SidePanel() {
         {sidePanel.type === 'chat' && sidePanel.nodeId && (
           <ChatPanel nodeId={sidePanel.nodeId} />
         )}
-        {sidePanel.type === 'ai_image' && sidePanel.nodeId && (
-          <AiImageEditor nodeId={sidePanel.nodeId} />
+        {(sidePanel.type === 'ai_image' || sidePanel.type === 'ai_video') && sidePanel.nodeId && (
+          <AiImageEditor nodeId={sidePanel.nodeId} mediaMode={sidePanel.type === 'ai_video' ? 'video' : 'image'} />
         )}
       </div>
     </>

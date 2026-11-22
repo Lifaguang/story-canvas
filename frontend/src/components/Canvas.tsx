@@ -21,6 +21,8 @@ import DocumentNode from './nodes/DocumentNode'
 import ChatNode from './nodes/ChatNode'
 import GroupNode from './nodes/GroupNode'
 import ImageNode from './nodes/ImageNode'
+import VideoNode from './nodes/VideoNode'
+import AudioNode from './nodes/AudioNode'
 import AiImageNode from './nodes/AiImageNode'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
@@ -327,7 +329,10 @@ export default function Canvas() {
     chat:     ChatNode,
     group:    GroupNode,
     image:    ImageNode,
+    video:    VideoNode,
+    audio:    AudioNode,
     ai_image: AiImageNode,
+    ai_video: AiImageNode,
   }), [])
 
   const displayNodes = useMemo(() => {
@@ -1397,23 +1402,21 @@ export default function Canvas() {
       if (node.type === 'document') openPanel('doc', node.id, node.data?.title || '')
       else if (node.type === 'chat') openPanel('chat', node.id, node.data?.title || '')
       else if (node.type === 'ai_image') openPanel('ai_image', node.id, node.data?.title || '')
+      else if (node.type === 'ai_video') openPanel('ai_video', node.id, node.data?.title || '')
       return
     }
 
-    if (node.type === 'image') {
+    if (node.type === 'image' || node.type === 'video') {
       const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
-      
-      // 🌟 同样在这里兼容新版 URL 和老版 Base64
-      const imgSrc = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : parsedData.base64;
-      
-      if (imgSrc) {
-        setPreviewImg({ 
-          src: imgSrc, 
-          title: node.data?.title || '未命名图片', 
-          scale: 1, 
-          offsetX: 0, 
-          offsetY: 0 
-        });
+      const mediaSrc = parsedData.url ? `http://127.0.0.1:8088${parsedData.url}` : parsedData.base64
+      if (mediaSrc) {
+        setPreviewImg({
+          src: mediaSrc,
+          title: node.data?.title || (node.type === 'video' ? '未命名视频' : '未命名图片'),
+          scale: 1,
+          offsetX: 0,
+          offsetY: 0,
+        })
       }
       return
     }
@@ -2229,26 +2232,49 @@ export default function Canvas() {
           >
             ×
           </button>
-          <img 
-            src={previewImg.src} 
-            alt="preview-big" 
-            onClick={(e) => e.stopPropagation()} 
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-            }}
-            style={{ 
-              maxWidth: '90%', 
-              maxHeight: '90%', 
-              objectFit: 'contain', 
-              transform: `translate(${previewImg.offsetX}px, ${previewImg.offsetY}px) scale(${previewImg.scale})`,
-              transition: 'transform 0.05s linear', 
-              boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
-              borderRadius: '4px',
-              userSelect: 'none',
-              pointerEvents: 'auto', 
-            }} 
-          />
+          {/\.(mp4|webm|mov|mkv)(\?|$)/i.test(previewImg.src) ? (
+            <video
+              src={previewImg.src}
+              controls
+              autoPlay
+              loop
+              playsInline
+              onClick={(e) => e.stopPropagation()}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              style={{
+                maxWidth: '90%',
+                maxHeight: '90%',
+                objectFit: 'contain',
+                boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
+                borderRadius: '6px',
+                pointerEvents: 'auto',
+              }}
+            />
+          ) : (
+            <img 
+              src={previewImg.src} 
+              alt="preview-big" 
+              onClick={(e) => e.stopPropagation()} 
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              style={{ 
+                maxWidth: '90%', 
+                maxHeight: '90%', 
+                objectFit: 'contain', 
+                transform: `translate(${previewImg.offsetX}px, ${previewImg.offsetY}px) scale(${previewImg.scale})`,
+                transition: 'transform 0.05s linear', 
+                boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
+                borderRadius: '4px',
+                userSelect: 'none',
+                pointerEvents: 'auto', 
+              }} 
+            />
+          )}
         </div>,
         document.body
       )}

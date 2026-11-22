@@ -101,7 +101,7 @@ func (a *App) SaveImageToFile(assetURL string, base64Data string, suggestedTitle
 	}
 
 	destPath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title:           "保存图片",
+		Title:           "保存文件",
 		DefaultFilename: safeTitle,
 	})
 	if err != nil {

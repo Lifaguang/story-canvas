@@ -8,10 +8,27 @@ export interface RefImage {
   index: number
 }
 
+export interface RefMedia {
+  nodeId: string
+  title: string
+  src: string
+  index: number
+}
+
 export interface UpstreamContext {
   refImages: RefImage[]
+  refVideos: RefMedia[]
+  refAudio: RefMedia[]
   textUpstreamNodeId: string
   textUpstreamTitle: string
+}
+
+export function resolveNodeAssetUrl(rawUrl: string): string {
+  const cleanUrl = (rawUrl || '').trim().replace(/[?&]type=thumb\b/g, '').replace(/\?$/, '')
+  if (!cleanUrl) return ''
+  return cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://') || cleanUrl.startsWith('data:')
+    ? cleanUrl
+    : `http://127.0.0.1:8088${cleanUrl.startsWith('/') ? '' : '/'}${cleanUrl}`
 }
 
 export function resolveNodeImageUrls(rawUrl: string, rawBase64 = ''): { fullUrl: string; thumbUrl: string } {
@@ -19,10 +36,7 @@ export function resolveNodeImageUrls(rawUrl: string, rawBase64 = ''): { fullUrl:
   if (!cleanUrl) {
     return { fullUrl: rawBase64 || '', thumbUrl: rawBase64 || '' }
   }
-  const fullUrl =
-    cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://') || cleanUrl.startsWith('data:')
-      ? cleanUrl
-      : `http://127.0.0.1:8088${cleanUrl.startsWith('/') ? '' : '/'}${cleanUrl}`
+  const fullUrl = resolveNodeAssetUrl(cleanUrl)
 
   const thumbUrl =
     cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')
@@ -35,7 +49,7 @@ export function resolveNodeImageUrls(rawUrl: string, rawBase64 = ''): { fullUrl:
 }
 
 /**
- * 同步收集指定节点的直接上游参考图与文本节点，避免首帧挂载时 React state 异步未就绪导致的竞态
+ * 同步收集指定节点的直接上游参考图、视频、音频与文本节点，避免首帧挂载时 React state 异步未就绪导致的竞态
  */
 export function collectUpstreamContext(
   nodeId: string,
@@ -44,6 +58,8 @@ export function collectUpstreamContext(
 ): UpstreamContext {
   const inEdges = getEdges().filter((e) => e.target === nodeId)
   const refImages: RefImage[] = []
+  const refVideos: RefMedia[] = []
+  const refAudio: RefMedia[] = []
   let textUpstreamNodeId = ''
   let textUpstreamTitle = ''
 
@@ -74,6 +90,26 @@ export function collectUpstreamContext(
           index: refImages.length + 1,
         })
       }
+    } else if (upNode.type === 'video' || upNode.type === 'ai_video') {
+      const assetUrl = resolveNodeAssetUrl(upData.url || '')
+      if (assetUrl) {
+        refVideos.push({
+          nodeId: upNode.id,
+          title: upTitle,
+          src: assetUrl,
+          index: refVideos.length + 1,
+        })
+      }
+    } else if (upNode.type === 'audio') {
+      const assetUrl = resolveNodeAssetUrl(upData.url || '')
+      if (assetUrl) {
+        refAudio.push({
+          nodeId: upNode.id,
+          title: upTitle,
+          src: assetUrl,
+          index: refAudio.length + 1,
+        })
+      }
     } else if (upNode.type === 'document' || upNode.type === 'chat') {
       if (!textUpstreamNodeId) {
         textUpstreamNodeId = upNode.id
@@ -82,5 +118,5 @@ export function collectUpstreamContext(
     }
   }
 
-  return { refImages, textUpstreamNodeId, textUpstreamTitle }
+  return { refImages, refVideos, refAudio, textUpstreamNodeId, textUpstreamTitle }
 }

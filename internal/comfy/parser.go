@@ -32,6 +32,8 @@ type ExecParams struct {
 	CFG            float64
 	Seed           int64
 	UploadedImages []string
+	UploadedVideos []string
+	UploadedAudio  []string
 	ParamOverrides map[string]map[string]any // nodeID -> fieldName -> value
 	IgnoredNodes   []string                  // 需要忽略(旁路)的节点 ID
 }
@@ -178,8 +180,20 @@ func ParseAndAnalyzeWorkflow(rawJSON string) (*ParsedWorkflowSummary, error) {
 	}
 
 	mapping := autoDetectMapping(nodeIDs, rawNodes)
+	hasVideoOutput := false
+	for _, rn := range rawNodes {
+		ct := rn.ClassType
+		if ct == "SaveVideo" || ct == "VHS_VideoCombine" ||
+			(strings.Contains(ct, "Video") && (strings.Contains(ct, "Save") || strings.Contains(ct, "Combine"))) {
+			hasVideoOutput = true
+			break
+		}
+	}
+
 	category := "t2i"
-	if len(mapping.Images) == 1 {
+	if hasVideoOutput {
+		category = "video"
+	} else if len(mapping.Images) == 1 {
 		category = "edit"
 	} else if len(mapping.Images) >= 2 {
 		category = "multi"
@@ -550,8 +564,8 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 			}
 		}
 
-		// 输出节点优先选 SaveImage / H3SaveImage，次选 PreviewImage
-		if ct == "SaveImage" || ct == "ImageSave" || ct == "H3SaveImage" {
+		// 输出节点优先选 SaveImage / SaveVideo / VHS_VideoCombine / H3SaveImage，次选 PreviewImage
+		if ct == "SaveImage" || ct == "ImageSave" || ct == "H3SaveImage" || ct == "SaveVideo" || ct == "VHS_VideoCombine" {
 			if m.OutputNodeID == "" {
 				m.OutputNodeID = id
 			}
@@ -568,39 +582,141 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 	}
 
 	if len(m.Images) > 1 {
-		slotOrder := make(map[string]int, len(m.Images))
-		for _, ref := range m.Images {
-			slotOrder[ref.NodeID] = 999999
-		}
-		for _, rn := range rawNodes {
-			for fk, fv := range rn.Inputs {
-				srcID, isLink := isLinkValue(fv)
-				if !isLink {
-					continue
-				}
-				if _, isImg := slotOrder[srcID]; !isImg {
-					continue
-				}
-				if _, num, ok := parseDynamicSlotKey(fk); ok && num < slotOrder[srcID] {
-					slotOrder[srcID] = num
-				}
-			}
-		}
-		allHaveSlot := true
-		for _, ref := range m.Images {
-			if slotOrder[ref.NodeID] >= 999999 {
-				allHaveSlot = false
-				break
-			}
-		}
-		if allHaveSlot {
+		// 优先按 ReferenceToVideo -> 链式 AddGuide 拓扑顺序排列（如 MiniMax H3 多关键帧工作流）
+		chainOrder := computeGuideChainImageOrder(rawNodes, m.Images)
+		if len(chainOrder) > 0 {
 			sort.SliceStable(m.Images, func(i, j int) bool {
-				return slotOrder[m.Images[i].NodeID] < slotOrder[m.Images[j].NodeID]
+				oi, okI := chainOrder[m.Images[i].NodeID]
+				oj, okJ := chainOrder[m.Images[j].NodeID]
+				if !okI {
+					oi = 999999
+				}
+				if !okJ {
+					oj = 999999
+				}
+				return oi < oj
 			})
+		} else {
+			slotOrder := make(map[string]int, len(m.Images))
+			for _, ref := range m.Images {
+				slotOrder[ref.NodeID] = 999999
+			}
+			for _, rn := range rawNodes {
+				for fk, fv := range rn.Inputs {
+					srcID, isLink := isLinkValue(fv)
+					if !isLink {
+						continue
+					}
+					if _, isImg := slotOrder[srcID]; !isImg {
+						continue
+					}
+					if _, num, ok := parseDynamicSlotKey(fk); ok && num < slotOrder[srcID] {
+						slotOrder[srcID] = num
+					}
+				}
+			}
+			allHaveSlot := true
+			for _, ref := range m.Images {
+				if slotOrder[ref.NodeID] >= 999999 {
+					allHaveSlot = false
+					break
+				}
+			}
+			if allHaveSlot {
+				sort.SliceStable(m.Images, func(i, j int) bool {
+					return slotOrder[m.Images[i].NodeID] < slotOrder[m.Images[j].NodeID]
+				})
+			}
 		}
 	}
 
 	return m
+}
+
+// computeGuideChainImageOrder 计算 ReferenceToVideo -> 链式 AddGuide（通过 positive 串联）的参考图拓扑顺序
+func computeGuideChainImageOrder(rawNodes map[string]rawComfyNode, imgs []models.ComfyFieldRef) map[string]int {
+	imgSet := make(map[string]bool, len(imgs))
+	for _, ref := range imgs {
+		imgSet[ref.NodeID] = true
+	}
+
+	// 找到所有 AddGuide 节点及其前置 positive 节点
+	guideNodes := make(map[string]bool)
+	nextGuide := make(map[string]string) // prevNodeID -> addGuideNodeID
+	for id, rn := range rawNodes {
+		if strings.Contains(rn.ClassType, "AddGuide") {
+			guideNodes[id] = true
+			for _, key := range []string{"positive", "previous_guide"} {
+				if posLink, ok := rn.Inputs[key]; ok {
+					if prevID, isLink := isLinkValue(posLink); isLink {
+						nextGuide[prevID] = id
+						break
+					}
+				}
+			}
+		}
+	}
+	if len(guideNodes) == 0 {
+		return nil
+	}
+
+	// 找链头（如 MiniMaxH3ReferenceToVideo）
+	var headID string
+	for prevID := range nextGuide {
+		if !guideNodes[prevID] {
+			headID = prevID
+			break
+		}
+	}
+	if headID == "" {
+		return nil
+	}
+
+	order := make(map[string]int, len(imgs))
+	cursor := 0
+	// 先收集链头自身直接引用的 LoadImage（如 ref_images.ref_image_0）
+	if headNode, ok := rawNodes[headID]; ok {
+		keys := make([]string, 0, len(headNode.Inputs))
+		for k := range headNode.Inputs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if srcID, isLink := isLinkValue(headNode.Inputs[k]); isLink && imgSet[srcID] {
+				if _, seen := order[srcID]; !seen {
+					order[srcID] = cursor
+					cursor++
+				}
+			}
+		}
+	}
+
+	// 沿着 AddGuide positive 链依次收集后续关键帧 LoadImage
+	cur := headID
+	visited := map[string]bool{}
+	for {
+		nxt, ok := nextGuide[cur]
+		if !ok || visited[nxt] {
+			break
+		}
+		visited[nxt] = true
+		if gNode, ok := rawNodes[nxt]; ok {
+			if imgLink, hasImg := gNode.Inputs["image"]; hasImg {
+				if srcID, isLink := isLinkValue(imgLink); isLink && imgSet[srcID] {
+					if _, seen := order[srcID]; !seen {
+						order[srcID] = cursor
+						cursor++
+					}
+				}
+			}
+		}
+		cur = nxt
+	}
+
+	if len(order) == 0 {
+		return nil
+	}
+	return order
 }
 
 // parseDynamicSlotKey 解析类似 "images.image_1" / "images.image1" / "images.image0" 的动态编号端口名
@@ -741,6 +857,21 @@ func detachUnusedImageChain(graph map[string]map[string]any, rootNodeID string) 
 	for id := range toRemove {
 		delete(graph, id)
 	}
+	// 若有 AddGuide 节点（如 MiniMaxH3AddGuide）依赖被剥离的 LoadImage，先记录下来，待清理掉失效 image 连线后再旁路透传 positive/previous_guide
+	var guideIDs []string
+	for id, node := range graph {
+		ct, _ := node["class_type"].(string)
+		if !strings.Contains(ct, "AddGuide") {
+			continue
+		}
+		inputs, _ := node["inputs"].(map[string]any)
+		if imgLink, ok := inputs["image"]; ok {
+			if upID, isLink := isLinkValue(imgLink); isLink && toRemove[upID] {
+				guideIDs = append(guideIDs, id)
+			}
+		}
+	}
+
 	for _, node := range graph {
 		inputs, ok := node["inputs"].(map[string]any)
 		if !ok {
@@ -751,6 +882,11 @@ func detachUnusedImageChain(graph map[string]map[string]any, rootNodeID string) 
 				delete(inputs, fk)
 			}
 		}
+	}
+
+	sort.Strings(guideIDs)
+	for _, gid := range guideIDs {
+		bypassIgnoredNode(graph, gid)
 	}
 }
 
@@ -908,6 +1044,11 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		}
 	}
 
+	// 注入/自动挂载参考视频与参考音频（如 MiniMaxH3ReferenceToVideo 的 ref_videos / ref_audio）
+	if len(params.UploadedVideos) > 0 || len(params.UploadedAudio) > 0 {
+		injectExtraMediaInputs(graph, params.UploadedVideos, params.UploadedAudio)
+	}
+
 	// 忽略(旁路)指定节点：自动将上游主连线透传给所有下游节点后移除该节点
 	ignoredSeen := make(map[string]bool)
 	var ignoredList []string
@@ -949,8 +1090,8 @@ func bypassIgnoredNode(graph map[string]map[string]any, nodeID string) {
 	var upstreamLink any
 	if inputs, ok := node["inputs"].(map[string]any); ok {
 		preferredKeys := []string{
-			"image", "images", "model", "samples", "latent",
-			"conditioning", "positive", "negative", "text", "prompt", "source",
+			"image", "images", "video", "model", "samples", "latent",
+			"conditioning", "positive", "previous_guide", "negative", "text", "prompt", "source",
 		}
 		for _, pk := range preferredKeys {
 			if val, exists := inputs[pk]; exists {
@@ -1081,6 +1222,104 @@ func expandImageSlot(graph map[string]map[string]any, baseNodeID string, slotOff
 		}
 	}
 }
+
+// injectExtraMediaInputs 将画布上传的视频/音频注入已有 LoadVideo/LoadAudio 节点，
+// 或在模板未预设占位节点时自动挂载到 ReferenceToVideo 等支持 ref_videos/ref_audio 的核心节点上。
+func injectExtraMediaInputs(graph map[string]map[string]any, videos []string, audios []string) {
+	var loadVideoIDs, loadAudioIDs []string
+	var refVideoTargetID string
+
+	allIDs := make([]string, 0, len(graph))
+	for id := range graph {
+		allIDs = append(allIDs, id)
+	}
+	sort.Strings(allIDs)
+
+	for _, id := range allIDs {
+		node := graph[id]
+		ct, _ := node["class_type"].(string)
+		if ct == "LoadVideo" || ct == "VHS_LoadVideo" || strings.Contains(ct, "LoadVideo") {
+			loadVideoIDs = append(loadVideoIDs, id)
+		} else if ct == "LoadAudio" || strings.Contains(ct, "LoadAudio") {
+			loadAudioIDs = append(loadAudioIDs, id)
+		}
+		if refVideoTargetID == "" && (strings.Contains(ct, "ReferenceToVideo") || strings.Contains(ct, "Ref2V")) {
+			refVideoTargetID = id
+		}
+	}
+
+	nextUniqueID := func(prefix string) string {
+		idx := 1
+		for {
+			cand := fmt.Sprintf("%s_%d", prefix, idx)
+			if _, exists := graph[cand]; !exists {
+				return cand
+			}
+			idx++
+		}
+	}
+
+	for i, vidName := range videos {
+		vidName = strings.TrimSpace(vidName)
+		if vidName == "" {
+			continue
+		}
+		if i < len(loadVideoIDs) {
+			if inputs, ok := graph[loadVideoIDs[i]]["inputs"].(map[string]any); ok {
+				if _, hasFile := inputs["file"]; hasFile {
+					inputs["file"] = vidName
+				} else {
+					inputs["video"] = vidName
+				}
+			}
+			continue
+		}
+		if refVideoTargetID != "" {
+			if targetInputs, ok := graph[refVideoTargetID]["inputs"].(map[string]any); ok {
+				newID := nextUniqueID("auto_vid")
+				graph[newID] = map[string]any{
+					"class_type": "LoadVideo",
+					"inputs": map[string]any{
+						"file": vidName,
+					},
+					"_meta": map[string]any{
+						"title": fmt.Sprintf("自动挂载视频 #%d", i+1),
+					},
+				}
+				targetInputs[fmt.Sprintf("ref_videos.ref_video_%d", i)] = []any{newID, 0}
+			}
+		}
+	}
+
+	for i, audName := range audios {
+		audName = strings.TrimSpace(audName)
+		if audName == "" {
+			continue
+		}
+		if i < len(loadAudioIDs) {
+			if inputs, ok := graph[loadAudioIDs[i]]["inputs"].(map[string]any); ok {
+				inputs["audio"] = audName
+			}
+			continue
+		}
+		if refVideoTargetID != "" {
+			if targetInputs, ok := graph[refVideoTargetID]["inputs"].(map[string]any); ok {
+				newID := nextUniqueID("auto_aud")
+				graph[newID] = map[string]any{
+					"class_type": "LoadAudio",
+					"inputs": map[string]any{
+						"audio": audName,
+					},
+					"_meta": map[string]any{
+						"title": fmt.Sprintf("自动挂载音频 #%d", i+1),
+					},
+				}
+				targetInputs[fmt.Sprintf("ref_audio.ref_audio_%d", i)] = []any{newID, 0}
+			}
+		}
+	}
+}
+
 
 
 

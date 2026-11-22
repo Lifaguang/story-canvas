@@ -400,6 +400,8 @@ func checkHistoryOutput(ctx context.Context, client *http.Client, base string, p
 		} `json:"status"`
 		Outputs map[string]struct {
 			Images []comfyImageOutput `json:"images"`
+			Videos []comfyImageOutput `json:"videos"`
+			Gifs   []comfyImageOutput `json:"gifs"`
 		} `json:"outputs"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&histMap); err != nil {
@@ -435,33 +437,71 @@ func checkHistoryOutput(ctx context.Context, client *http.Client, base string, p
 			strings.HasSuffix(lower, ".jpeg") ||
 			strings.HasSuffix(lower, ".webp")
 	}
+	isVideoOutput := func(name string) bool {
+		lower := strings.ToLower(name)
+		return strings.HasSuffix(lower, ".mp4") ||
+			strings.HasSuffix(lower, ".webm") ||
+			strings.HasSuffix(lower, ".mov") ||
+			strings.HasSuffix(lower, ".mkv") ||
+			strings.HasSuffix(lower, ".gif")
+	}
 
-	// 1. 若绑定了指定输出节点 ID，优先取该节点
+	// 1. 若绑定了指定输出节点 ID，优先取该节点（Videos -> Gifs -> Images）
 	if preferredNodeID != "" {
-		if out, ok := item.Outputs[preferredNodeID]; ok && len(out.Images) > 0 {
-			img := out.Images[len(out.Images)-1]
-			if isWebImage(img.Filename) {
-				return &img, true, nil
+		if out, ok := item.Outputs[preferredNodeID]; ok {
+			if len(out.Videos) > 0 {
+				v := out.Videos[len(out.Videos)-1]
+				return &v, true, nil
 			}
-			// 若指定节点输出的是 .exr 等非网页直显格式，先看看同次运行里是否有其他 PNG/JPG 输出节点
-			for _, otherOut := range item.Outputs {
-				for i := range otherOut.Images {
-					if isWebImage(otherOut.Images[i].Filename) {
-						cand := otherOut.Images[i]
-						return &cand, true, nil
+			if len(out.Gifs) > 0 {
+				g := out.Gifs[len(out.Gifs)-1]
+				return &g, true, nil
+			}
+			if len(out.Images) > 0 {
+				img := out.Images[len(out.Images)-1]
+				if isWebImage(img.Filename) || isVideoOutput(img.Filename) {
+					return &img, true, nil
+				}
+				// 若指定节点输出的是 .exr 等非网页直显格式，先看看同次运行里是否有其他 PNG/JPG 输出节点
+				for _, otherOut := range item.Outputs {
+					for i := range otherOut.Images {
+						if isWebImage(otherOut.Images[i].Filename) {
+							cand := otherOut.Images[i]
+							return &cand, true, nil
+						}
 					}
 				}
+				return &img, true, nil
 			}
-			return &img, true, nil
 		}
 	}
 
-	// 2. 优先选取 type == "output" (SaveImage) 的网页可渲染图像，其次取 temp (PreviewImage)
+	// 2. 优先选取视频输出，其次选取 type == "output" (SaveImage) 的网页可渲染图像，再其次取 temp (PreviewImage)
 	var fallback *comfyImageOutput
 	for _, out := range item.Outputs {
+		for i := range out.Videos {
+			v := out.Videos[i]
+			if v.Type == "output" || v.Type == "" {
+				return &v, true, nil
+			}
+			if fallback == nil {
+				copyV := v
+				fallback = &copyV
+			}
+		}
+		for i := range out.Gifs {
+			g := out.Gifs[i]
+			if (g.Type == "output" || g.Type == "") && isVideoOutput(g.Filename) {
+				return &g, true, nil
+			}
+			if fallback == nil {
+				copyG := g
+				fallback = &copyG
+			}
+		}
 		for i := range out.Images {
 			img := out.Images[i]
-			if (img.Type == "output" || img.Type == "") && isWebImage(img.Filename) {
+			if (img.Type == "output" || img.Type == "") && (isWebImage(img.Filename) || isVideoOutput(img.Filename)) {
 				return &img, true, nil
 			}
 			if fallback == nil || isWebImage(img.Filename) {
@@ -474,9 +514,9 @@ func checkHistoryOutput(ctx context.Context, client *http.Client, base string, p
 		return fallback, true, nil
 	}
 
-	// 3. 若 ComfyUI 已明确执行完成（completed=true 或 success），但无任何图像输出（例如仅执行了 PreviewAny 文本节点或输出被跳过），立刻结束等待
+	// 3. 若 ComfyUI 已明确执行完成（completed=true 或 success），但无任何媒体输出，立刻结束等待
 	if item.Status.Completed || item.Status.StatusStr == "success" {
-		return nil, true, fmt.Errorf("ComfyUI 已完成执行，但未产生任何图像输出（请检查工作流采样与输出节点是否有效连接）")
+		return nil, true, fmt.Errorf("ComfyUI 已完成执行，但未产生任何媒体输出（请检查工作流采样与输出节点是否有效连接）")
 	}
 	return nil, false, nil
 }

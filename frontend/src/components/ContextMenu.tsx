@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReactFlow } from 'reactflow'
-import { Download, FileText, Upload, MessageSquare, ImageIcon, FolderOpen, Save, Pencil, Trash2, ExternalLink, Sparkles } from 'lucide-react'
+import { Download, FileText, Upload, MessageSquare, ImageIcon, Film, Volume2, FolderOpen, Save, Pencil, Trash2, ExternalLink, Sparkles } from 'lucide-react'
 import { useStore } from '../store'
 import { api } from '../api'
 import { canvasHistoryApi } from './Canvas'
@@ -13,6 +13,8 @@ export default function ContextMenu() {
   const ref = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const imageFileRef = useRef<HTMLInputElement>(null)
+  const videoFileRef = useRef<HTMLInputElement>(null)
+  const audioFileRef = useRef<HTMLInputElement>(null)
   const uploadPosRef = useRef<{ x: number; y: number } | null>(null)
   const [coords, setCoords] = useState<{ x: number; y: number } | null>(null)
 
@@ -51,7 +53,8 @@ export default function ContextMenu() {
 
   // 🌟 计算安全坐标：精准避让屏幕底部与右侧边缘，支持向上/向左智能翻转
   const calcCoords = (menu: NonNullable<typeof contextMenu>, el?: HTMLDivElement | null) => {
-    const estH = menu.type === 'pane' ? 246 : menu.type === 'boxSelect' ? 82 : (menu.nodeType === 'image' || menu.nodeType === 'ai_image') ? 124 : 82
+    const isMediaNode = menu.nodeType === 'image' || menu.nodeType === 'video' || menu.nodeType === 'audio' || menu.nodeType === 'ai_image' || menu.nodeType === 'ai_video'
+    const estH = menu.type === 'pane' ? 350 : menu.type === 'boxSelect' ? 82 : isMediaNode ? 124 : 82
     const estW = 145
     // 采用实际 offsetHeight / scrollHeight，避免 CSS scale 动效缩放导致高度低估
     const menuHeight = el ? Math.max(el.offsetHeight || 0, el.scrollHeight || 0, estH) : estH
@@ -95,19 +98,23 @@ export default function ContextMenu() {
     const id = `${type}-${Date.now()}`
     
     const titles: Record<string, string> = {
-      document: '新文档', chat: '新对话', group: '新分组', image: '新图片', ai_image: 'AI 生图'
+      document: '新文档', chat: '新对话', group: '新分组', image: '新图片', video: '新视频', audio: '新音频', ai_image: 'AI 生图', ai_video: 'AI 视频'
     }
     
     const dataStr = type === 'group'
       ? JSON.stringify({ color: 'var(--group-default)', opacity: 0.12 })
       : type === 'image'
       ? JSON.stringify({ base64: '' })
+      : type === 'video' || type === 'audio'
+      ? JSON.stringify({ url: '' })
       : type === 'ai_image'
-      ? JSON.stringify({ prompt: '', autoGen: false })
+      ? JSON.stringify({ prompt: '', autoGen: false, media_mode: 'image' })
+      : type === 'ai_video'
+      ? JSON.stringify({ prompt: '', autoGen: false, media_mode: 'video' })
       : '{}'
 
-    const width = type === 'group' ? 400 : type === 'image' ? 320 : 250
-    const height = type === 'group' ? 250 : type === 'image' ? 180 : 100
+    const width = type === 'group' ? 400 : type === 'image' ? 320 : type === 'video' ? 360 : type === 'audio' ? 300 : 250
+    const height = type === 'group' ? 250 : type === 'image' ? 180 : type === 'video' ? 235 : type === 'audio' ? 118 : 100
 
     setNodes(nds => {
       const newNode = {
@@ -186,6 +193,127 @@ export default function ContextMenu() {
       imageFileRef.current.click()
     }
   }, [contextMenu, setContextMenu])
+
+  const startVideoUpload = useCallback(() => {
+    if (!contextMenu) return
+    uploadPosRef.current = { x: contextMenu.x, y: contextMenu.y }
+    setContextMenu(null)
+    if (videoFileRef.current) {
+      videoFileRef.current.value = ''
+      videoFileRef.current.click()
+    }
+  }, [contextMenu, setContextMenu])
+
+  const startAudioUpload = useCallback(() => {
+    if (!contextMenu) return
+    uploadPosRef.current = { x: contextMenu.x, y: contextMenu.y }
+    setContextMenu(null)
+    if (audioFileRef.current) {
+      audioFileRef.current.value = ''
+      audioFileRef.current.click()
+    }
+  }, [contextMenu, setContextMenu])
+
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    setContextMenu(null)
+    if (!file) {
+      e.target.value = ''
+      return
+    }
+    const clickPos = uploadPosRef.current || { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+    uploadPosRef.current = null
+    const defaultTitle = file.name.replace(/\.[^/.]+$/, '')
+    const pos = screenToFlowPosition({ x: clickPos.x, y: clickPos.y })
+
+    let w = 360
+    let h = 235
+    try {
+      const videoEl = document.createElement('video')
+      const objUrl = URL.createObjectURL(file)
+      videoEl.preload = 'metadata'
+      await new Promise<void>((resolve) => {
+        videoEl.onloadedmetadata = () => resolve()
+        videoEl.onerror = () => resolve()
+        videoEl.src = objUrl
+      })
+      if (videoEl.videoWidth && videoEl.videoHeight) {
+        h = Math.round(w / (videoEl.videoWidth / videoEl.videoHeight)) + 32
+      }
+      URL.revokeObjectURL(objUrl)
+    } catch {}
+
+    const id = `video-${Date.now()}`
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('id', id)
+      formData.append('title', defaultTitle)
+      formData.append('x', pos.x.toString())
+      formData.append('y', pos.y.toString())
+      formData.append('width', w.toString())
+      formData.append('height', h.toString())
+      formData.append('type', 'video')
+
+      const createdNode = await api.uploadAndCreateNode(formData)
+      if (createdNode) {
+        const parsedData = typeof createdNode.data === 'string' ? JSON.parse(createdNode.data || '{}') : (createdNode.data || {})
+        setNodes(nds => nds.concat({
+          id: createdNode.id || id,
+          type: 'video',
+          position: { x: pos.x, y: pos.y },
+          data: { ...parsedData, title: defaultTitle, collapsed: false, group_id: '' },
+          style: { width: w, height: h },
+        }))
+      }
+    } catch (err) {
+      console.error('[ContextMenu] 上传视频失败:', err)
+    }
+    e.target.value = ''
+  }
+
+  const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    setContextMenu(null)
+    if (!file) {
+      e.target.value = ''
+      return
+    }
+    const clickPos = uploadPosRef.current || { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+    uploadPosRef.current = null
+    const defaultTitle = file.name.replace(/\.[^/.]+$/, '')
+    const pos = screenToFlowPosition({ x: clickPos.x, y: clickPos.y })
+    const w = 300
+    const h = 118
+    const id = `audio-${Date.now()}`
+
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('id', id)
+      formData.append('title', defaultTitle)
+      formData.append('x', pos.x.toString())
+      formData.append('y', pos.y.toString())
+      formData.append('width', w.toString())
+      formData.append('height', h.toString())
+      formData.append('type', 'audio')
+
+      const createdNode = await api.uploadAndCreateNode(formData)
+      if (createdNode) {
+        const parsedData = typeof createdNode.data === 'string' ? JSON.parse(createdNode.data || '{}') : (createdNode.data || {})
+        setNodes(nds => nds.concat({
+          id: createdNode.id || id,
+          type: 'audio',
+          position: { x: pos.x, y: pos.y },
+          data: { ...parsedData, title: defaultTitle, collapsed: false, group_id: '' },
+          style: { width: w, height: h },
+        }))
+      }
+    } catch (err) {
+      console.error('[ContextMenu] 上传音频失败:', err)
+    }
+    e.target.value = ''
+  }
 
   // 🌟 上传文档
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -458,6 +586,20 @@ export default function ContextMenu() {
         style={{ display: 'none' }}
         onChange={handleImageUpload}
       />
+      <input
+        ref={videoFileRef}
+        type="file"
+        accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.mkv"
+        style={{ display: 'none' }}
+        onChange={handleVideoUpload}
+      />
+      <input
+        ref={audioFileRef}
+        type="file"
+        accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac"
+        style={{ display: 'none' }}
+        onChange={handleAudioUpload}
+      />
       {contextMenu && (
         <div
           ref={ref}
@@ -491,16 +633,33 @@ export default function ContextMenu() {
               <ImageIcon size={15} />
               <span>上传图片</span>
             </button>
+            <button className="bubble-capsule-island image" onClick={startVideoUpload}>
+              <Film size={15} />
+              <span>上传视频</span>
+            </button>
+            <button className="bubble-capsule-island image" onClick={startAudioUpload}>
+              <Volume2 size={15} />
+              <span>上传音频</span>
+            </button>
             <button className="bubble-capsule-island ai-image" onClick={() => createNode('ai_image')}>
               <Sparkles size={15} />
               <span>AI 生图</span>
+            </button>
+            <button className="bubble-capsule-island ai-image" onClick={() => createNode('ai_video')}>
+              <Film size={15} />
+              <span>AI 生视频</span>
             </button>
           </>
         )}
 
         {contextMenu.type === 'node' && (
           <>
-            {!isGroup && contextMenu.nodeType !== 'image' && contextMenu.nodeType !== 'ai_image' && (
+            {!isGroup &&
+              contextMenu.nodeType !== 'image' &&
+              contextMenu.nodeType !== 'video' &&
+              contextMenu.nodeType !== 'audio' &&
+              contextMenu.nodeType !== 'ai_image' &&
+              contextMenu.nodeType !== 'ai_video' && (
               <button
                 className="bubble-capsule-island open"
                 onClick={() => {
@@ -513,7 +672,11 @@ export default function ContextMenu() {
               </button>
             )}
 
-            {(contextMenu.nodeType === 'image' || contextMenu.nodeType === 'ai_image') && (
+            {(contextMenu.nodeType === 'image' ||
+              contextMenu.nodeType === 'video' ||
+              contextMenu.nodeType === 'audio' ||
+              contextMenu.nodeType === 'ai_image' ||
+              contextMenu.nodeType === 'ai_video') && (
               <>
                 <button className="bubble-capsule-island rename" onClick={handleRenameImage}>
                   <Pencil size={15} />
@@ -530,7 +693,7 @@ export default function ContextMenu() {
                     const rawUrl: string = parsedData.url || ''
                     const rawB64: string = parsedData.base64 || ''
                     if (!rawUrl && !rawB64) {
-                      alert('暂无图片内容')
+                      alert('暂无媒体内容')
                       return
                     }
                     const rawTitle = String(parsedData.title || node.data?.title || 'download').trim() || 'download'

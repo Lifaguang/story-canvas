@@ -759,7 +759,7 @@ func TestExecuteWorkflowFailFastOnNodeErrorsAndNoImage(t *testing.T) {
 
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel2()
-	if _, _, err := ExecuteWorkflow(ctx2, srv2.URL, map[string]any{}, "489", "t-noimg"); err == nil || !strings.Contains(err.Error(), "未产生任何图像输出") {
+	if _, _, err := ExecuteWorkflow(ctx2, srv2.URL, map[string]any{}, "489", "t-noimg"); err == nil || !strings.Contains(err.Error(), "未产生任何媒体输出") {
 		t.Fatalf("expected immediate no-image failure, got %v", err)
 	}
 }
@@ -1048,5 +1048,144 @@ func TestMultiSlotOrderedAndAutoPruneWithoutZeroDetach(t *testing.T) {
 		t.Fatalf("expected 470 to remain when 0 images passed to non-universal workflow")
 	}
 }
+
+func TestVideoWorkflowDetectionAndGuideChainOrder(t *testing.T) {
+	wfJSON := `{
+		"164": {"class_type": "LoadImage", "inputs": {"image": "f0.png"}},
+		"157": {"class_type": "LoadImage", "inputs": {"image": "f1.png"}},
+		"159": {"class_type": "LoadImage", "inputs": {"image": "f2.png"}},
+		"167": {"class_type": "LoadImage", "inputs": {"image": "f3.png"}},
+		"170": {"class_type": "LoadVideo", "inputs": {"file": "orig.mp4"}},
+		"171": {"class_type": "LoadAudio", "inputs": {"audio": "orig.mp3"}},
+		"165": {
+			"class_type": "MiniMaxH3ReferenceToVideo",
+			"inputs": {
+				"prompt": "camera orbit",
+				"image": ["164", 0],
+				"video": ["170", 0],
+				"audio": ["171", 0]
+			}
+		},
+		"168": {
+			"class_type": "MiniMaxH3AddGuide",
+			"inputs": {
+				"previous_guide": ["165", 0],
+				"image": ["157", 0],
+				"frame_idx": 30
+			}
+		},
+		"169": {
+			"class_type": "MiniMaxH3AddGuide",
+			"inputs": {
+				"previous_guide": ["168", 0],
+				"image": ["159", 0],
+				"frame_idx": 60
+			}
+		},
+		"166": {
+			"class_type": "MiniMaxH3AddGuide",
+			"inputs": {
+				"previous_guide": ["169", 0],
+				"image": ["167", 0],
+				"frame_idx": 90
+			}
+		},
+		"160": {
+			"class_type": "SaveVideo",
+			"inputs": {
+				"video": ["166", 0],
+				"filename_prefix": "minimax"
+			}
+		}
+	}`
+
+	summary, err := ParseAndAnalyzeWorkflow(wfJSON)
+	if err != nil {
+		t.Fatalf("ParseAndAnalyzeWorkflow failed: %v", err)
+	}
+	if summary.SuggestedCategory != "video" {
+		t.Fatalf("expected suggested_category 'video', got %q", summary.SuggestedCategory)
+	}
+	if summary.SuggestedMapping.OutputNodeID != "160" {
+		t.Fatalf("expected output_node_id '160', got %q", summary.SuggestedMapping.OutputNodeID)
+	}
+	imgs := summary.SuggestedMapping.Images
+	if len(imgs) != 4 || imgs[0].NodeID != "164" || imgs[1].NodeID != "157" || imgs[2].NodeID != "159" || imgs[3].NodeID != "167" {
+		t.Fatalf("expected guide-chain topological order [164,157,159,167], got %+v", imgs)
+	}
+
+	out, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
+		Category:       "video",
+		Prompt:         "sunset shot",
+		UploadedImages: []string{"u0.png", "u1.png"},
+		UploadedVideos: []string{"ref.mp4"},
+		UploadedAudio:  []string{"bgm.wav"},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt failed: %v", err)
+	}
+	if out["164"].(map[string]any)["inputs"].(map[string]any)["image"] != "u0.png" {
+		t.Fatalf("expected 164 image u0.png")
+	}
+	if out["157"].(map[string]any)["inputs"].(map[string]any)["image"] != "u1.png" {
+		t.Fatalf("expected 157 image u1.png")
+	}
+	if _, exists := out["159"]; exists {
+		t.Fatalf("expected unused LoadImage 159 to be detached")
+	}
+	if _, exists := out["167"]; exists {
+		t.Fatalf("expected unused LoadImage 167 to be detached")
+	}
+	if _, exists := out["169"]; exists {
+		t.Fatalf("expected bypassed AddGuide 169 to be removed")
+	}
+	if _, exists := out["166"]; exists {
+		t.Fatalf("expected bypassed AddGuide 166 to be removed")
+	}
+	// SaveVideo 160 should now link directly to 168 (the last active AddGuide)
+	saveVideoLink, ok := out["160"].(map[string]any)["inputs"].(map[string]any)["video"].([]any)
+	if !ok || len(saveVideoLink) == 0 || saveVideoLink[0] != "168" {
+		t.Fatalf("expected SaveVideo 160 to rewire to 168, got %#v", out["160"])
+	}
+	if out["170"].(map[string]any)["inputs"].(map[string]any)["file"] != "ref.mp4" {
+		t.Fatalf("expected LoadVideo 170 file to be ref.mp4, got %#v", out["170"])
+	}
+	if out["171"].(map[string]any)["inputs"].(map[string]any)["audio"] != "bgm.wav" {
+		t.Fatalf("expected LoadAudio 171 audio to be bgm.wav, got %#v", out["171"])
+	}
+}
+
+func TestCheckHistoryOutputVideosAndGifs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/history/p-vid" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"p-vid": {
+					"status": {"completed": true},
+					"outputs": {
+						"160": {
+							"videos": [{"filename": "clip.mp4", "subfolder": "video", "type": "output"}]
+						}
+					}
+				}
+			}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	ref, completed, err := checkHistoryOutput(context.Background(), srv.Client(), srv.URL, "p-vid", "160")
+	if err != nil {
+		t.Fatalf("checkHistoryOutput failed: %v", err)
+	}
+	if !completed || ref == nil {
+		t.Fatalf("expected completed with video output, got completed=%v ref=%+v", completed, ref)
+	}
+	if ref.Filename != "clip.mp4" || ref.Subfolder != "video" {
+		t.Fatalf("unexpected video ref: %+v", ref)
+	}
+}
+
 
 

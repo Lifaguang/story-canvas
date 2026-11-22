@@ -30,6 +30,7 @@ const CATEGORY_LABELS: Record<string, { label: string; color: string; bg: string
   t2i: { label: '文生图 (T2I)', color: 'var(--success-text)', bg: 'var(--success-bg)' },
   edit: { label: '参考生图', color: 'var(--accent)', bg: 'var(--accent-soft)' },
   multi: { label: '参考生图 (多槽)', color: 'var(--doc-role-color)', bg: 'var(--doc-role-bg)' },
+  video: { label: '视频生成', color: 'var(--accent)', bg: 'var(--accent-soft)' },
 }
 
 function encodeFieldRef(ref?: ComfyFieldRef | null): string {
@@ -61,7 +62,7 @@ export default function ComfySettingsSection() {
   const [editingWf, setEditingWf] = useState<{
     id?: string
     name: string
-    category: 'universal' | 't2i' | 'edit' | 'multi'
+    category: 'universal' | 't2i' | 'edit' | 'multi' | 'video'
     is_default: boolean
     workflow_json: string
     mapping: ComfyWorkflowMapping
@@ -734,6 +735,7 @@ export default function ComfySettingsSection() {
               <option value="t2i">文生图 (无参考图时自动匹配)</option>
               <option value="edit">参考生图 (接入 ≥1 张参考图时匹配，单槽支持自动扩容)</option>
               <option value="multi">参考生图 · 固定多槽 (兼容多 LoadImage 模板)</option>
+              <option value="video">视频生成 (AI 生视频工作流)</option>
               {editingWf.category === 'universal' && (
                 <option value="universal">全能通用 (旧版配置 · 建议按是否有 LoadImage 分开)</option>
               )}

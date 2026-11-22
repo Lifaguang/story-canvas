@@ -321,7 +321,7 @@ export interface ComfyWorkflowMapping {
 export interface ComfyWorkflowData {
   id: string
   name: string
-  category: 'universal' | 't2i' | 'edit' | 'multi' | string
+  category: 'universal' | 't2i' | 'edit' | 'multi' | 'video' | string
   description?: string
   workflow_json: string
   mapping: ComfyWorkflowMapping
@@ -389,7 +389,7 @@ export const comfyApi = {
       ok: boolean
       nodes: ComfyNodeInfo[]
       suggested_mapping: ComfyWorkflowMapping
-      suggested_category: 'universal' | 't2i' | 'edit' | 'multi'
+      suggested_category: 'universal' | 't2i' | 'edit' | 'multi' | 'video'
     }>('/comfy/parse-workflow', {
       method: 'POST',
       body: { workflow_json: workflowJson },
@@ -436,12 +436,16 @@ export const comfyApi = {
     seed?: number
     image_urls?: string[]
     image_base64?: string
+    video_urls?: string[]
+    audio_urls?: string[]
+    media_mode?: 'image' | 'video'
     param_overrides?: Record<string, Record<string, any>>
     ignored_nodes?: string[]
   }) =>
     req<{
       success: boolean
       url: string
+      media_type?: 'image' | 'video'
       asset_id: string
       width: number
       height: number

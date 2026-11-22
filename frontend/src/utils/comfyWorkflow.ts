@@ -33,6 +33,7 @@ export function resolveActiveWorkflow(
   workflows: ComfyWorkflowData[],
   workflowId: string,
   refImageCount: number,
+  mediaMode: 'image' | 'video' = 'image',
 ): ComfyWorkflowData | undefined {
   if (!workflows || workflows.length === 0) return undefined
 
@@ -43,18 +44,22 @@ export function resolveActiveWorkflow(
   }
 
   const preferredCategories =
-    refImageCount >= 2
+    mediaMode === 'video'
+      ? ['video', 'universal', 'multi', 'edit', 't2i']
+      : refImageCount >= 2
       ? ['multi', 'edit', 'universal', 't2i']
       : refImageCount === 1
       ? ['edit', 'multi', 'universal', 't2i']
       : ['t2i', 'universal']
 
-  // 1. 用户自定义默认模板（有参考图时优先匹配任意参考图模板 edit/multi）
+  // 1. 用户自定义默认模板
   const userExactDef = workflows.find(
     (w) =>
       !isBuiltinPresetId(w.id) &&
       w.is_default &&
-      (refImageCount === 0
+      (mediaMode === 'video'
+        ? w.category === 'video'
+        : refImageCount === 0
         ? w.category === 't2i'
         : w.category === preferredCategories[0] || w.category === preferredCategories[1]),
   )
@@ -113,8 +118,9 @@ export function extractWorkflowCapabilities(
   workflows: ComfyWorkflowData[],
   workflowId: string,
   refImageCount: number,
+  mediaMode: 'image' | 'video' = 'image',
 ): ActiveWorkflowCapabilities {
-  const wf = resolveActiveWorkflow(workflows, workflowId, refImageCount)
+  const wf = resolveActiveWorkflow(workflows, workflowId, refImageCount, mediaMode)
   if (!wf) {
     return {
       hasPixelSize: true,

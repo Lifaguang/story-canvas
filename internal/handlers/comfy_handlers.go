@@ -95,7 +95,7 @@ func isBuiltinPresetID(id string) bool {
 	return strings.HasPrefix(id, "preset-")
 }
 
-func selectComfyWorkflowForTask(requestedID string, refImageCount int) (*models.ComfyWorkflow, error) {
+func selectComfyWorkflowForTask(requestedID string, refImageCount int, mediaMode string) (*models.ComfyWorkflow, error) {
 	requestedID = strings.TrimSpace(requestedID)
 	if requestedID != "" && requestedID != "auto" {
 		if wf, err := getComfyWorkflowByID(requestedID); err == nil {
@@ -109,7 +109,9 @@ func selectComfyWorkflowForTask(requestedID string, refImageCount int) (*models.
 	}
 
 	preferredCategories := []string{"t2i", "universal"}
-	if refImageCount == 1 {
+	if strings.EqualFold(strings.TrimSpace(mediaMode), "video") {
+		preferredCategories = []string{"video", "universal", "multi", "edit", "t2i"}
+	} else if refImageCount == 1 {
 		preferredCategories = []string{"edit", "multi", "universal", "t2i"}
 	} else if refImageCount >= 2 {
 		preferredCategories = []string{"multi", "edit", "universal", "t2i"}
@@ -607,6 +609,9 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		CFG            float64                   `json:"cfg"`
 		Seed           int64                     `json:"seed"`
 		ImageURLs      []string                  `json:"image_urls"`
+		VideoURLs      []string                  `json:"video_urls"`
+		AudioURLs      []string                  `json:"audio_urls"`
+		MediaMode      string                    `json:"media_mode"`
 		ImageBase64    string                    `json:"image_base64"`
 		ParamOverrides map[string]map[string]any `json:"param_overrides"`
 		IgnoredNodes   []string                  `json:"ignored_nodes"`
@@ -617,7 +622,7 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	}
 
 	if strings.TrimSpace(req.Prompt) == "" {
-		jsonErr(w, "生图提示词 (prompt) 不能为空", 400)
+		jsonErr(w, "提示词 (prompt) 不能为空", 400)
 		return
 	}
 
@@ -632,14 +637,14 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		rawRefs = append(rawRefs, strings.TrimSpace(req.ImageBase64))
 	}
 
-	wf, err := selectComfyWorkflowForTask(req.WorkflowID, len(rawRefs))
+	wf, err := selectComfyWorkflowForTask(req.WorkflowID, len(rawRefs), req.MediaMode)
 	if err != nil {
 		jsonErr(w, err.Error(), 400)
 		return
 	}
 
 	baseURL := getComfyBaseURL()
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Minute)
 	defer cancel()
 
 	// 解析并上传参考图到 ComfyUI /upload/image
@@ -662,6 +667,46 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		uploadedNames = append(uploadedNames, uploadedName)
 	}
 
+	// 解析并上传参考视频到 ComfyUI
+	uploadedVideos := make([]string, 0, len(req.VideoURLs))
+	for idx, vStr := range req.VideoURLs {
+		vStr = strings.TrimSpace(vStr)
+		if vStr == "" {
+			continue
+		}
+		vBytes, filenameHint, err := h.resolveReferenceImageBytes(projectID, vStr)
+		if err != nil {
+			jsonErr(w, fmt.Sprintf("读取第 %d 段参考视频失败: %v", idx+1, err), 400)
+			return
+		}
+		uploadedName, err := comfy.UploadImage(baseURL, filenameHint, vBytes)
+		if err != nil {
+			jsonErr(w, fmt.Sprintf("上传参考视频到 ComfyUI (%s) 失败: %v", baseURL, err), 502)
+			return
+		}
+		uploadedVideos = append(uploadedVideos, uploadedName)
+	}
+
+	// 解析并上传参考音频到 ComfyUI
+	uploadedAudios := make([]string, 0, len(req.AudioURLs))
+	for idx, aStr := range req.AudioURLs {
+		aStr = strings.TrimSpace(aStr)
+		if aStr == "" {
+			continue
+		}
+		aBytes, filenameHint, err := h.resolveReferenceImageBytes(projectID, aStr)
+		if err != nil {
+			jsonErr(w, fmt.Sprintf("读取第 %d 段参考音频失败: %v", idx+1, err), 400)
+			return
+		}
+		uploadedName, err := comfy.UploadImage(baseURL, filenameHint, aBytes)
+		if err != nil {
+			jsonErr(w, fmt.Sprintf("上传参考音频到 ComfyUI (%s) 失败: %v", baseURL, err), 502)
+			return
+		}
+		uploadedAudios = append(uploadedAudios, uploadedName)
+	}
+
 	width, height := resolveTargetDimensions(req.AspectRatio, req.Size, req.Width, req.Height, firstRefBytes)
 	seedParam := req.Seed
 	if seedParam == 0 {
@@ -680,6 +725,8 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		Steps:          req.Steps,
 		CFG:            req.CFG,
 		UploadedImages: uploadedNames,
+		UploadedVideos: uploadedVideos,
+		UploadedAudio:  uploadedAudios,
 		ParamOverrides: req.ParamOverrides,
 		IgnoredNodes:   req.IgnoredNodes,
 	})
@@ -704,7 +751,7 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	}
 	asset, err := h.storageMgr.SaveUploadedFile(projectID, outFilename, bytes.NewReader(imgBytes))
 	if err != nil {
-		jsonErr(w, "保存 ComfyUI 生成图片到项目资产库失败: "+err.Error(), 500)
+		jsonErr(w, "保存 ComfyUI 生成媒体到项目资产库失败: "+err.Error(), 500)
 		return
 	}
 
@@ -716,11 +763,16 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	if outH == 0 {
 		outH = height
 	}
+	mediaType := "image"
+	if storage.IsVideoExtension(outFilename) {
+		mediaType = "video"
+	}
 
 	jsonOK(w, map[string]any{
 		"success":       true,
 		"url":           asset.URL,
 		"asset_id":      asset.ID,
+		"media_type":    mediaType,
 		"width":         outW,
 		"height":        outH,
 		"seed_used":     seedUsed,

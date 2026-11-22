@@ -59,7 +59,7 @@ export default function NodeModal() {
 
   useEffect(() => {
     if (isOpen && !isInitialized.current) {
-      const targetWidth = modalNode.type === 'ai_image' ? 1740 : 900
+      const targetWidth = modalNode.type === 'ai_image' || modalNode.type === 'ai_video' ? 1740 : 900
       const defaultWidth = Math.min(targetWidth, window.innerWidth - 48)
       const defaultHeight = window.innerHeight * 0.82
       const initialBounds = {
@@ -498,7 +498,9 @@ export default function NodeModal() {
         <div className="modal-content-wrapper" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', pointerEvents: isResizingState ? 'none' : 'auto', userSelect: isResizingState ? 'none' : 'auto' }}>
           {modalNode.type === 'doc' && modalNode.nodeId && <DocEditor nodeId={modalNode.nodeId} />}
           {modalNode.type === 'chat' && modalNode.nodeId && <ChatPanel nodeId={modalNode.nodeId} />}
-          {modalNode.type === 'ai_image' && modalNode.nodeId && <AiImageEditor nodeId={modalNode.nodeId} />}
+          {(modalNode.type === 'ai_image' || modalNode.type === 'ai_video') && modalNode.nodeId && (
+            <AiImageEditor nodeId={modalNode.nodeId} mediaMode={modalNode.type === 'ai_video' ? 'video' : 'image'} />
+          )}
         </div>
       </div>
 
@@ -540,10 +542,10 @@ export default function NodeModal() {
               <span>复制</span>
             </button>
             <button
-              className={`bubble-capsule-island paste ${modalNode.type !== 'doc' && modalNode.type !== 'ai_image' ? 'disabled' : ''}`}
-              onClick={modalNode.type === 'doc' || modalNode.type === 'ai_image' ? handleCustomPaste : undefined}
-              disabled={modalNode.type !== 'doc' && modalNode.type !== 'ai_image'}
-              title={modalNode.type === 'doc' || modalNode.type === 'ai_image' ? '粘贴' : '当前节点类型不可粘贴'}
+              className={`bubble-capsule-island paste ${modalNode.type !== 'doc' && modalNode.type !== 'ai_image' && modalNode.type !== 'ai_video' ? 'disabled' : ''}`}
+              onClick={modalNode.type === 'doc' || modalNode.type === 'ai_image' || modalNode.type === 'ai_video' ? handleCustomPaste : undefined}
+              disabled={modalNode.type !== 'doc' && modalNode.type !== 'ai_image' && modalNode.type !== 'ai_video'}
+              title={modalNode.type === 'doc' || modalNode.type === 'ai_image' || modalNode.type === 'ai_video' ? '粘贴' : '当前节点类型不可粘贴'}
             >
               <ClipboardPaste size={15} />
               <span>粘贴</span>

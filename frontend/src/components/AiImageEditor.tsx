@@ -27,9 +27,10 @@ import ComfyNodeInspector from './ComfyNodeInspector'
 
 interface AiImageEditorProps {
   nodeId: string
+  mediaMode?: 'image' | 'video'
 }
 
-export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
+export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiImageEditorProps) {
   const { isWindowMode, closePanel, aiGenTasks, clearAiGenTask } = useStore()
   const { getNode, getEdges, setNodes } = useReactFlow()
   // 订阅画布节点和连线变更，确保上游连线或后台出图完成后编辑器立即刷新
@@ -109,14 +110,19 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
     }
   }, [nodeId])
 
-  // 收集上游参考图与文本节点
+  const mediaMode: 'image' | 'video' =
+    propMediaMode || (liveNode?.type === 'ai_video' || parsedData.media_mode === 'video' ? 'video' : 'image')
+
+  // 收集上游参考图、视频、音频与文本节点
   const upstreamCtx = collectUpstreamContext(nodeId, () => allEdges, (id) => allNodes.find((n) => n.id === id) || getNode(id))
   const refImages = upstreamCtx.refImages
+  const refVideos = upstreamCtx.refVideos
+  const refAudio = upstreamCtx.refAudio
   const activeRefImages = refImages.filter((r) => !excludedRefIds.has(r.nodeId))
   const textUpstreamNodeId = upstreamCtx.textUpstreamNodeId
   const textUpstreamTitle = upstreamCtx.textUpstreamTitle
 
-  const workflowCaps = extractWorkflowCapabilities(workflows, workflowId, activeRefImages.length)
+  const workflowCaps = extractWorkflowCapabilities(workflows, workflowId, activeRefImages.length, mediaMode)
   const slotCount = workflowCaps.workflow?.mapping?.images?.length ?? 0
   const pinnedRefs = workflowCaps.workflow?.mapping?.exposed_params || []
   const lastSeed = typeof parsedData.seed_used === 'number' && parsedData.seed_used > 0 ? parsedData.seed_used : null
@@ -358,6 +364,7 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
       nodeId,
       prompt: prompt.trim(),
       workflowId,
+      mediaMode,
       workflows,
       excludedRefIds,
       paramOverrides,
@@ -381,8 +388,16 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
 
   const { fullUrl } = resolveNodeImageUrls(parsedData.url || '', parsedData.base64 || '')
   const hasImage = Boolean(fullUrl)
+  const isVideoOutput =
+    parsedData.media_type === 'video' ||
+    /\.(mp4|webm|mov|mkv)(\?|$)/i.test(parsedData.url || '')
   const displayError = localError || taskError
-  const autoModeHint = activeRefImages.length > 0 ? '参考生图默认' : '文生图默认'
+  const autoModeHint =
+    mediaMode === 'video'
+      ? '生视频默认'
+      : activeRefImages.length > 0
+      ? '参考生图默认'
+      : '文生图默认'
 
   const renderPinnedParams = () => {
     if (!pinnedRefs.length || !inspectedNodes.length) return null
@@ -592,13 +607,26 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
           <div
             className="ai-editor-window-preview"
             onClick={() => {
-              if (hasImage) {
+              if (hasImage && !isVideoOutput) {
                 window.dispatchEvent(new CustomEvent('open-image-preview', { detail: { src: fullUrl, title } }))
               }
             }}
-            title={hasImage ? '点击全屏查看大图' : undefined}
+            title={hasImage && !isVideoOutput ? '点击全屏查看大图' : undefined}
           >
-            {hasImage && <img src={fullUrl} alt={title} draggable={false} />}
+            {hasImage && (
+              isVideoOutput ? (
+                <video
+                  src={fullUrl}
+                  controls
+                  muted
+                  loop
+                  playsInline
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                />
+              ) : (
+                <img src={fullUrl} alt={title} draggable={false} />
+              )
+            )}
             {hasImage && !generating && (
               <button
                 type="button"
@@ -736,6 +764,31 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
               maxRefSlots={slotCount === 1 ? undefined : slotCount || undefined}
             />
 
+            {(refVideos.length > 0 || refAudio.length > 0) && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '-2px' }}>
+                {refVideos.map((v, i) => (
+                  <span
+                    key={v.nodeId}
+                    className="node-card-tag"
+                    title={v.src}
+                    style={{ fontSize: '11px', padding: '2px 8px' }}
+                  >
+                    🎬 参考视频 {i + 1}: {v.title}
+                  </span>
+                ))}
+                {refAudio.map((a, i) => (
+                  <span
+                    key={a.nodeId}
+                    className="node-card-tag"
+                    title={a.src}
+                    style={{ fontSize: '11px', padding: '2px 8px' }}
+                  >
+                    🎵 参考音频 {i + 1}: {a.title}
+                  </span>
+                ))}
+              </div>
+            )}
+
             {/* 槽位不匹配告警 */}
             {workflowCaps.workflow && activeRefImages.length > 0 && slotCount === 0 && (
               <div className="ai-editor-banner warning">
@@ -799,7 +852,7 @@ export default function AiImageEditor({ nodeId }: AiImageEditorProps) {
                   <option value="auto">⚡ 自动匹配 ({autoModeHint})</option>
                   {workflows.map((wf) => (
                     <option key={wf.id} value={wf.id}>
-                      [{wf.category === 'universal' ? '全能' : wf.category === 'multi' || wf.category === 'edit' ? '参考生图' : '文生图'}] {wf.name}
+                      [{wf.category === 'video' ? '视频' : wf.category === 'universal' ? '全能' : wf.category === 'multi' || wf.category === 'edit' ? '参考生图' : '文生图'}] {wf.name}
                       {wf.is_default ? ' ★' : ''}
                     </option>
                   ))}

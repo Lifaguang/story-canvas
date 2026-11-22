@@ -11,14 +11,14 @@
 
 | 模块 | 架构与特性 | 说明与收益 |
 | :--- | :--- | :--- |
-| **ComfyUI 原生工作流接入** | **零额外 Python 进程 + 复用 ComfyUI 极致显存优化 (`internal/comfy`)** | 彻底移除独立 Diffusers 常驻脚本，直接对接本地或局域网 ComfyUI (`http://127.0.0.1:8188`)；天然享受 ComfyUI 的 **Smart Memory Management / Tiled VAE / FP8 / GGUF**，生成 **2K 高清大图**再无爆显存顾虑 |
-| **全量节点检查与通用匹配** | **`universal` 全能通吃工作流 + `/object_info` 实时参数透视 + `SC_*` 约定** | 针对工作流自由度与结构差异：<br>1. **单工作流通吃 0/1/多图 (`universal`)**：适配 `QwenImage21PromptEnhancer` 等多模态工作流，执行时自动断开空闲 `LoadImage` 槽位，一套模板无缝兼容无图、单图与多图；<br>2. **完整 ComfyUI 节点检查器**：自动拉取 ComfyUI `/object_info` 实时下拉选项、边界与连线拓扑，支持在设置及画布卡片内直接查看并自由覆写任意节点参数 (`param_overrides`)、📌 固定字段至卡片表面；<br>3. **拓扑穿透 & `SC_*` 标题约定**：自动逆向追踪采样器至源头文本/参考图槽位，并兼容可视化绑定与 `SC_PROMPT`/`SC_IMAGE_1` 标题 |
-| **多模态生图与实时步进** | **自动上传参考图 (`/upload/image`) + WebSocket 实时采样步数 + 锁种微调** | 根据画布上游连线参考图数量优先匹配 **精确分类或 `全能通用 (universal)`** 模板；支持节点内实时显示 `ComfyUI 采样中 X / Y 步...`、随机抽卡与一键锁定种子 (`Seed Lock`) |
+| **ComfyUI 原生工作流接入** | **零额外 Python 进程 + 复用 ComfyUI 极致显存优化 (`internal/comfy`)** | 彻底移除独立 Diffusers 常驻脚本，直接对接本地或局域网 ComfyUI (`http://127.0.0.1:8188`)；天然享受 ComfyUI 的 **Smart Memory Management / Tiled VAE / FP8 / GGUF**，生成 **2K 高清大图**与 **AI 视频**再无爆显存顾虑 |
+| **全量节点检查与通用匹配** | **`universal` / `video` 自动分类 + `/object_info` 实时参数透视 + `SC_*` 约定** | 针对工作流自由度与结构差异：<br>1. **单工作流通吃 0/1/多图 (`universal`) & 视频拓扑排序**：适配 `QwenImage21PromptEnhancer` 与 `MiniMaxH3ReferenceToVideo -> AddGuide` 链式关键帧工作流，自动按拓扑序排列多图并旁路空闲 `AddGuide` / `LoadImage` 槽位；<br>2. **完整 ComfyUI 节点检查器**：自动拉取 ComfyUI `/object_info` 实时下拉选项、边界与连线拓扑，支持在设置及画布卡片内直接查看并自由覆写任意节点参数 (`param_overrides`)、📌 固定字段至卡片表面；<br>3. **拓扑穿透 & `SC_*` 标题约定**：自动逆向追踪采样器至源头文本/参考图槽位，并兼容可视化绑定与 `SC_PROMPT`/`SC_IMAGE_1` 标题 |
+| **多模态生图与 AI 视频** | **图片 / 视频 / 音频多模态参考 + `SaveVideo` / `VHS_VideoCombine` 输出** | 画布新增 **本地视频 (`video`)**、**本地音频 (`audio`)** 与 **AI 生视频 (`ai_video`)** 节点；支持参考图、参考视频 (`LoadVideo`) 与参考音频 (`LoadAudio`) 串联传入工作流，原生流式播放 `.mp4/.webm/.mov` 资产；支持 WebSocket 实时采样进度与一键锁种 (`Seed Lock`) |
 | **生图提示词润色** | **AI 润色扩写 (`POST /api/ai/rewrite-image-prompt`)** | 支持一键调用默认 LLM 将简短小说片段扩写为高细节视觉描述，并在多图融合时自动规范 `<image1>` / `<image2>` 指代标签 |
 | **划选快速配图** | **选区气泡比例控制 (`AiImageGenMenuButton`) + 同步上游引用** | 划选正文直接选择 `1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3` 触发出图；`autoGen` 同步采集上游连线参考图，彻底消除首帧挂载竞态 |
 | **提示词框与连接点交互** | **三重滚轮事件隔离 + 近距感应精致锚点** | 提示词框内滚轮仅垂直滚动文字；节点左右连接点默认完全隐形（含选中态），仅在鼠标靠近或拖线时浮现，且与节点边缘 0 缝隙贴合 |
 | **多图剪贴板导入** | **系统剪贴板文本/图片兼容提取 (`clipboard.ts`)** | Wails 原生 Runtime + 标准 Web API 双通道安全剪贴板读写 |
-| **双轨缩略图 LOD** | **512px PNG/JPEG 缩略图缓存 (`storage/thumbnail.go`)** | 含透明通道输出 PNG、不透明图像输出高质量 JPEG；远景平移加载缩略图，选中放大 ≥1.5x 平滑切换高清原图 |
+| **双轨缩略图与流媒体** | **512px 缩略图 LOD + 视频/音频 HTTP Range 原始流直出** | 图像远景加载 512px 缩略图、放大 ≥1.5x 切高清原图；视频与音频文件直接落盘至 `assets/` 并通过 `http.ServeFile` 原生流式播放，SQLite 仅存轻量 URL，不膨胀数据库 |
 | **媒体资产闭环** | **全量独立资产落盘 + 安全 GC + 删项目物理清理** | 无论是本地上传图片还是 ComfyUI 生成结果，均由 Go 后端直接按 SHA-256 哈希去重落盘并同步生成 512px 缩略图；删节点保留资产以支撑 `Ctrl+Z` 撤销，支持 `POST /api/assets/gc` 回收孤儿文件；删项目彻底清理 `.db*` 与 `assets/` |
 | **跨项目导入导出** | **内嵌资产包导出 + `merge` / `replace` / `append` 三模式导入** | 导出自动打包引用图片资产，导入自动落盘并重写节点内 `url`/`asset_id` 至目标项目，同时兼容扁平（v2）与旧版嵌套格式 |
 | **AI 检索与上下文** | **二维拓扑排序 + 快速探针 + 全文/对话检索** | 修复同深度 Y 轴排序；动态模式大小写不敏感匹配且收敛间接图片注入；本地 Provider 增加 250ms TCP 探针与 30s 冷却避免阻塞；全局搜索同时覆盖节点标题、文档正文与 AI 对话历史（按 UTF-8 rune 安全截取） |
@@ -81,8 +81,8 @@ story-canvas/
             ├── SettingsPanel.tsx / ComfySettingsSection.tsx / ComfyNodeInspector.tsx # 设置与完整节点检查器
             ├── AiImageGenMenuButton.tsx / ExtractModal.tsx / PromptModal.tsx / ProjectList.tsx / LoginPage.tsx
             └── nodes/
-                ├── DocumentNode.tsx / ChatNode.tsx / ImageNode.tsx / GroupNode.tsx / ActionNode.tsx
-                ├── AiImageNode.tsx   # AI 配图工作台主节点 (工作流选择、固定参数、完整节点检查器、锁种)
+                ├── DocumentNode.tsx / ChatNode.tsx / ImageNode.tsx / VideoNode.tsx / AudioNode.tsx / GroupNode.tsx / ActionNode.tsx
+                ├── AiImageNode.tsx   # AI 生图 / AI 生视频共享卡片 (工作流选择、固定参数、完整节点检查器、锁种)
                 └── ai-image/         # AiImageNode 模块化子组件与同步上下文解析
                     ├── upstream.ts
                     ├── RefImagesBar.tsx

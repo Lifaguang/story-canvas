@@ -67,21 +67,31 @@ func (s *StorageManager) SaveUploadedFile(projectID string, filename string, r i
 		return nil, fmt.Errorf("写入资产文件失败: %w", err)
 	}
 
-	// 探测图片真实宽高（若为 .exr 则同步生成 sRGB PNG 预览并探测其真实尺寸）
+	// 探测图片真实宽高（视频/音频跳过 image.DecodeConfig）
 	var imgWidth, imgHeight int
-	if IsEXRExtension(targetPath) {
+	if IsVideoExtension(targetPath) || IsAudioExtension(targetPath) {
+		// 视频/音频文件保持原始流式落盘，不进行图像解码
+	} else if IsEXRExtension(targetPath) {
 		imgWidth, imgHeight = GetEXRDimensions(targetPath)
 	} else if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
 		imgWidth = cfg.Width
 		imgHeight = cfg.Height
 	}
 
-	// 同步生成 512px 轻量级缩略图（耗时仅数毫秒），保证前端请求时缩略图已落盘就绪，杜绝高并发竞态
-	_, _ = GenerateThumbnail(targetPath, DefaultThumbnailMaxDim)
+	// 同步生成 512px 轻量级缩略图（仅图像）
+	if !IsVideoExtension(targetPath) && !IsAudioExtension(targetPath) {
+		_, _ = GenerateThumbnail(targetPath, DefaultThumbnailMaxDim)
+	}
 
 	mimeType := mime.TypeByExtension(ext)
 	if mimeType == "" {
-		mimeType = http.DetectContentType(data)
+		if IsVideoExtension(targetPath) {
+			mimeType = "video/mp4"
+		} else if IsAudioExtension(targetPath) {
+			mimeType = "audio/mpeg"
+		} else {
+			mimeType = http.DetectContentType(data)
+		}
 	}
 
 	return &models.Asset{
@@ -94,6 +104,26 @@ func (s *StorageManager) SaveUploadedFile(projectID string, filename string, r i
 		Height:    imgHeight,
 		URL:       fmt.Sprintf("/api/projects/%s/assets/%s", projectID, savedName),
 	}, nil
+}
+
+// IsVideoExtension 判断文件是否为常见视频格式
+func IsVideoExtension(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsAudioExtension 判断文件是否为常见音频格式
+func IsAudioExtension(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".opus":
+		return true
+	default:
+		return false
+	}
 }
 
 // SaveBase64Media 将旧格式或剪贴板直传的 Base64 转存为文件并返回资产
