@@ -610,6 +610,11 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		Seed           int64                     `json:"seed"`
 		ImageURLs      []string                  `json:"image_urls"`
 		VideoURLs      []string                  `json:"video_urls"`
+		VideoSpecs     []struct {
+			URL          string `json:"url"`
+			IncludeVideo *bool  `json:"include_video"`
+			IncludeAudio *bool  `json:"include_audio"`
+		} `json:"video_specs"`
 		AudioURLs      []string                  `json:"audio_urls"`
 		MediaMode      string                    `json:"media_mode"`
 		ImageBase64    string                    `json:"image_base64"`
@@ -667,14 +672,45 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		uploadedNames = append(uploadedNames, uploadedName)
 	}
 
-	// 解析并上传参考视频到 ComfyUI
-	uploadedVideos := make([]string, 0, len(req.VideoURLs))
-	for idx, vStr := range req.VideoURLs {
-		vStr = strings.TrimSpace(vStr)
-		if vStr == "" {
-			continue
+	// 解析并上传参考视频到 ComfyUI（支持画面与原声独立开关）
+	type rawVideoItem struct {
+		url          string
+		includeVideo bool
+		includeAudio bool
+	}
+	rawVideos := make([]rawVideoItem, 0, len(req.VideoSpecs)+len(req.VideoURLs))
+	if len(req.VideoSpecs) > 0 {
+		for _, sp := range req.VideoSpecs {
+			u := strings.TrimSpace(sp.URL)
+			if u == "" {
+				continue
+			}
+			incV := true
+			if sp.IncludeVideo != nil {
+				incV = *sp.IncludeVideo
+			}
+			incA := true
+			if sp.IncludeAudio != nil {
+				incA = *sp.IncludeAudio
+			}
+			if !incV && !incA {
+				continue
+			}
+			rawVideos = append(rawVideos, rawVideoItem{url: u, includeVideo: incV, includeAudio: incA})
 		}
-		vBytes, filenameHint, err := h.resolveReferenceImageBytes(projectID, vStr)
+	} else {
+		for _, u := range req.VideoURLs {
+			u = strings.TrimSpace(u)
+			if u != "" {
+				rawVideos = append(rawVideos, rawVideoItem{url: u, includeVideo: true, includeAudio: true})
+			}
+		}
+	}
+
+	uploadedVideos := make([]string, 0, len(rawVideos))
+	uploadedVideoSpecs := make([]comfy.VideoInputSpec, 0, len(rawVideos))
+	for idx, item := range rawVideos {
+		vBytes, filenameHint, err := h.resolveReferenceImageBytes(projectID, item.url)
 		if err != nil {
 			jsonErr(w, fmt.Sprintf("读取第 %d 段参考视频失败: %v", idx+1, err), 400)
 			return
@@ -685,6 +721,11 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		uploadedVideos = append(uploadedVideos, uploadedName)
+		uploadedVideoSpecs = append(uploadedVideoSpecs, comfy.VideoInputSpec{
+			Filename:     uploadedName,
+			IncludeVideo: item.includeVideo,
+			IncludeAudio: item.includeAudio,
+		})
 	}
 
 	// 解析并上传参考音频到 ComfyUI
@@ -714,21 +755,22 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	}
 
 	promptMap, seedUsed, err := comfy.BuildExecutablePrompt(wf.WorkflowJSON, wf.Mapping, comfy.ExecParams{
-		Category:       wf.Category,
-		Prompt:         req.Prompt,
-		NegativePrompt: req.NegativePrompt,
-		Width:          width,
-		Height:         height,
-		AspectRatio:    req.AspectRatio,
-		SizeTier:       req.Size,
-		Seed:           seedParam,
-		Steps:          req.Steps,
-		CFG:            req.CFG,
-		UploadedImages: uploadedNames,
-		UploadedVideos: uploadedVideos,
-		UploadedAudio:  uploadedAudios,
-		ParamOverrides: req.ParamOverrides,
-		IgnoredNodes:   req.IgnoredNodes,
+		Category:           wf.Category,
+		Prompt:             req.Prompt,
+		NegativePrompt:     req.NegativePrompt,
+		Width:              width,
+		Height:             height,
+		AspectRatio:        req.AspectRatio,
+		SizeTier:           req.Size,
+		Seed:               seedParam,
+		Steps:              req.Steps,
+		CFG:                req.CFG,
+		UploadedImages:     uploadedNames,
+		UploadedVideos:     uploadedVideos,
+		UploadedVideoSpecs: uploadedVideoSpecs,
+		UploadedAudio:      uploadedAudios,
+		ParamOverrides:     req.ParamOverrides,
+		IgnoredNodes:       req.IgnoredNodes,
 	})
 	if err != nil {
 		jsonErr(w, "构建 ComfyUI 执行参数失败: "+err.Error(), 400)

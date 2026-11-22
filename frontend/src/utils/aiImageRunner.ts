@@ -69,6 +69,11 @@ export function persistAiNodeData(
   return nextData
 }
 
+export interface VideoMediaToggle {
+  video?: boolean
+  audio?: boolean
+}
+
 export interface RunAiImageGenOptions {
   nodeId: string
   prompt: string
@@ -76,6 +81,7 @@ export interface RunAiImageGenOptions {
   mediaMode?: 'image' | 'video'
   workflows?: ComfyWorkflowData[]
   excludedRefIds?: Set<string>
+  videoMediaToggles?: Record<string, VideoMediaToggle>
   paramOverrides?: Record<string, Record<string, any>>
   ignoredNodes?: string[]
   seedLocked?: boolean
@@ -94,6 +100,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
     mediaMode = 'image',
     workflows: initialWorkflows,
     excludedRefIds = new Set<string>(),
+    videoMediaToggles = {},
     paramOverrides = {},
     ignoredNodes = [],
     seedLocked = false,
@@ -113,7 +120,18 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
   const liveCtx = collectUpstreamContext(nodeId, getEdges, getNode)
   const liveActiveRefs = liveCtx.refImages.filter((r) => !excludedRefIds.has(r.nodeId))
   const refSrcs = liveActiveRefs.map((r) => r.src)
-  const videoSrcs = liveCtx.refVideos.filter((r) => !excludedRefIds.has(r.nodeId)).map((r) => r.src)
+  const videoSpecs = liveCtx.refVideos
+    .filter((r) => !excludedRefIds.has(r.nodeId))
+    .map((r) => {
+      const t = videoMediaToggles[r.nodeId]
+      return {
+        url: r.src,
+        include_video: t?.video !== false,
+        include_audio: t?.audio !== false,
+      }
+    })
+    .filter((sp) => sp.include_video || sp.include_audio)
+  const videoSrcs = videoSpecs.map((sp) => sp.url)
   const audioSrcs = liveCtx.refAudio.filter((r) => !excludedRefIds.has(r.nodeId)).map((r) => r.src)
 
   let workflows = initialWorkflows || []
@@ -171,6 +189,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       seed: seedLocked && lastSeed ? lastSeed : -1,
       image_urls: refSrcs,
       video_urls: videoSrcs.length > 0 ? videoSrcs : undefined,
+      video_specs: videoSpecs.length > 0 ? videoSpecs : undefined,
       audio_urls: audioSrcs.length > 0 ? audioSrcs : undefined,
       media_mode: mediaMode,
       param_overrides: hasOverrides ? cleanOverrides : undefined,

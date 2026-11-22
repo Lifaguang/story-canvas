@@ -19,23 +19,31 @@ type ParsedWorkflowSummary struct {
 	SuggestedCategory string                      `json:"suggested_category"`
 }
 
+// VideoInputSpec 单个参考视频片段的音视频轨独立控制规格
+type VideoInputSpec struct {
+	Filename     string
+	IncludeVideo bool
+	IncludeAudio bool
+}
+
 // ExecParams 单次画布触发 ComfyUI 生图的注入参数
 type ExecParams struct {
-	Category       string
-	Prompt         string
-	NegativePrompt string
-	Width          int
-	Height         int
-	AspectRatio    string // "1:1", "16:9", "auto", "workflow"
-	SizeTier       string // "1k" | "2k" | "original"
-	Steps          int
-	CFG            float64
-	Seed           int64
-	UploadedImages []string
-	UploadedVideos []string
-	UploadedAudio  []string
-	ParamOverrides map[string]map[string]any // nodeID -> fieldName -> value
-	IgnoredNodes   []string                  // 需要忽略(旁路)的节点 ID
+	Category           string
+	Prompt             string
+	NegativePrompt     string
+	Width              int
+	Height             int
+	AspectRatio        string // "1:1", "16:9", "auto", "workflow"
+	SizeTier           string // "1k" | "2k" | "original"
+	Steps              int
+	CFG                float64
+	Seed               int64
+	UploadedImages     []string
+	UploadedVideos     []string
+	UploadedVideoSpecs []VideoInputSpec
+	UploadedAudio      []string
+	ParamOverrides     map[string]map[string]any // nodeID -> fieldName -> value
+	IgnoredNodes       []string                  // 需要忽略(旁路)的节点 ID
 }
 
 type rawComfyNode struct {
@@ -1044,10 +1052,21 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		}
 	}
 
-	// 注入/自动挂载参考视频与参考音频（如 MiniMaxH3ReferenceToVideo 的 ref_videos / ref_audio）
-	if len(params.UploadedVideos) > 0 || len(params.UploadedAudio) > 0 {
-		injectExtraMediaInputs(graph, params.UploadedVideos, params.UploadedAudio)
+	// 注入/自动挂载/按需剥离参考视频（支持画面与原声独立开关）与参考音频
+	videoSpecs := params.UploadedVideoSpecs
+	if len(videoSpecs) == 0 && len(params.UploadedVideos) > 0 {
+		videoSpecs = make([]VideoInputSpec, 0, len(params.UploadedVideos))
+		for _, v := range params.UploadedVideos {
+			if strings.TrimSpace(v) != "" {
+				videoSpecs = append(videoSpecs, VideoInputSpec{
+					Filename:     v,
+					IncludeVideo: true,
+					IncludeAudio: true,
+				})
+			}
+		}
 	}
+	injectExtraMediaInputs(graph, videoSpecs, params.UploadedAudio)
 
 	// 忽略(旁路)指定节点：自动将上游主连线透传给所有下游节点后移除该节点
 	ignoredSeen := make(map[string]bool)
@@ -1223,9 +1242,27 @@ func expandImageSlot(graph map[string]map[string]any, baseNodeID string, slotOff
 	}
 }
 
+func cloneGraphNode(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	b, err := json.Marshal(src)
+	if err != nil {
+		return nil
+	}
+	var dst map[string]any
+	if err := json.Unmarshal(b, &dst); err != nil {
+		return nil
+	}
+	return dst
+}
+
 // injectExtraMediaInputs 将画布上传的视频/音频注入已有 LoadVideo/LoadAudio 节点，
-// 或在模板未预设占位节点时自动挂载到 ReferenceToVideo 等支持 ref_videos/ref_audio 的核心节点上。
-func injectExtraMediaInputs(graph map[string]map[string]any, videos []string, audios []string) {
+// 支持：
+// 1. 0 个素材时自动剥离 ReferenceToVideo 模板中的冗余 LoadVideo/GetVideoComponents/LoadAudio 及连线；
+// 2. 多个视频/音频时自动克隆 LoadVideo(+GetVideoComponents)/LoadAudio 并扩容动态端口（如 ref_videos.ref_video_1, ref_video_audios.ref_video_audio_1, ref_audios.ref_audio_1）；
+// 3. 单个视频片段支持独立控制画面 (IncludeVideo) 与原声 (IncludeAudio) 的连接与断开。
+func injectExtraMediaInputs(graph map[string]map[string]any, videos []VideoInputSpec, audios []string) {
 	var loadVideoIDs, loadAudioIDs []string
 	var refVideoTargetID string
 
@@ -1259,62 +1296,245 @@ func injectExtraMediaInputs(graph map[string]map[string]any, videos []string, au
 		}
 	}
 
-	for i, vidName := range videos {
-		vidName = strings.TrimSpace(vidName)
-		if vidName == "" {
-			continue
-		}
-		if i < len(loadVideoIDs) {
-			if inputs, ok := graph[loadVideoIDs[i]]["inputs"].(map[string]any); ok {
-				if _, hasFile := inputs["file"]; hasFile {
-					inputs["file"] = vidName
-				} else {
-					inputs["video"] = vidName
+	// 查找引用指定 LoadVideo 节点的 GetVideoComponents 中间节点
+	findVideoComponentID := func(loadVidID string) string {
+		for _, id := range allIDs {
+			n, exists := graph[id]
+			if !exists {
+				continue
+			}
+			ct, _ := n["class_type"].(string)
+			if !strings.Contains(ct, "VideoComponents") {
+				continue
+			}
+			if inputs, ok := n["inputs"].(map[string]any); ok {
+				if srcID, isLink := isLinkValue(inputs["video"]); isLink && srcID == loadVidID {
+					return id
 				}
 			}
-			continue
 		}
-		if refVideoTargetID != "" {
-			if targetInputs, ok := graph[refVideoTargetID]["inputs"].(map[string]any); ok {
-				newID := nextUniqueID("auto_vid")
-				graph[newID] = map[string]any{
-					"class_type": "LoadVideo",
-					"inputs": map[string]any{
-						"file": vidName,
-					},
-					"_meta": map[string]any{
-						"title": fmt.Sprintf("自动挂载视频 #%d", i+1),
-					},
+		return ""
+	}
+
+	// 删除图里所有指向指定节点 ID（或指定节点+输出槽位）的连线
+	removeLinksTo := func(targetNodeID string, onlySlot int) {
+		if targetNodeID == "" {
+			return
+		}
+		for _, n := range graph {
+			inputs, ok := n["inputs"].(map[string]any)
+			if !ok {
+				continue
+			}
+			for fk, fv := range inputs {
+				arr, isArr := fv.([]any)
+				if !isArr || len(arr) < 2 {
+					continue
 				}
-				targetInputs[fmt.Sprintf("ref_videos.ref_video_%d", i)] = []any{newID, 0}
+				srcID, okID := arr[0].(string)
+				if !okID || srcID != targetNodeID {
+					continue
+				}
+				if onlySlot >= 0 {
+					slotNum := -1
+					switch s := arr[1].(type) {
+					case float64:
+						slotNum = int(s)
+					case int:
+						slotNum = s
+					}
+					if slotNum != onlySlot {
+						continue
+					}
+				}
+				delete(inputs, fk)
 			}
 		}
 	}
 
-	for i, audName := range audios {
-		audName = strings.TrimSpace(audName)
-		if audName == "" {
+	// 仅保留有效视频项（至少开启了画面或原声之一）
+	activeVideos := make([]VideoInputSpec, 0, len(videos))
+	for _, spec := range videos {
+		spec.Filename = strings.TrimSpace(spec.Filename)
+		if spec.Filename == "" || (!spec.IncludeVideo && !spec.IncludeAudio) {
 			continue
 		}
-		if i < len(loadAudioIDs) {
-			if inputs, ok := graph[loadAudioIDs[i]]["inputs"].(map[string]any); ok {
-				inputs["audio"] = audName
-			}
-			continue
-		}
+		activeVideos = append(activeVideos, spec)
+	}
+
+	// 1. 视频轨处理
+	if len(activeVideos) == 0 {
 		if refVideoTargetID != "" {
-			if targetInputs, ok := graph[refVideoTargetID]["inputs"].(map[string]any); ok {
-				newID := nextUniqueID("auto_aud")
-				graph[newID] = map[string]any{
-					"class_type": "LoadAudio",
-					"inputs": map[string]any{
-						"audio": audName,
-					},
-					"_meta": map[string]any{
-						"title": fmt.Sprintf("自动挂载音频 #%d", i+1),
-					},
+			for _, vidID := range loadVideoIDs {
+				compID := findVideoComponentID(vidID)
+				if compID != "" {
+					removeLinksTo(compID, -1)
+					delete(graph, compID)
 				}
-				targetInputs[fmt.Sprintf("ref_audio.ref_audio_%d", i)] = []any{newID, 0}
+				removeLinksTo(vidID, -1)
+				delete(graph, vidID)
+			}
+		}
+	} else {
+		var baseVidID, baseCompID string
+		if len(loadVideoIDs) > 0 {
+			baseVidID = loadVideoIDs[0]
+			baseCompID = findVideoComponentID(baseVidID)
+		}
+
+		for i, spec := range activeVideos {
+			if i < len(loadVideoIDs) {
+				vidID := loadVideoIDs[i]
+				if inputs, ok := graph[vidID]["inputs"].(map[string]any); ok {
+					if _, hasFile := inputs["file"]; hasFile {
+						inputs["file"] = spec.Filename
+					} else {
+						inputs["video"] = spec.Filename
+					}
+				}
+				compID := findVideoComponentID(vidID)
+				if !spec.IncludeVideo {
+					if compID != "" {
+						removeLinksTo(compID, 0)
+					} else {
+						removeLinksTo(vidID, 0)
+					}
+				}
+				if !spec.IncludeAudio && compID != "" {
+					removeLinksTo(compID, 1)
+				}
+				continue
+			}
+
+			// 超过模板预设槽位数：在 ReferenceToVideo 上动态扩容
+			if refVideoTargetID != "" {
+				targetInputs, ok := graph[refVideoTargetID]["inputs"].(map[string]any)
+				if !ok {
+					continue
+				}
+				newVidID := nextUniqueID("auto_vid")
+				if baseVidID != "" {
+					if cloned := cloneGraphNode(graph[baseVidID]); cloned != nil {
+						if ci, ok := cloned["inputs"].(map[string]any); ok {
+							if _, hasFile := ci["file"]; hasFile {
+								ci["file"] = spec.Filename
+							} else {
+								ci["video"] = spec.Filename
+							}
+						}
+						graph[newVidID] = cloned
+					}
+				}
+				if _, exists := graph[newVidID]; !exists {
+					graph[newVidID] = map[string]any{
+						"class_type": "LoadVideo",
+						"inputs": map[string]any{
+							"file": spec.Filename,
+						},
+						"_meta": map[string]any{
+							"title": fmt.Sprintf("自动挂载视频 #%d", i+1),
+						},
+					}
+				}
+
+				if baseCompID != "" || spec.IncludeAudio {
+					newCompID := nextUniqueID("auto_vcomp")
+					graph[newCompID] = map[string]any{
+						"class_type": "GetVideoComponents",
+						"inputs": map[string]any{
+							"video": []any{newVidID, 0},
+						},
+						"_meta": map[string]any{
+							"title": fmt.Sprintf("获取视频元素 #%d", i+1),
+						},
+					}
+					if spec.IncludeVideo {
+						targetInputs[fmt.Sprintf("ref_videos.ref_video_%d", i)] = []any{newCompID, 0}
+					}
+					if spec.IncludeAudio {
+						targetInputs[fmt.Sprintf("ref_video_audios.ref_video_audio_%d", i)] = []any{newCompID, 1}
+					}
+				} else if spec.IncludeVideo {
+					targetInputs[fmt.Sprintf("ref_videos.ref_video_%d", i)] = []any{newVidID, 0}
+				}
+			}
+		}
+
+		// 若模板预设了多余的 LoadVideo 槽位，剥离未使用的尾部槽位
+		if refVideoTargetID != "" && len(loadVideoIDs) > len(activeVideos) {
+			for _, vidID := range loadVideoIDs[len(activeVideos):] {
+				compID := findVideoComponentID(vidID)
+				if compID != "" {
+					removeLinksTo(compID, -1)
+					delete(graph, compID)
+				}
+				removeLinksTo(vidID, -1)
+				delete(graph, vidID)
+			}
+		}
+	}
+
+	// 2. 独立音频轨处理
+	activeAudios := make([]string, 0, len(audios))
+	for _, a := range audios {
+		a = strings.TrimSpace(a)
+		if a != "" {
+			activeAudios = append(activeAudios, a)
+		}
+	}
+
+	audioSlotPrefix := "ref_audios.ref_audio_"
+	if refVideoTargetID != "" {
+		if targetInputs, ok := graph[refVideoTargetID]["inputs"].(map[string]any); ok {
+			for k := range targetInputs {
+				if strings.HasPrefix(k, "ref_audio.ref_audio_") {
+					audioSlotPrefix = "ref_audio.ref_audio_"
+					break
+				}
+				if strings.HasPrefix(k, "ref_audios.ref_audio_") {
+					audioSlotPrefix = "ref_audios.ref_audio_"
+					break
+				}
+			}
+		}
+	}
+
+	if len(activeAudios) == 0 {
+		if refVideoTargetID != "" {
+			for _, audID := range loadAudioIDs {
+				removeLinksTo(audID, -1)
+				delete(graph, audID)
+			}
+		}
+	} else {
+		for i, audName := range activeAudios {
+			if i < len(loadAudioIDs) {
+				if inputs, ok := graph[loadAudioIDs[i]]["inputs"].(map[string]any); ok {
+					inputs["audio"] = audName
+				}
+				continue
+			}
+			if refVideoTargetID != "" {
+				if targetInputs, ok := graph[refVideoTargetID]["inputs"].(map[string]any); ok {
+					newID := nextUniqueID("auto_aud")
+					graph[newID] = map[string]any{
+						"class_type": "LoadAudio",
+						"inputs": map[string]any{
+							"audio": audName,
+						},
+						"_meta": map[string]any{
+							"title": fmt.Sprintf("自动挂载音频 #%d", i+1),
+						},
+					}
+					targetInputs[fmt.Sprintf("%s%d", audioSlotPrefix, i)] = []any{newID, 0}
+				}
+			}
+		}
+
+		if refVideoTargetID != "" && len(loadAudioIDs) > len(activeAudios) {
+			for _, audID := range loadAudioIDs[len(activeAudios):] {
+				removeLinksTo(audID, -1)
+				delete(graph, audID)
 			}
 		}
 	}

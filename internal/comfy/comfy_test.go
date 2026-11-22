@@ -1187,5 +1187,93 @@ func TestCheckHistoryOutputVideosAndGifs(t *testing.T) {
 	}
 }
 
+func TestMultiVideoAudioExpansionAndTrackIsolation(t *testing.T) {
+	wfJSON := `{
+		"149": {"class_type": "LoadImage", "inputs": {"image": "f0.png"}},
+		"147": {"class_type": "LoadVideo", "inputs": {"file": "v0.mp4"}},
+		"148": {"class_type": "GetVideoComponents", "inputs": {"video": ["147", 0]}},
+		"152": {"class_type": "LoadAudio", "inputs": {"audio": "a0.mp3"}},
+		"136": {
+			"class_type": "MiniMaxH3ReferenceToVideo",
+			"inputs": {
+				"prompt": "test",
+				"ref_images.ref_image_0": ["149", 0],
+				"ref_videos.ref_video_0": ["148", 0],
+				"ref_video_audios.ref_video_audio_0": ["148", 1],
+				"ref_audios.ref_audio_0": ["152", 0]
+			}
+		},
+		"92": {"class_type": "SaveVideo", "inputs": {"video": ["136", 0]}}
+	}`
+
+	summary, err := ParseAndAnalyzeWorkflow(wfJSON)
+	if err != nil {
+		t.Fatalf("ParseAndAnalyzeWorkflow failed: %v", err)
+	}
+
+	// Case A: 2 videos (video 1 keeps video+audio, video 2 keeps video only / disconnects audio), 0 standalone audios
+	outA, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
+		Category:       "video",
+		Prompt:         "mix two videos",
+		UploadedImages: []string{"img1.png"},
+		UploadedVideoSpecs: []VideoInputSpec{
+			{Filename: "color.mp4", IncludeVideo: true, IncludeAudio: true},
+			{Filename: "motion.mp4", IncludeVideo: true, IncludeAudio: false},
+		},
+		UploadedAudio: nil,
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt Case A failed: %v", err)
+	}
+
+	inputs136A := outA["136"].(map[string]any)["inputs"].(map[string]any)
+	if _, ok := inputs136A["ref_videos.ref_video_0"]; !ok {
+		t.Fatalf("expected ref_videos.ref_video_0 to be connected")
+	}
+	if _, ok := inputs136A["ref_video_audios.ref_video_audio_0"]; !ok {
+		t.Fatalf("expected ref_video_audios.ref_video_audio_0 to be connected")
+	}
+	if _, ok := inputs136A["ref_videos.ref_video_1"]; !ok {
+		t.Fatalf("expected ref_videos.ref_video_1 to be auto-expanded")
+	}
+	if _, ok := inputs136A["ref_video_audios.ref_video_audio_1"]; ok {
+		t.Fatalf("expected ref_video_audios.ref_video_audio_1 to be disconnected")
+	}
+	if _, ok := outA["152"]; ok {
+		t.Fatalf("expected unused LoadAudio 152 to be removed when 0 audios supplied")
+	}
+	if _, ok := inputs136A["ref_audios.ref_audio_0"]; ok {
+		t.Fatalf("expected ref_audios.ref_audio_0 link to be removed when 0 audios supplied")
+	}
+
+	// Case B: 0 videos, 2 standalone audios -> strip LoadVideo/GetVideoComponents, expand LoadAudio to 2
+	outB, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
+		Category:       "video",
+		Prompt:         "two audios only",
+		UploadedImages: []string{"img1.png"},
+		UploadedAudio:  []string{"bgm1.wav", "bgm2.wav"},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt Case B failed: %v", err)
+	}
+	if _, ok := outB["147"]; ok {
+		t.Fatalf("expected LoadVideo 147 to be removed when 0 videos supplied")
+	}
+	if _, ok := outB["148"]; ok {
+		t.Fatalf("expected GetVideoComponents 148 to be removed when 0 videos supplied")
+	}
+	inputs136B := outB["136"].(map[string]any)["inputs"].(map[string]any)
+	if _, ok := inputs136B["ref_videos.ref_video_0"]; ok {
+		t.Fatalf("expected ref_videos.ref_video_0 to be removed")
+	}
+	if _, ok := inputs136B["ref_audios.ref_audio_0"]; !ok {
+		t.Fatalf("expected ref_audios.ref_audio_0 to be connected")
+	}
+	if _, ok := inputs136B["ref_audios.ref_audio_1"]; !ok {
+		t.Fatalf("expected ref_audios.ref_audio_1 to be auto-expanded")
+	}
+}
+
+
 
 

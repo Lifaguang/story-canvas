@@ -437,6 +437,7 @@ export const comfyApi = {
     image_urls?: string[]
     image_base64?: string
     video_urls?: string[]
+    video_specs?: Array<{ url: string; include_video?: boolean; include_audio?: boolean }>
     audio_urls?: string[]
     media_mode?: 'image' | 'video'
     param_overrides?: Record<string, Record<string, any>>

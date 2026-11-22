@@ -59,6 +59,11 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
     Array.isArray(parsedData.ignored_nodes) ? parsedData.ignored_nodes : [],
   )
   const [excludedRefIds, setExcludedRefIds] = useState<Set<string>>(new Set())
+  const [videoMediaToggles, setVideoMediaToggles] = useState<Record<string, { video?: boolean; audio?: boolean }>>(() =>
+    parsedData.video_media_toggles && typeof parsedData.video_media_toggles === 'object'
+      ? parsedData.video_media_toggles
+      : {},
+  )
   const [workflows, setWorkflows] = useState<ComfyWorkflowData[]>([])
   const [inspectedNodes, setInspectedNodes] = useState<ComfyNodeInfo[]>([])
   const [inspectLoading, setInspectLoading] = useState(false)
@@ -83,6 +88,9 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
       setParamOverrides(d.param_overrides && typeof d.param_overrides === 'object' ? d.param_overrides : {})
       setIgnoredNodes(Array.isArray(d.ignored_nodes) ? d.ignored_nodes : [])
       setExcludedRefIds(new Set())
+      setVideoMediaToggles(
+        d.video_media_toggles && typeof d.video_media_toggles === 'object' ? d.video_media_toggles : {},
+      )
       setLocalError('')
       setSyncToast('')
       setActiveTab('compose')
@@ -367,6 +375,7 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
       mediaMode,
       workflows,
       excludedRefIds,
+      videoMediaToggles,
       paramOverrides,
       ignoredNodes,
       seedLocked,
@@ -382,6 +391,22 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
       const next = new Set(prev)
       if (next.has(refNodeId)) next.delete(refNodeId)
       else next.add(refNodeId)
+      return next
+    })
+  }
+
+  const toggleVideoTrack = (refNodeId: string, track: 'video' | 'audio') => {
+    setVideoMediaToggles((prev) => {
+      const cur = prev[refNodeId] || {}
+      const curVal = track === 'video' ? cur.video !== false : cur.audio !== false
+      const next = {
+        ...prev,
+        [refNodeId]: {
+          ...cur,
+          [track]: !curVal,
+        },
+      }
+      persistAiNodeData(nodeId, { video_media_toggles: next }, getNode, setNodes)
       return next
     })
   }
@@ -766,26 +791,96 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
 
             {(refVideos.length > 0 || refAudio.length > 0) && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '-2px' }}>
-                {refVideos.map((v, i) => (
-                  <span
-                    key={v.nodeId}
-                    className="node-card-tag"
-                    title={v.src}
-                    style={{ fontSize: '11px', padding: '2px 8px' }}
-                  >
-                    🎬 参考视频 {i + 1}: {v.title}
-                  </span>
-                ))}
-                {refAudio.map((a, i) => (
-                  <span
-                    key={a.nodeId}
-                    className="node-card-tag"
-                    title={a.src}
-                    style={{ fontSize: '11px', padding: '2px 8px' }}
-                  >
-                    🎵 参考音频 {i + 1}: {a.title}
-                  </span>
-                ))}
+                {refVideos.map((v, i) => {
+                  const t = videoMediaToggles[v.nodeId] || {}
+                  const incVideo = t.video !== false
+                  const incAudio = t.audio !== false
+                  const fullyOff = !incVideo && !incAudio
+                  return (
+                    <div
+                      key={v.nodeId}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '3px 7px',
+                        borderRadius: '6px',
+                        border: `1px solid ${fullyOff ? 'var(--border)' : 'var(--accent-border)'}`,
+                        background: fullyOff ? 'var(--surface-2)' : 'var(--accent-soft)',
+                        fontSize: '11px',
+                        color: fullyOff ? 'var(--text-muted)' : 'var(--text)',
+                        opacity: fullyOff ? 0.65 : 1,
+                      }}
+                      title={v.src}
+                    >
+                      <span style={{ maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        🎬 视频{i + 1} · {v.title}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleVideoTrack(v.nodeId, 'video')}
+                        title={incVideo ? '点击断开此视频的画面输入' : '点击连接此视频的画面输入'}
+                        style={{
+                          fontSize: '10px',
+                          padding: '1px 5px',
+                          borderRadius: '4px',
+                          border: `1px solid ${incVideo ? 'var(--accent)' : 'var(--border)'}`,
+                          background: incVideo ? 'var(--accent)' : 'transparent',
+                          color: incVideo ? 'var(--text-on-accent)' : 'var(--text-muted)',
+                          cursor: 'pointer',
+                          textDecoration: incVideo ? 'none' : 'line-through',
+                        }}
+                      >
+                        画面
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleVideoTrack(v.nodeId, 'audio')}
+                        title={incAudio ? '点击断开此视频的原声音轨' : '点击连接此视频的原声音轨'}
+                        style={{
+                          fontSize: '10px',
+                          padding: '1px 5px',
+                          borderRadius: '4px',
+                          border: `1px solid ${incAudio ? 'var(--accent)' : 'var(--border)'}`,
+                          background: incAudio ? 'var(--accent)' : 'transparent',
+                          color: incAudio ? 'var(--text-on-accent)' : 'var(--text-muted)',
+                          cursor: 'pointer',
+                          textDecoration: incAudio ? 'none' : 'line-through',
+                        }}
+                      >
+                        原声
+                      </button>
+                    </div>
+                  )
+                })}
+                {refAudio.map((a, i) => {
+                  const excluded = excludedRefIds.has(a.nodeId)
+                  return (
+                    <button
+                      key={a.nodeId}
+                      type="button"
+                      onClick={() => toggleExcludeRef(a.nodeId)}
+                      title={excluded ? `已断开「${a.title}」，点击重新连接` : `已连接「${a.title}」，点击断开`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        border: `1px solid ${excluded ? 'var(--border)' : 'var(--accent-border)'}`,
+                        background: excluded ? 'var(--surface-2)' : 'var(--accent-soft)',
+                        fontSize: '11px',
+                        color: excluded ? 'var(--text-muted)' : 'var(--text)',
+                        opacity: excluded ? 0.65 : 1,
+                        cursor: 'pointer',
+                        textDecoration: excluded ? 'line-through' : 'none',
+                      }}
+                    >
+                      <span>🎵 音频{i + 1} · {a.title}</span>
+                      <span style={{ fontSize: '10px', opacity: 0.8 }}>{excluded ? '已断' : '已连'}</span>
+                    </button>
+                  )
+                })}
               </div>
             )}
 
