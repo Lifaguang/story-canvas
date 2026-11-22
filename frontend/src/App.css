@@ -3807,6 +3807,10 @@ svg {
   pointer-events: auto;
 }
 
+.ai-img-card-wrap video::-webkit-media-controls-fullscreen-button {
+  display: none !important;
+}
+
 .ai-img-hover-btn {
   display: inline-flex;
   align-items: center;

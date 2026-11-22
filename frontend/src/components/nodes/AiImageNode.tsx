@@ -324,6 +324,7 @@ export default memo(function AiImageNode({ id, data, selected, type }: any) {
                 src={fullUrl}
                 className="nodrag"
                 controls
+                controlsList="nofullscreen"
                 muted
                 loop
                 playsInline

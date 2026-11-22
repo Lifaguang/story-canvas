@@ -260,6 +260,7 @@ export default memo(function VideoNode({ id, data, selected }: any) {
               src={fullUrl}
               className="nodrag"
               controls
+              controlsList="nofullscreen"
               loop
               playsInline
               preload="metadata"
