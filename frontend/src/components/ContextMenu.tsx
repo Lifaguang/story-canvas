@@ -227,7 +227,7 @@ export default function ContextMenu() {
     const pos = screenToFlowPosition({ x: clickPos.x, y: clickPos.y })
 
     let w = 360
-    let h = 235
+    let h = 203
     try {
       const videoEl = document.createElement('video')
       const objUrl = URL.createObjectURL(file)
@@ -238,7 +238,7 @@ export default function ContextMenu() {
         videoEl.src = objUrl
       })
       if (videoEl.videoWidth && videoEl.videoHeight) {
-        h = Math.round(w / (videoEl.videoWidth / videoEl.videoHeight)) + 32
+        h = Math.round(w / (videoEl.videoWidth / videoEl.videoHeight))
       }
       URL.revokeObjectURL(objUrl)
     } catch {}
@@ -284,7 +284,7 @@ export default function ContextMenu() {
     const defaultTitle = file.name.replace(/\.[^/.]+$/, '')
     const pos = screenToFlowPosition({ x: clickPos.x, y: clickPos.y })
     const w = 300
-    const h = 118
+    const h = 68
     const id = `audio-${Date.now()}`
 
     try {

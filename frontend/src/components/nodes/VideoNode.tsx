@@ -1,6 +1,6 @@
 import { memo, useRef, useState, useEffect } from 'react'
 import { Handle, Position, NodeResizer, useReactFlow } from 'reactflow'
-import { Film, Upload } from 'lucide-react'
+import { Film, Upload, Maximize2 } from 'lucide-react'
 import { useStore } from '../../store'
 import { api } from '../../api'
 
@@ -77,7 +77,7 @@ export default memo(function VideoNode({ id, data, selected }: any) {
       if (videoEl.videoWidth && videoEl.videoHeight) {
         const ratio = videoEl.videoWidth / videoEl.videoHeight
         naturalWidth = 360
-        naturalHeight = Math.round(naturalWidth / ratio) + 32 // 预留顶部标题栏高度
+        naturalHeight = Math.round(naturalWidth / ratio)
       }
       URL.revokeObjectURL(objUrl)
     } catch {}
@@ -122,54 +122,135 @@ export default memo(function VideoNode({ id, data, selected }: any) {
       .catch((err: any) => console.error('[VideoNode] 保存尺寸失败:', err))
   }
 
+  const renameOverlay = renameOpen && (
+    <div
+      className="nodrag nopan"
+      style={{
+        position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'rgba(0,0,0,0.5)', zIndex: 30, borderRadius: '6px',
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div style={{
+        background: 'var(--surface)',
+        border: '1px solid var(--border)',
+        borderRadius: '8px',
+        padding: '14px 16px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        minWidth: '180px',
+        boxShadow: '0 4px 20px var(--shadow)',
+      }}>
+        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>重命名视频</span>
+        <input
+          ref={inputRef}
+          type="text"
+          value={renameValue}
+          onChange={(e) => setRenameValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleRenameConfirm()
+            if (e.key === 'Escape') handleRenameCancel()
+            e.stopPropagation()
+          }}
+          style={{
+            background: 'var(--surface-2)',
+            border: '1px solid var(--accent)',
+            color: 'var(--text)',
+            fontSize: '13px',
+            padding: '6px 8px',
+            borderRadius: '4px',
+            outline: 'none',
+            width: '100%',
+            boxSizing: 'border-box',
+          }}
+        />
+        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+          <button
+            onClick={handleRenameCancel}
+            style={{
+              padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
+              background: 'transparent', border: '1px solid var(--border)',
+              borderRadius: '4px', color: 'var(--text-muted)'
+            }}
+          >取消</button>
+          <button
+            onClick={handleRenameConfirm}
+            style={{
+              padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
+              background: 'var(--accent)', border: 'none',
+              borderRadius: '4px', color: 'var(--text-on-accent)'
+            }}
+          >确认</button>
+        </div>
+      </div>
+    </div>
+  )
+
   return (
     <>
       <NodeResizer
         color="var(--accent)"
         isVisible={selected}
-        minWidth={220}
-        minHeight={150}
+        minWidth={160}
+        minHeight={90}
+        keepAspectRatio={Boolean(fullUrl)}
         onResizeEnd={onResizeEnd}
       />
 
-      <div
-        className={`node-box ${selected ? 'selected' : ''}`}
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'visible',
-          boxSizing: 'border-box',
-          minWidth: '220px',
-          minHeight: '150px',
-          position: 'relative',
-        }}
-      >
-        <Handle type="target" position={Position.Left} />
+      {fullUrl ? (
+        /* ===== 已上传视频：与图片节点一致的无边框纯净展示，鼠标移入才浮现文件名 ===== */
+        <div
+          className="ai-img-card-wrap"
+          style={{
+            outline: selected ? '2px solid var(--accent)' : 'none',
+            border: selected ? 'none' : '1px solid var(--border)',
+            boxShadow: 'var(--shadow-sm)',
+          }}
+        >
+          <Handle type="target" position={Position.Left} />
+          <Handle type="source" position={Position.Right} />
 
-        <div className="node-header" style={{ cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
-            <span className="node-icon" style={{ userSelect: 'none', display: 'flex', alignItems: 'center', color: 'var(--accent)' }}>
-              <Film size={14} />
-            </span>
-            <span className="node-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {/* 悬停浮现的极简文件名栏（离开即完全隐藏） */}
+          <div className="ai-img-card-hover-bar">
+            <span
+              style={{
+                fontSize: '11.5px',
+                fontWeight: 500,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                flex: 1,
+                minWidth: 0,
+                textShadow: '0 1px 3px rgba(0,0,0,0.65)',
+              }}
+              title={title}
+            >
               {title}
             </span>
+            <button
+              type="button"
+              className="ai-img-hover-btn nodrag nopan"
+              title="放大预览视频"
+              onClick={(e) => {
+                e.stopPropagation()
+                window.dispatchEvent(new CustomEvent('open-image-preview', { detail: { src: fullUrl, title } }))
+              }}
+            >
+              <Maximize2 size={12} />
+            </button>
           </div>
-          <span style={{ fontSize: '10px', color: 'var(--text-muted)', flexShrink: 0 }}>视频</span>
-        </div>
 
-        {fullUrl ? (
           <div
-            className="nodrag nopan"
             style={{
-              flex: 1,
-              position: 'relative',
-              background: '#000',
-              borderBottomLeftRadius: 'var(--radius-lg)',
-              borderBottomRightRadius: 'var(--radius-lg)',
+              position: 'absolute',
+              inset: 0,
               overflow: 'hidden',
+              borderRadius: '6px',
+              contain: 'paint layout',
+              background: '#000',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -177,11 +258,35 @@ export default memo(function VideoNode({ id, data, selected }: any) {
           >
             <video
               src={fullUrl}
+              className="nodrag"
               controls
               loop
               playsInline
               preload="metadata"
+              onLoadedMetadata={(e) => {
+                const vEl = e.currentTarget
+                if (vEl.videoWidth && vEl.videoHeight) {
+                  const naturalRatio = vEl.videoWidth / vEl.videoHeight
+                  setNodes((nds) => {
+                    const cur = nds.find((n) => n.id === id)
+                    if (!cur) return nds
+                    const curW = cur.style?.width ? Number(cur.style.width) : cur.width || 360
+                    const curH = cur.style?.height ? Number(cur.style.height) : cur.height || 203
+                    const curRatio = curW / curH
+                    if (Math.abs(curRatio - naturalRatio) > 0.03) {
+                      const adaptiveH = Math.round(curW / naturalRatio)
+                      api.updateNode(id, { width: curW, height: adaptiveH }).catch(() => {})
+                      return nds.map((n) =>
+                        n.id === id ? { ...n, style: { ...n.style, width: curW, height: adaptiveH } } : n,
+                      )
+                    }
+                    return nds
+                  })
+                }
+              }}
               style={{
+                position: 'absolute',
+                inset: 0,
                 width: '100%',
                 height: '100%',
                 objectFit: 'contain',
@@ -189,7 +294,38 @@ export default memo(function VideoNode({ id, data, selected }: any) {
               }}
             />
           </div>
-        ) : (
+
+          {renameOverlay}
+        </div>
+      ) : (
+        /* ===== 未上传：上传卡片 ===== */
+        <div
+          className={`node-box ${selected ? 'selected' : ''}`}
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'visible',
+            boxSizing: 'border-box',
+            minWidth: '220px',
+            minHeight: '140px',
+            position: 'relative',
+          }}
+        >
+          <Handle type="target" position={Position.Left} />
+
+          <div className="node-header" style={{ cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+              <span className="node-icon" style={{ userSelect: 'none', display: 'flex', alignItems: 'center', color: 'var(--accent)' }}>
+                <Film size={14} />
+              </span>
+              <span className="node-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {title}
+              </span>
+            </div>
+          </div>
+
           <div
             className="nodrag nopan"
             onClick={() => !uploading && fileRef.current?.click()}
@@ -240,85 +376,18 @@ export default memo(function VideoNode({ id, data, selected }: any) {
               </span>
             </div>
           </div>
-        )}
 
-        <input
-          ref={fileRef}
-          type="file"
-          accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.mkv"
-          style={{ display: 'none' }}
-          onChange={handleFileChange}
-        />
-
-        {renameOpen && (
-          <div
-            className="nodrag nopan"
-            style={{
-              position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'rgba(0,0,0,0.5)', zIndex: 30, borderRadius: 'var(--radius-lg)',
-            }}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
-              borderRadius: '8px',
-              padding: '14px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px',
-              minWidth: '180px',
-              boxShadow: '0 4px 20px var(--shadow)',
-            }}>
-              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>重命名视频</span>
-              <input
-                ref={inputRef}
-                type="text"
-                value={renameValue}
-                onChange={(e) => setRenameValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleRenameConfirm()
-                  if (e.key === 'Escape') handleRenameCancel()
-                  e.stopPropagation()
-                }}
-                style={{
-                  background: 'var(--surface-2)',
-                  border: '1px solid var(--accent)',
-                  color: 'var(--text)',
-                  fontSize: '13px',
-                  padding: '6px 8px',
-                  borderRadius: '4px',
-                  outline: 'none',
-                  width: '100%',
-                  boxSizing: 'border-box',
-                }}
-              />
-              <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                <button
-                  onClick={handleRenameCancel}
-                  style={{
-                    padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
-                    background: 'transparent', border: '1px solid var(--border)',
-                    borderRadius: '4px', color: 'var(--text-muted)'
-                  }}
-                >取消</button>
-                <button
-                  onClick={handleRenameConfirm}
-                  style={{
-                    padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
-                    background: 'var(--accent)', border: 'none',
-                    borderRadius: '4px', color: 'var(--text-on-accent)'
-                  }}
-                >确认</button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <Handle type="source" position={Position.Right} />
-      </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.mkv"
+            style={{ display: 'none' }}
+            onChange={handleFileChange}
+          />
+          {renameOverlay}
+          <Handle type="source" position={Position.Right} />
+        </div>
+      )}
     </>
   )
 })

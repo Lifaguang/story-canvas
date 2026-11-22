@@ -19,6 +19,7 @@ export default memo(function AudioNode({ id, data, selected }: any) {
     : ''
 
   const [uploading, setUploading] = useState(false)
+  const [hovered, setHovered] = useState(false)
   const [title, setTitle] = useState<string>(data?.title || '新音频')
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameValue, setRenameValue] = useState('')
@@ -70,7 +71,7 @@ export default memo(function AudioNode({ id, data, selected }: any) {
       formData.append('id', id)
       formData.append('title', autoTitle)
       formData.append('width', '300')
-      formData.append('height', '118')
+      formData.append('height', '68')
       formData.append('type', 'audio')
 
       const updatedNode = await api.uploadAndCreateNode(formData)
@@ -83,7 +84,7 @@ export default memo(function AudioNode({ id, data, selected }: any) {
                   ...n,
                   data: { ...n.data, ...parsed, title: autoTitle },
                   title: autoTitle,
-                  style: { ...n.style, width: 300, height: 118 },
+                  style: { ...n.style, width: 300, height: 68 },
                 }
               : n
           )
@@ -103,66 +104,176 @@ export default memo(function AudioNode({ id, data, selected }: any) {
       .catch((err: any) => console.error('[AudioNode] 保存尺寸失败:', err))
   }
 
+  const renameOverlay = renameOpen && (
+    <div
+      className="nodrag nopan"
+      style={{
+        position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'rgba(0,0,0,0.5)', zIndex: 30, borderRadius: '8px',
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div style={{
+        background: 'var(--surface)',
+        border: '1px solid var(--border)',
+        borderRadius: '8px',
+        padding: '14px 16px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        minWidth: '180px',
+        boxShadow: '0 4px 20px var(--shadow)',
+      }}>
+        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>重命名音频</span>
+        <input
+          ref={inputRef}
+          type="text"
+          value={renameValue}
+          onChange={(e) => setRenameValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleRenameConfirm()
+            if (e.key === 'Escape') handleRenameCancel()
+            e.stopPropagation()
+          }}
+          style={{
+            background: 'var(--surface-2)',
+            border: '1px solid var(--accent)',
+            color: 'var(--text)',
+            fontSize: '13px',
+            padding: '6px 8px',
+            borderRadius: '4px',
+            outline: 'none',
+            width: '100%',
+            boxSizing: 'border-box',
+          }}
+        />
+        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+          <button
+            onClick={handleRenameCancel}
+            style={{
+              padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
+              background: 'transparent', border: '1px solid var(--border)',
+              borderRadius: '4px', color: 'var(--text-muted)'
+            }}
+          >取消</button>
+          <button
+            onClick={handleRenameConfirm}
+            style={{
+              padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
+              background: 'var(--accent)', border: 'none',
+              borderRadius: '4px', color: 'var(--text-on-accent)'
+            }}
+          >确认</button>
+        </div>
+      </div>
+    </div>
+  )
+
   return (
     <>
       <NodeResizer
         color="var(--accent)"
         isVisible={selected}
-        minWidth={240}
-        minHeight={110}
+        minWidth={220}
+        minHeight={58}
         onResizeEnd={onResizeEnd}
       />
 
-      <div
-        className={`node-box ${selected ? 'selected' : ''}`}
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'visible',
-          boxSizing: 'border-box',
-          minWidth: '240px',
-          minHeight: '110px',
-          position: 'relative',
-        }}
-      >
-        <Handle type="target" position={Position.Left} />
+      {fullUrl ? (
+        /* ===== 已上传音频：无外框与标题栏，鼠标移入时上方浮现文件名 ===== */
+        <div
+          className="ai-img-card-wrap"
+          onMouseEnter={() => setHovered(true)}
+          onMouseLeave={() => setHovered(false)}
+          style={{
+            borderRadius: '10px',
+            background: 'var(--surface)',
+            outline: selected ? '2px solid var(--accent)' : 'none',
+            border: selected ? 'none' : '1px solid var(--border)',
+            boxShadow: 'var(--shadow-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '10px 12px',
+            cursor: 'grab',
+          }}
+        >
+          <Handle type="target" position={Position.Left} />
+          <Handle type="source" position={Position.Right} />
 
-        <div className="node-header" style={{ cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
-            <span className="node-icon" style={{ userSelect: 'none', display: 'flex', alignItems: 'center', color: 'var(--accent)' }}>
-              <Volume2 size={14} />
-            </span>
-            <span className="node-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {title}
-            </span>
-          </div>
-          <span style={{ fontSize: '10px', color: 'var(--text-muted)', flexShrink: 0 }}>音频</span>
-        </div>
-
-        {fullUrl ? (
+          {/* 悬停时浮现的极简文件名标签（悬浮于上方，不遮挡播放器控件） */}
           <div
-            className="nodrag nopan"
             style={{
-              flex: 1,
-              display: 'flex',
+              position: 'absolute',
+              left: 0,
+              bottom: 'calc(100% + 6px)',
+              maxWidth: '100%',
+              display: 'inline-flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              padding: '10px 12px',
-              background: 'var(--surface)',
-              borderBottomLeftRadius: 'var(--radius-lg)',
-              borderBottomRightRadius: 'var(--radius-lg)',
+              gap: '5px',
+              padding: '3px 8px',
+              borderRadius: '6px',
+              background: 'rgba(0, 0, 0, 0.72)',
+              color: '#ffffff',
+              fontSize: '11.5px',
+              fontWeight: 500,
+              pointerEvents: 'none',
+              opacity: hovered ? 1 : 0,
+              transform: hovered ? 'translateY(0)' : 'translateY(3px)',
+              transition: 'opacity 0.15s ease, transform 0.15s ease',
+              zIndex: 20,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
             }}
+            title={title}
           >
-            <audio
-              src={fullUrl}
-              controls
-              preload="metadata"
-              style={{ width: '100%', height: '38px' }}
-            />
+            <Volume2 size={12} style={{ flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</span>
           </div>
-        ) : (
+
+          <audio
+            src={fullUrl}
+            controls
+            preload="metadata"
+            className="nodrag nopan"
+            style={{ width: '100%', height: '38px', display: 'block' }}
+          />
+
+          {renameOverlay}
+        </div>
+      ) : (
+        /* ===== 未上传：上传卡片 ===== */
+        <div
+          className={`node-box ${selected ? 'selected' : ''}`}
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'visible',
+            boxSizing: 'border-box',
+            minWidth: '240px',
+            minHeight: '110px',
+            position: 'relative',
+          }}
+        >
+          <Handle type="target" position={Position.Left} />
+
+          <div className="node-header" style={{ cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+              <span className="node-icon" style={{ userSelect: 'none', display: 'flex', alignItems: 'center', color: 'var(--accent)' }}>
+                <Volume2 size={14} />
+              </span>
+              <span className="node-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {title}
+              </span>
+            </div>
+          </div>
+
           <div
             className="nodrag nopan"
             onClick={() => !uploading && fileRef.current?.click()}
@@ -213,85 +324,18 @@ export default memo(function AudioNode({ id, data, selected }: any) {
               </div>
             </div>
           </div>
-        )}
 
-        <input
-          ref={fileRef}
-          type="file"
-          accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac"
-          style={{ display: 'none' }}
-          onChange={handleFileChange}
-        />
-
-        {renameOpen && (
-          <div
-            className="nodrag nopan"
-            style={{
-              position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'rgba(0,0,0,0.5)', zIndex: 30, borderRadius: 'var(--radius-lg)',
-            }}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
-              borderRadius: '8px',
-              padding: '14px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px',
-              minWidth: '180px',
-              boxShadow: '0 4px 20px var(--shadow)',
-            }}>
-              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>重命名音频</span>
-              <input
-                ref={inputRef}
-                type="text"
-                value={renameValue}
-                onChange={(e) => setRenameValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleRenameConfirm()
-                  if (e.key === 'Escape') handleRenameCancel()
-                  e.stopPropagation()
-                }}
-                style={{
-                  background: 'var(--surface-2)',
-                  border: '1px solid var(--accent)',
-                  color: 'var(--text)',
-                  fontSize: '13px',
-                  padding: '6px 8px',
-                  borderRadius: '4px',
-                  outline: 'none',
-                  width: '100%',
-                  boxSizing: 'border-box',
-                }}
-              />
-              <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                <button
-                  onClick={handleRenameCancel}
-                  style={{
-                    padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
-                    background: 'transparent', border: '1px solid var(--border)',
-                    borderRadius: '4px', color: 'var(--text-muted)'
-                  }}
-                >取消</button>
-                <button
-                  onClick={handleRenameConfirm}
-                  style={{
-                    padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
-                    background: 'var(--accent)', border: 'none',
-                    borderRadius: '4px', color: 'var(--text-on-accent)'
-                  }}
-                >确认</button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <Handle type="source" position={Position.Right} />
-      </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac"
+            style={{ display: 'none' }}
+            onChange={handleFileChange}
+          />
+          {renameOverlay}
+          <Handle type="source" position={Position.Right} />
+        </div>
+      )}
     </>
   )
 })
