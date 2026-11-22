@@ -3,6 +3,7 @@ import { Handle, Position, NodeResizer, useReactFlow } from 'reactflow'
 import { Film, Upload, Maximize2 } from 'lucide-react'
 import { useStore } from '../../store'
 import { api } from '../../api'
+import CanvasVideoPlayer from './CanvasVideoPlayer'
 
 export default memo(function VideoNode({ id, data, selected }: any) {
   const fileRef = useRef<HTMLInputElement>(null)
@@ -256,14 +257,9 @@ export default memo(function VideoNode({ id, data, selected }: any) {
               justifyContent: 'center',
             }}
           >
-            <video
+            <CanvasVideoPlayer
               src={fullUrl}
-              className="nodrag"
-              controls
-              controlsList="nofullscreen"
               loop
-              playsInline
-              preload="metadata"
               onLoadedMetadata={(e) => {
                 const vEl = e.currentTarget
                 if (vEl.videoWidth && vEl.videoHeight) {
@@ -284,14 +280,6 @@ export default memo(function VideoNode({ id, data, selected }: any) {
                     return nds
                   })
                 }
-              }}
-              style={{
-                position: 'absolute',
-                inset: 0,
-                width: '100%',
-                height: '100%',
-                objectFit: 'contain',
-                display: 'block',
               }}
             />
           </div>

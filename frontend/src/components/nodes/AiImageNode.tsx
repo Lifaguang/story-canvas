@@ -5,6 +5,7 @@ import { useStore } from '../../store'
 import { api } from '../../api'
 import { collectUpstreamContext, resolveNodeImageUrls } from './ai-image/upstream'
 import { parseAiNodeData, runAiImageGeneration } from '../../utils/aiImageRunner'
+import CanvasVideoPlayer from './CanvasVideoPlayer'
 
 // 仅当跨过 1.5 倍缩放阈值时布尔值才变化，避免缩放过程中逐帧重渲染
 const zoomSelector = (s: any) => s.transform[2] >= 1.5
@@ -320,15 +321,10 @@ export default memo(function AiImageNode({ id, data, selected, type }: any) {
             }}
           >
             {isVideoOutput ? (
-              <video
+              <CanvasVideoPlayer
                 src={fullUrl}
-                className="nodrag"
-                controls
-                controlsList="nofullscreen"
-                muted
+                defaultMuted
                 loop
-                playsInline
-                preload="metadata"
                 onLoadedMetadata={(e) => {
                   const vEl = e.currentTarget
                   if (vEl.videoWidth && vEl.videoHeight) {
@@ -349,13 +345,6 @@ export default memo(function AiImageNode({ id, data, selected, type }: any) {
                       return nds
                     })
                   }
-                }}
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'contain',
                 }}
               />
             ) : (
