@@ -13,6 +13,7 @@ import (
 
 	"story-canvas/internal/database"
 	"story-canvas/internal/models"
+	"story-canvas/internal/storage"
 
 	"github.com/google/uuid"
 )
@@ -133,7 +134,7 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 	}
 	projectID := getProjectIDFromRequest(r)
 
-	if err := r.ParseMultipartForm(50 << 20); err != nil {
+	if err := r.ParseMultipartForm(256 << 20); err != nil {
 		jsonErr(w, "解析上传表单失败: "+err.Error(), 400)
 		return
 	}
@@ -157,6 +158,7 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 
 	contentType := header.Header.Get("Content-Type")
 	filename := header.Filename
+	reqType := strings.TrimSpace(r.FormValue("type"))
 
 	isImage := strings.HasPrefix(contentType, "image/") ||
 		strings.HasSuffix(strings.ToLower(filename), ".png") ||
@@ -164,6 +166,8 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 		strings.HasSuffix(strings.ToLower(filename), ".jpeg") ||
 		strings.HasSuffix(strings.ToLower(filename), ".webp") ||
 		strings.HasSuffix(strings.ToLower(filename), ".gif")
+	isVideo := reqType == "video" || strings.HasPrefix(contentType, "video/") || storage.IsVideoExtension(filename)
+	isAudio := reqType == "audio" || strings.HasPrefix(contentType, "audio/") || storage.IsAudioExtension(filename)
 
 	nodeID := strings.TrimSpace(r.FormValue("id"))
 	if nodeID == "" {
@@ -176,21 +180,37 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 		titleVal = strings.TrimSuffix(filename, ext)
 	}
 
-	if isImage {
+	if isImage || isVideo || isAudio {
 		asset, err := h.storageMgr.SaveUploadedFile(projectID, filename, file)
 		if err != nil {
-			jsonErr(w, "保存图片失败: "+err.Error(), 500)
+			jsonErr(w, "保存媒体文件失败: "+err.Error(), 500)
 			return
 		}
 
+		nodeType := "image"
+		if isVideo {
+			nodeType = "video"
+		} else if isAudio {
+			nodeType = "audio"
+		}
+
 		if widthVal <= 0 || heightVal <= 0 {
-			if asset.Width > 0 && asset.Height > 0 {
-				ratio := float64(asset.Width) / float64(asset.Height)
-				widthVal = 320.0
-				heightVal = math.Round(widthVal / ratio)
-			} else {
-				widthVal = 320.0
-				heightVal = 240.0
+			switch nodeType {
+			case "video":
+				widthVal = 360.0
+				heightVal = 235.0
+			case "audio":
+				widthVal = 300.0
+				heightVal = 118.0
+			default:
+				if asset.Width > 0 && asset.Height > 0 {
+					ratio := float64(asset.Width) / float64(asset.Height)
+					widthVal = 320.0
+					heightVal = math.Round(widthVal / ratio)
+				} else {
+					widthVal = 320.0
+					heightVal = 240.0
+				}
 			}
 		}
 
@@ -209,8 +229,8 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 		}
 
 		if existingCount > 0 {
-			_, err = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET width=?, height=?, title=?, data=? WHERE id=?",
-				widthVal, heightVal, titleVal, string(dataJSON), nodeID)
+			_, err = database.ExecWrite(projectDB, "UPDATE canvas_nodes SET type=?, width=?, height=?, title=?, data=? WHERE id=?",
+				nodeType, widthVal, heightVal, titleVal, string(dataJSON), nodeID)
 			if err != nil {
 				jsonErr(w, err.Error(), 500)
 				return
@@ -228,7 +248,7 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 
 		node := models.CanvasNode{
 			ID:     nodeID,
-			Type:   "image",
+			Type:   nodeType,
 			X:      xVal,
 			Y:      yVal,
 			Width:  widthVal,
