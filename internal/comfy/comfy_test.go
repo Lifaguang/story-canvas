@@ -1274,6 +1274,42 @@ func TestMultiVideoAudioExpansionAndTrackIsolation(t *testing.T) {
 	}
 }
 
+func TestMiniMaxH3MRPromptDetection(t *testing.T) {
+	wfJSON := `{
+		"92": {"class_type": "SaveVideo", "inputs": {"video": ["130", 0]}},
+		"125": {"class_type": "SamplerCustomAdvanced", "inputs": {"guider": ["126", 0]}},
+		"126": {"class_type": "BasicGuider", "inputs": {"conditioning": ["136", 0]}},
+		"130": {"class_type": "CreateVideo", "inputs": {"images": ["122", 0]}},
+		"136": {
+			"class_type": "MiniMaxH3ReferenceToVideo",
+			"inputs": {
+				"prompt": ["138", 0],
+				"ref_images.ref_image_0": ["149", 0],
+				"ref_videos.ref_video_0": ["148", 0],
+				"ref_video_audios.ref_video_audio_0": ["148", 1],
+				"ref_audios.ref_audio_0": ["152", 0]
+			}
+		},
+		"138": {
+			"class_type": "PrimitiveStringMultiline",
+			"inputs": {"value": "orig prompt"},
+			"_meta": {"title": "Input Text (Prompt)"}
+		},
+		"147": {"class_type": "LoadVideo", "inputs": {"file": "a.mp4"}},
+		"148": {"class_type": "GetVideoComponents", "inputs": {"video": ["147", 0]}},
+		"149": {"class_type": "LoadImage", "inputs": {"image": "a.png"}},
+		"152": {"class_type": "LoadAudio", "inputs": {"audio": "a.mp3"}}
+	}`
+
+	summary, err := ParseAndAnalyzeWorkflow(wfJSON)
+	if err != nil {
+		t.Fatalf("ParseAndAnalyzeWorkflow failed: %v", err)
+	}
+	if summary.SuggestedMapping.Prompt == nil || summary.SuggestedMapping.Prompt.NodeID != "138" || summary.SuggestedMapping.Prompt.Field != "value" {
+		t.Fatalf("expected prompt mapped to 138.value, got %+v", summary.SuggestedMapping.Prompt)
+	}
+}
+
 
 
 

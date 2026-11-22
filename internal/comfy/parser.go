@@ -372,7 +372,9 @@ func autoDetectMapping(sortedIDs []string, rawNodes map[string]rawComfyNode) mod
 
 		if strings.Contains(upperTitle, "SC_PROMPT") ||
 			strings.Contains(upperTitle, "正向提示") ||
-			upperTitle == "USER PROMPT" ||
+			strings.Contains(upperTitle, "USER_PROMPT") ||
+			strings.Contains(upperTitle, "USER PROMPT") ||
+			upperTitle == "INPUT TEXT (PROMPT)" ||
 			upperTitle == "POSITIVE PROMPT" {
 			if f := pickPositiveStringField(rn); f != "" && m.Prompt == nil {
 				m.Prompt = &models.ComfyFieldRef{NodeID: id, Field: f}
