@@ -747,11 +747,11 @@ export default function ComfySettingsSection() {
                 style={{
                   flex: 1,
                   minHeight: 0,
-                  overflowY: 'auto',
+                  overflow: 'hidden',
                   padding: '14px 16px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '12px',
+                  gap: '10px',
                 }}
               >
 
@@ -1036,6 +1036,11 @@ export default function ComfySettingsSection() {
                 border: '1px solid var(--border)',
                 width: '100%',
                 minWidth: 0,
+                flex: 1,
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
                 boxSizing: 'border-box',
               }}
             >
@@ -1056,7 +1061,7 @@ export default function ComfySettingsSection() {
                 onChangeValue={handleUpdateWorkflowNodeValue}
                 onToggleExposed={handleToggleExposed}
                 onQuickAssignRole={handleQuickAssignRole}
-                maxHeight="66vh"
+                fillHeight
               />
             </div>
           )}
@@ -1088,6 +1093,9 @@ export default function ComfySettingsSection() {
                   background: 'var(--surface-subtle)',
                   border: '1px solid var(--border)',
                   width: '100%',
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: 'auto',
                   minWidth: 0,
                   boxSizing: 'border-box',
                 }}

@@ -16,6 +16,7 @@ interface ComfyNodeInspectorProps {
   ignoredNodes?: string[]
   onToggleIgnoreNode?: (nodeId: string) => void
   maxHeight?: string
+  fillHeight?: boolean
 }
 
 function isSameRef(a: ComfyFieldRef | undefined, nodeId: string, field: string): boolean {
@@ -54,6 +55,7 @@ export default function ComfyNodeInspector({
   ignoredNodes = [],
   onToggleIgnoreNode,
   maxHeight = '420px',
+  fillHeight = false,
 }: ComfyNodeInspectorProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [viewMode, setViewMode] = useState<'all' | 'editable'>('all')
@@ -264,9 +266,18 @@ export default function ComfyNodeInspector({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', minWidth: 0 }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px',
+        width: '100%',
+        minWidth: 0,
+        ...(fillHeight ? { flex: 1, minHeight: 0, height: '100%' } : {}),
+      }}
+    >
       {/* 顶部检索与过滤条 */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flexShrink: 0 }}>
         <div
           style={{
             flex: '1 1 180px',
@@ -338,7 +349,7 @@ export default function ComfyNodeInspector({
           display: 'flex',
           flexDirection: 'column',
           gap: '8px',
-          maxHeight,
+          ...(fillHeight ? { flex: 1, minHeight: 0 } : { maxHeight }),
           overflowY: 'auto',
           overflowX: 'hidden',
           paddingRight: '2px',
