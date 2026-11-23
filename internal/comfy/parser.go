@@ -42,6 +42,7 @@ type ExecParams struct {
 	UploadedVideos     []string
 	UploadedVideoSpecs []VideoInputSpec
 	UploadedAudio      []string
+	GuideFrameSeconds  []float64                 // 多帧引导(AddGuide)每张关键帧图对应的时间点(秒)，从第2张图(index 0)开始
 	ParamOverrides     map[string]map[string]any // nodeID -> fieldName -> value
 	IgnoredNodes       []string                  // 需要忽略(旁路)的节点 ID
 }
@@ -1079,9 +1080,17 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 	// 动态扩容：
 	// 1. 若工作流包含 AddGuide 关键帧引导链（如 MiniMax_H3_guide.json），且传入图片数超出模板预设槽位数，自动复制 AddGuide 引导模块串联到 BasicGuider 前；
 	// 2. 否则若模板为单图槽位，自动克隆 LoadImage 并按后缀编号递增连入下游动态端口（如 images.image_1 / ref_images.ref_image_1）。
+	if len(params.GuideFrameSeconds) > 0 && hasAddGuideNode(graph) {
+		applyGuideFrameSeconds(graph, mapping.Images, params.GuideFrameSeconds)
+	}
 	if len(mapping.Images) >= 1 && len(params.UploadedImages) > len(mapping.Images) {
 		if hasAddGuideNode(graph) {
-			expandAddGuideChain(graph, params.UploadedImages[len(mapping.Images):])
+			var extraSecs []float64
+			extraStart := len(mapping.Images) - 1
+			if extraStart >= 0 && extraStart < len(params.GuideFrameSeconds) {
+				extraSecs = params.GuideFrameSeconds[extraStart:]
+			}
+			expandAddGuideChain(graph, params.UploadedImages[len(mapping.Images):], extraSecs)
 		} else if len(mapping.Images) == 1 {
 			baseNodeID := mapping.Images[0].NodeID
 			for i := 1; i < len(params.UploadedImages); i++ {
@@ -1612,10 +1621,49 @@ func hasReferenceToVideoNode(graph map[string]map[string]any) bool {
 	return false
 }
 
+// applyGuideFrameSeconds 将画布配置的关键帧秒数注入模板中已有的 AddGuide -> MathExpression -> PrimitiveFloat 节点
+func applyGuideFrameSeconds(graph map[string]map[string]any, imgs []models.ComfyFieldRef, seconds []float64) {
+	if len(imgs) < 2 || len(seconds) == 0 {
+		return
+	}
+	for i := 1; i < len(imgs); i++ {
+		secIdx := i - 1
+		if secIdx >= len(seconds) || seconds[secIdx] < 0 {
+			continue
+		}
+		imgNodeID := imgs[i].NodeID
+		for _, node := range graph {
+			ct, _ := node["class_type"].(string)
+			if !strings.Contains(ct, "AddGuide") {
+				continue
+			}
+			inputs, _ := node["inputs"].(map[string]any)
+			if srcID, isLink := isLinkValue(inputs["image"]); !isLink || srcID != imgNodeID {
+				continue
+			}
+			if exprID, isExprLink := isLinkValue(inputs["frame_idx"]); isExprLink {
+				if exprNode, ok := graph[exprID]; ok {
+					exprInputs, _ := exprNode["inputs"].(map[string]any)
+					if secID, isSecLink := isLinkValue(exprInputs["values.a"]); isSecLink {
+						if secNode, ok2 := graph[secID]; ok2 {
+							if secInputs, ok3 := secNode["inputs"].(map[string]any); ok3 {
+								secInputs["value"] = seconds[secIdx]
+								break
+							}
+						}
+					}
+				}
+			}
+			inputs["frame_idx"] = int(seconds[secIdx]*24 + 0.5)
+			break
+		}
+	}
+}
+
 // expandAddGuideChain 当工作流使用 MiniMaxH3AddGuide 链式关键帧（如 MiniMax_H3_guide.json）且传入图片数多于模板槽位数时，
 // 自动复制「LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide」模块，
 // 将 positive 串联到最后一个引导节点并接入 BasicGuider，复用同一套 VAE/LATENT，且保持 audio 为空。
-func expandAddGuideChain(graph map[string]map[string]any, extraImages []string) {
+func expandAddGuideChain(graph map[string]map[string]any, extraImages []string, extraFrameSeconds []float64) {
 	if len(extraImages) == 0 {
 		return
 	}
@@ -1748,6 +1796,9 @@ func expandAddGuideChain(graph map[string]map[string]any, extraImages []string) 
 		nextSec := lastSec + 1.5
 		if totalDuration > 0 && nextSec > totalDuration {
 			nextSec = totalDuration
+		}
+		if idx < len(extraFrameSeconds) && extraFrameSeconds[idx] >= 0 {
+			nextSec = extraFrameSeconds[idx]
 		}
 		lastSec = nextSec
 

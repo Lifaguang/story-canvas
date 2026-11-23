@@ -82,6 +82,7 @@ export interface RunAiImageGenOptions {
   workflows?: ComfyWorkflowData[]
   excludedRefIds?: Set<string>
   videoMediaToggles?: Record<string, VideoMediaToggle>
+  guideFrameSeconds?: number[]
   paramOverrides?: Record<string, Record<string, any>>
   ignoredNodes?: string[]
   seedLocked?: boolean
@@ -101,6 +102,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
     workflows: initialWorkflows,
     excludedRefIds = new Set<string>(),
     videoMediaToggles = {},
+    guideFrameSeconds,
     paramOverrides = {},
     ignoredNodes = [],
     seedLocked = false,
@@ -191,6 +193,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       video_urls: videoSrcs.length > 0 ? videoSrcs : undefined,
       video_specs: videoSpecs.length > 0 ? videoSpecs : undefined,
       audio_urls: audioSrcs.length > 0 ? audioSrcs : undefined,
+      guide_frame_seconds: guideFrameSeconds && guideFrameSeconds.length > 0 ? guideFrameSeconds : undefined,
       media_mode: mediaMode,
       param_overrides: hasOverrides ? cleanOverrides : undefined,
       ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,

@@ -1351,14 +1351,24 @@ func TestMiniMaxH3GuideScaleUpAndScaleDown(t *testing.T) {
 		t.Fatalf("ParseAndAnalyzeWorkflow failed: %v", err)
 	}
 
-	// Case A: Scale UP from 2 images to 4 images
+	// Case A: Scale UP from 2 images to 4 images with custom GuideFrameSeconds
 	outUp, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
-		Category:       "video",
-		Prompt:         "four keyframes",
-		UploadedImages: []string{"k1.png", "k2.png", "k3.png", "k4.png"},
+		Category:          "video",
+		Prompt:            "four keyframes",
+		UploadedImages:    []string{"k1.png", "k2.png", "k3.png", "k4.png"},
+		GuideFrameSeconds: []float64{1.2, 2.4, 3.0},
 	})
 	if err != nil {
 		t.Fatalf("BuildExecutablePrompt(4) failed: %v", err)
+	}
+	if outUp["154"].(map[string]any)["inputs"].(map[string]any)["value"] != 1.2 {
+		t.Fatalf("expected 154 sec value 1.2, got %#v", outUp["154"])
+	}
+	if outUp["auto_guide_sec_1"].(map[string]any)["inputs"].(map[string]any)["value"] != 2.4 {
+		t.Fatalf("expected auto_guide_sec_1 value 2.4, got %#v", outUp["auto_guide_sec_1"])
+	}
+	if outUp["auto_guide_sec_2"].(map[string]any)["inputs"].(map[string]any)["value"] != 3.0 {
+		t.Fatalf("expected auto_guide_sec_2 value 3.0, got %#v", outUp["auto_guide_sec_2"])
 	}
 	if outUp["164"].(map[string]any)["inputs"].(map[string]any)["image"] != "k1.png" {
 		t.Fatalf("expected 164 image k1.png")

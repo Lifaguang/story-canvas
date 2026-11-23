@@ -615,8 +615,9 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 			IncludeVideo *bool  `json:"include_video"`
 			IncludeAudio *bool  `json:"include_audio"`
 		} `json:"video_specs"`
-		AudioURLs      []string                  `json:"audio_urls"`
-		MediaMode      string                    `json:"media_mode"`
+		AudioURLs         []string                  `json:"audio_urls"`
+		GuideFrameSeconds []float64                 `json:"guide_frame_seconds"`
+		MediaMode         string                    `json:"media_mode"`
 		ImageBase64    string                    `json:"image_base64"`
 		ParamOverrides map[string]map[string]any `json:"param_overrides"`
 		IgnoredNodes   []string                  `json:"ignored_nodes"`
@@ -769,6 +770,7 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		UploadedVideos:     uploadedVideos,
 		UploadedVideoSpecs: uploadedVideoSpecs,
 		UploadedAudio:      uploadedAudios,
+		GuideFrameSeconds:  req.GuideFrameSeconds,
 		ParamOverrides:     req.ParamOverrides,
 		IgnoredNodes:       req.IgnoredNodes,
 	})

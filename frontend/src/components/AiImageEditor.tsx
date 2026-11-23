@@ -64,6 +64,9 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
       ? parsedData.video_media_toggles
       : {},
   )
+  const [guideFrameSeconds, setGuideFrameSeconds] = useState<number[]>(() =>
+    Array.isArray(parsedData.guide_frame_seconds) ? parsedData.guide_frame_seconds : [],
+  )
   const [workflows, setWorkflows] = useState<ComfyWorkflowData[]>([])
   const [inspectedNodes, setInspectedNodes] = useState<ComfyNodeInfo[]>([])
   const [inspectLoading, setInspectLoading] = useState(false)
@@ -91,6 +94,7 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
       setVideoMediaToggles(
         d.video_media_toggles && typeof d.video_media_toggles === 'object' ? d.video_media_toggles : {},
       )
+      setGuideFrameSeconds(Array.isArray(d.guide_frame_seconds) ? d.guide_frame_seconds : [])
       setLocalError('')
       setSyncToast('')
       setActiveTab('compose')
@@ -368,6 +372,15 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
     if (promptSaveTimerRef.current) window.clearTimeout(promptSaveTimerRef.current)
     persistAiNodeData(nodeId, { prompt: prompt.trim() }, getNode, setNodes)
 
+    const isGuideWf = Boolean(workflowCaps.workflow?.workflow_json?.includes('AddGuide'))
+    const effectiveGuideSecs =
+      isGuideWf && activeRefImages.length >= 2
+        ? Array.from({ length: activeRefImages.length - 1 }, (_, i) => {
+            const v = guideFrameSeconds[i]
+            return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : Number(((i + 1) * 1.5).toFixed(2))
+          })
+        : undefined
+
     await runAiImageGeneration({
       nodeId,
       prompt: prompt.trim(),
@@ -376,6 +389,7 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
       workflows,
       excludedRefIds,
       videoMediaToggles,
+      guideFrameSeconds: effectiveGuideSecs,
       paramOverrides,
       ignoredNodes,
       seedLocked,
@@ -383,6 +397,18 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
       getEdges,
       getNode,
       setNodes,
+    })
+  }
+
+  const updateGuideFrameSecond = (guideIdx: number, val: number) => {
+    setGuideFrameSeconds((prev) => {
+      const next = [...prev]
+      while (next.length <= guideIdx) {
+        next.push(Number(((next.length + 1) * 1.5).toFixed(2)))
+      }
+      next[guideIdx] = Number.isFinite(val) && val >= 0 ? val : 0
+      persistAiNodeData(nodeId, { guide_frame_seconds: next }, getNode, setNodes)
+      return next
     })
   }
 
@@ -792,6 +818,80 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
                   : slotCount || undefined
               }
             />
+
+            {workflowCaps.workflow?.workflow_json?.includes('AddGuide') && activeRefImages.length >= 2 && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 8px',
+                  borderRadius: '6px',
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--border)',
+                  fontSize: '11px',
+                }}
+              >
+                <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>⏱ 关键帧时间点 (秒):</span>
+                <span
+                  style={{
+                    padding: '2px 6px',
+                    borderRadius: '4px',
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  图1: 0s (首帧)
+                </span>
+                {activeRefImages.slice(1).map((img, idx) => {
+                  const secVal =
+                    typeof guideFrameSeconds[idx] === 'number' && Number.isFinite(guideFrameSeconds[idx])
+                      ? guideFrameSeconds[idx]
+                      : Number(((idx + 1) * 1.5).toFixed(2))
+                  return (
+                    <label
+                      key={img.nodeId}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        background: 'var(--surface)',
+                        border: '1px solid var(--accent-border)',
+                        color: 'var(--text)',
+                      }}
+                      title={`第 ${idx + 2} 张关键帧 (${img.title}) 出现的秒数`}
+                    >
+                      <span>图{idx + 2}:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.1}
+                        value={secVal}
+                        onChange={(e) => {
+                          const raw = parseFloat(e.target.value)
+                          if (!Number.isNaN(raw)) updateGuideFrameSecond(idx, raw)
+                        }}
+                        style={{
+                          width: '48px',
+                          padding: '1px 4px',
+                          fontSize: '11px',
+                          fontFamily: 'var(--font-mono)',
+                          background: 'var(--surface-2)',
+                          border: '1px solid var(--border)',
+                          borderRadius: '3px',
+                          color: 'var(--text)',
+                        }}
+                      />
+                      <span style={{ color: 'var(--text-muted)' }}>s</span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
 
             {(refVideos.length > 0 || refAudio.length > 0) && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '-2px' }}>
