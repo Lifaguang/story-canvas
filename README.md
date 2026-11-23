@@ -118,6 +118,10 @@ Story Canvas 通过 Go 后端直接驱动 **ComfyUI**（默认地址 `http://127
 3. **采样步数 (`Steps`)、`CFG`、反向词与任意节点覆写 (`节点参数`)**：节点直接展示工作流内置默认 `Steps`、`CFG` 与固定展示的 `📌 exposed_params`；点击 **「节点参数」** 可查看并覆写当前工作流任意节点的任意超参。
 4. **锁种微调 (`Seed Lock`) 与随机抽卡**：生成满意构图后，点击节点上的 **「🎲 随机 / 🔒 锁种」** 按钮即可锁定当前 `seed_used` 微调提示词或节点参数。
 
+### 4. AI 视频多参融合与多帧关键帧引导
+1. **多参融合工作流（如 `MiniMax_H3_mr`）**：支持同时连入最多 9 张参考图、3 段参考视频与 3 段独立音频（总计 ≤12 槽）；后端按实际连线数量动态扩缩容 `LoadImage` / `LoadVideo`（配对 `GetVideoComponents`） / `LoadAudio`，0 输入自动断开；每段参考视频支持独立切换 **画面** 与 **原声** 轨道（`:both` / `:video` / `:audio`）。
+2. **多帧关键帧引导（如 `MiniMax_H3_guide`）**：支持 2~N 张有序图片，第 1 张进 `ref_images`（0 秒首帧与身份锁定 `<Picture 1>`），第 2~N 张动态克隆并串联 `LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide`；每张图可在卡片内独立设置 `⏱ 关键帧时间点 (秒)`，`节点参数` 面板通过 `/api/comfy/preview-nodes` 实时同步扩缩容后的完整节点图。
+
 ---
 
 ## 四、 本地开发、构建与测试
@@ -159,9 +163,47 @@ cd frontend && npm run build
 
 ## 五、 AI Agent (Antigravity) × ComfyUI 本地深度联动与部署
 
-Story Canvas 内置了面向本地 AI 助手的环回直连通道（`127.0.0.1` + `X-Local-Agent: antigravity`）与 SSE 实时画布同步机制，通过 [`scripts/sc-agent.mjs`](./scripts/sc-agent.mjs) 可直接打通 **Antigravity → Story Canvas → ComfyUI** 完整创作闭环（剧本分镜 → ComfyUI 出图 → 视觉质检迭代 → 多模态/多帧 AI 生视频 → 实时落盘推送画布）。
+Story Canvas 内置了面向本地 AI 助手的环回直连通道（`127.0.0.1` + `X-Local-Agent: antigravity`）与 SSE 实时画布同步机制，通过 [`scripts/sc-agent.mjs`](./scripts/sc-agent.mjs) 可直接打通 **Antigravity → Story Canvas → ComfyUI** 完整创作闭环（剧本分镜 → 资产出图 → 视觉质检迭代 → 多参/多帧 AI 生视频 → 实时落盘推送画布）。
 
-### 1. 常用 CLI 命令速查
+### 1. AI 协作工作流分工与防误用规范（两层约定）
+
+在日常使用 Antigravity 联动 ComfyUI 出图/出视频时，采用 **「默认资产先行管线 + 例外显式指定」** 两层约定，防止模型误选工作流、写错参考标签或盲目批量跑图浪费显存：
+
+#### 第一层：固定默认工作流分工（常规任务默认遵守，无需每次重复说明）
+
+整体遵循 **资产先行 → 多参主力出片 → 关键帧精准兜底** 的主流工业流程：
+
+| 制作阶段 / 镜头类型 | 默认主用工作流（及备选） | 适用场景与核心要点 |
+| :--- | :--- | :--- |
+| **1. 角色 / 场景 / 道具从零生图** | **主用 `image_qwen_image_2_1_t2i`**<br>备选：`minimax_h3_image_t2i` | 先做出角色定妆照/三视图、核心场景参考图与关键道具图，作为全片复用资产 |
+| **2. 改图 / 换装 / 角色进场景合成** | **主用 `image_qwen_image_2_1_image_edit`**<br>备选：`image_minimax_h3_image_edit` | 用于局部精修、服装道具替换，或为高要求核心镜头先合成精准的关键帧定妆图 |
+| **3. 常规分镜视频（约 80% 镜头，默认主力）** | **默认 `MiniMax_H3_mr`**（多参视频） | 传入角色图 + 场景图（+ 可选参考运镜视频/音频），解耦身份与表演，适合对话、走位、日常表演与批量分镜 |
+| **4. 强控构图 / 首尾帧 / 镜头续写（约 20% 镜头）** | **`MiniMax_H3_guide`**（多帧引导） | 仅在需要精确首尾帧过渡、指定时间点命中画面、或将前段视频末尾帧接入 `frame_idx=0` 续写时使用 |
+| **5. 纯脑补无参考空镜** | **`video_minimax_h3_t2v`**（纯文生视频） | 仅在没有任何角色/场景/参考图资产时使用 |
+
+#### 第二层：派活例外点名 + 批量生成前确认
+
+1. **只说例外**：常规任务自动按第一层执行；需要切换模型（如指定换用 H3 Image 生图/改图）、强控时间点（如指定 `MiniMax_H3_guide` 卡 `1.5s / 3.0s / 4.5s`）、锁种微调或调整参数（时长、分辨率、加速 LoRA 开关）时，在对话中一句话点名即可。
+2. **批量出图 / 出视频前先确认清单**：在真正触发 ComfyUI 批量渲染前，Agent 应先输出精简执行计划，待用户确认后再开跑：
+   * 选用的**工作流名称**（显式指定 `--workflow`，并先通过 `comfy-workflows` / `comfy-preview` 核验）
+   * 接入的**参考资产与顺序**（明确每张图对应的 `<Picture N>` / `<imageN>`、参考视频轨 `:both` / `:video` / `:audio`、关键帧秒数）
+   * 核心 **Prompt 与参数覆写**（分辨率/比例、视频时长、是否开启加速等）
+
+#### 配套避坑与提效补充
+
+* **标签严格对齐，切勿混用**：
+  * Qwen Edit 系列按工作流规范使用 `<image1>` / `<image2>`；
+  * MiniMax H3 系列按接入 `MiniMaxH3ReferenceToVideo` 的先后顺序使用 `<Picture 1>`、`<Video 1>`、`<Audio 1>`；
+  * 在 `MiniMax_H3_guide` 中，仅第 1 张图接入 `ref_images`（绑定 `<Picture 1>`），第 2~N 张图仅作为 `AddGuide` 时间线锚点，**不要在 Prompt 中错误引用未接入 `ref_images` 的 `<Picture 2>`**。
+* **先质检、先单测，再批量**：
+  * 角色/场景图生成后，Agent 应先读取落盘原图做视觉质检（核验五官、画风与服装一致性），确认达标后再批量连入视频工作流；
+  * 批量出视频前，优先先跑 1 条短时长或加速模式试片，验证身份保真与运镜节奏后再放量生成。
+* **原地重抽优先，避免画布堆积废卡**：
+  * 抽卡不满意微调 Prompt/种子时，默认使用 `--node <nodeId>` 在原节点原地覆盖重跑；仅当需要保留原版做版本对比时才新建节点。
+* **全局视觉规范卡与资产分区**：
+  * 新项目开工前建议先在画布建一张「全局视觉规范」文档卡（锁定画幅 `16:9` / `9:16`、画风基调、默认视频时长与加速开关），并将节点按「角色资产」「场景与道具」「剧本分镜」「视频成片」分 Group、统一标题前缀（如 `角色-主角-定妆`、`场景-雨夜巷口`、`S01-推镜对话`），便于 Agent 通过 `canvas --summary` 精准连线不出错。
+
+### 2. 常用 CLI 命令速查
 ```bash
 # 查看 ComfyUI 状态、GPU/显存 与 已安装工作流
 node ./scripts/sc-agent.mjs comfy-status
@@ -209,6 +251,6 @@ node ./scripts/sc-agent.mjs gen-video \
   --overrides '{"132":{"value":5}}'
 ```
 
-### 2. 迁移到其他电脑部署
+### 3. 迁移到其他电脑部署
 1. **克隆仓库与迁移数据**：克隆本仓库，若需保留历史画布与媒体资产，拷贝 `./data/` 目录即可；也可在客户端使用「导出整板」导出包含资产的 JSON 包，再在新环境「导入整板」。
 2. **挂载 Skill 技能文件**：将 [`skills/story-canvas/SKILL.md`](./skills/story-canvas/SKILL.md) 复制或软链接到目标助手的技能目录（如 `~/.gemini/config/skills/story-canvas/SKILL.md`），如有路径差异替换其中项目路径即可。

@@ -14,6 +14,39 @@ Always use the zero-dependency CLI bridge:
 
 ---
 
+## Workflow Selection & Collaboration Rules (Mandatory)
+
+Follow this **two-tier workflow governance** on every task to avoid picking the wrong ComfyUI workflow, misaligning reference tags, or wasting GPU time:
+
+### Tier 1 — Fixed Default Workflow Matrix (Asset-First Pipeline)
+Always build reusable character/scene/prop reference assets first, then generate storyboard videos. Unless the user explicitly asks for another workflow, **always pass `--workflow` explicitly** using these defaults:
+
+| Stage / Task Type | Default Primary Workflow | Fallback / Exception | Notes |
+| :--- | :--- | :--- | :--- |
+| **1. Character / Scene / Prop T2I** | `image_qwen_image_2_1_t2i` | `minimax_h3_image_t2i` | Build reusable character sheets, scenes, and props first. *(Note: `minimax_h3_image_t2i` injects prompts via `{input text}` placeholder substitution, so `prompt_ref: null` in `comfy-workflows` is normal.)* |
+| **2. Image Edit / Outfit Swap / Multi-Ref Compositing** | `image_qwen_image_2_1_image_edit` | `image_minimax_h3_image_edit` | Local edits, outfit/prop swaps, or pre-compositing hero keyframes. Use `<image1>` / `<image2>` tags for Qwen Edit. |
+| **3. Standard Storyboard Video (~80% of shots, Default)** | `MiniMax_H3_mr` | — | **Default video workflow.** Multimodal reference video (character + scene + optional prop/motion video/audio) using `<Picture N>`, `<Video N>`, `<Audio N>`. |
+| **4. Precision Keyframe / Start-End / Continuation (~20%)** | `MiniMax_H3_guide` | — | Use **only** when exact timestamp anchoring, first-to-last frame transitions, or video continuation (`frame_idx=0`) is required. |
+| **5. Pure Reference-Free T2V** | `video_minimax_h3_t2v` | — | Use **only** when no character/scene/prop visual references are involved. |
+
+### Tier 2 — Explicit Exceptions & Mandatory Pre-Batch Confirmation
+1. **Follow explicit user overrides**: Switch to fallback workflows (e.g. H3 Image), `MiniMax_H3_guide` timestamps, seed locks, or custom overrides whenever the user specifies them.
+2. **Confirm before batch generation**: Before triggering batch ComfyUI image or video renders, present a short execution checklist and wait for user approval:
+   - Exact **workflow name** (verified via `comfy-workflows` / `comfy-preview`).
+   - Ordered **reference assets & tag mapping** (`<image1>/<image2>` or `<Picture 1>/<Video 1>/<Audio 1>`, video track modes `:both`/`:video`/`:audio`, and `guide-seconds` if using `MiniMax_H3_guide`).
+   - Core **prompts & key `--overrides`** (aspect ratio/resolution, duration, acceleration LoRA toggle, etc.).
+
+### Guardrails & Canvas Hygiene
+- **Strict Prompt-Tag Alignment**:
+  - Qwen Edit uses `<image1>` / `<image2>`.
+  - MiniMax H3 uses `<Picture 1>`, `<Video 1>`, `<Audio 1>` strictly in the connection order wired into `MiniMaxH3ReferenceToVideo`.
+  - On `MiniMax_H3_guide`, only image 1 enters `ref_images` (`<Picture 1>`); images 2..N are `AddGuide` timeline anchors only — **never reference unattached `<Picture 2>`** in the prompt unless additional `ref_images` slots are wired.
+- **Visual QA & Pilot Shot First**: Always inspect generated asset images with `view_file` on `asset_path` before chaining them into video; before batch video rendering, prefer a single short/fast pilot clip to confirm identity and pacing.
+- **In-Place Retry by Default**: When refining an unsatisfactory image/video, regenerate in place via `--node <nodeId>` rather than spawning duplicate clutter nodes, unless the user requests side-by-side comparisons.
+- **Global Style Card & Canvas Grouping**: For new projects, maintain a `全局视觉规范` document node (aspect ratio `16:9`/`9:16`, art style, default video duration, acceleration setting), group nodes cleanly (`角色资产`, `场景与道具`, `剧本分镜`, `视频成片`), and use clear title prefixes (e.g. `角色-林默-定妆`, `场景-雨夜巷口`, `S01-推镜对话`).
+
+---
+
 ## Core Orchestration Playbook (Antigravity × Story Canvas × ComfyUI)
 
 When asked to turn a story/idea into storyboards, keyframe art, or AI videos on Story Canvas, follow this closed-loop workflow:
@@ -23,19 +56,17 @@ When asked to turn a story/idea into storyboards, keyframe art, or AI videos on 
    - Run `comfy-workflows` to inspect exact workflow names, categories (`t2i`, `edit`, `multi`, `universal`, `video`), `has_add_guide`, and `has_ref_to_video`. Never guess workflow names or node IDs.
 2. **Read or Build Story Graph (`document` nodes)**
    - Use `canvas --project "<name>" --summary` for a compact map of existing nodes, media asset paths, and edges without huge base64 payloads.
-   - Use `get-doc` / `context` to inspect upstream lore, character definitions, and storyboards; use `add-doc` or `batch-add-doc` to lay out scene/shot scripts.
-3. **Generate & Visually Verify Images (`gen-image`)**
+   - Use `get-doc` / `context` to inspect upstream lore, character definitions, and storyboards; use `add-doc` or `batch-add-doc` to lay out the `全局视觉规范` card and scene/shot scripts.
+3. **Generate & Visually Verify Assets (`gen-image`)**
+   - Default to `--workflow "image_qwen_image_2_1_t2i"` (T2I) and `--workflow "image_qwen_image_2_1_image_edit"` (Edit/Compositing) unless the user specifies H3 Image.
    - Prefer `gen-image` over `add-ai-image --auto-gen`: `gen-image` creates the `ai_image` node, connects upstream edges, runs ComfyUI directly, streams progress, saves the result onto the canvas node (with SSE push), and returns `asset_path` on disk.
-   - **Visual QA Loop**: Inspect generated images directly with `view_file` on the returned `asset_path` to verify character identity, framing, and consistency. If an image needs refinement, re-run `gen-image --node <nodeId>` with an improved prompt, locked `--seed`, or `--overrides` until satisfied.
+   - **Visual QA Loop**: Inspect generated images directly with `view_file` on the returned `asset_path` to verify character identity, framing, and consistency. If an image needs refinement, re-run `gen-image --node <nodeId>` in place with an improved prompt, locked `--seed`, or `--overrides` until satisfied.
 4. **Chain into Multimodal or Multi-Frame AI Videos (`gen-video`)**
    - **Before overriding workflow node params** (e.g. video duration, Lightning LoRA toggle, steps, resolution), run `comfy-preview <workflow> --images N --videos ...` to see the exact live node IDs and valid options.
-   - **Multimodal Reference Video** (e.g. `MiniMax_H3_mr`): pass `--ref-images`, `--ref-videos "vid1:both,vid2:video"` (to keep video 1's picture+sound while using only video 2's motion/color with its audio disconnected), and `--ref-audio`.
-   - **Multi-Frame Keyframe Video** (e.g. `MiniMax_H3_guide` / `video_minimax_h3_multiframe_reference`): pass 2–9 ordered `--ref-images` and `--guide-seconds "1.5,3.0,4.5"`. Story Canvas automatically clones `LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide` modules and wires them cleanly into `BasicGuider`.
-   - **Prompt Convention for MiniMax H3**:
-     - `<Picture 1>`, `<Video 1>`, `<Audio 1>` bind to inputs connected to `MiniMaxH3ReferenceToVideo` (`ref_images` / `ref_videos` / `ref_audios`) in connection order.
-     - On `AddGuide` workflows, image 1 is `<Picture 1>` (0s first frame / identity anchor), and images 2..N anchor specific timestamps on the timeline (`guide_frame_seconds`).
+   - **Default Multimodal Reference Video** (`MiniMax_H3_mr`): pass `--workflow "MiniMax_H3_mr"`, `--ref-images`, optional `--ref-videos "vid1:both,vid2:video"` (to keep video 1's picture+sound while using only video 2's motion/color with its audio disconnected), and `--ref-audio`.
+   - **Multi-Frame Keyframe Video** (`MiniMax_H3_guide`, only when precision keyframes/start-end/continuation are needed): pass 2–9 ordered `--ref-images` and `--guide-seconds "1.5,3.0,4.5"`. Story Canvas automatically clones `LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide` modules and wires them cleanly into `BasicGuider`.
 5. **Keep the Canvas Clean & Navigable**
-   - Use `group --title "<scene>" --nodes "id1,id2,..."` to frame a shot sequence neatly.
+   - Use `group --title "<scene>" --nodes "id1,id2,..."` to frame asset and shot sequences neatly.
    - Use `focus <nodeId>` when you want the user's open desktop window to pan directly to the final output.
 
 ---
@@ -95,10 +126,11 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-preview "MiniMax_H3_mr"
 
 ### 3. End-to-End AI Image Generation (`gen-image`)
 ```bash
-# Text-to-image (auto-selects default t2i workflow)
+# Text-to-image (primary default: image_qwen_image_2_1_t2i; fallback: minimax_h3_image_t2i)
 node /home/guang/story-canvas/scripts/sc-agent.mjs gen-image \
   --project "<projectNameOrId>" \
-  --title "分镜 01：雨夜天台" \
+  --workflow "image_qwen_image_2_1_t2i" \
+  --title "场景-雨夜天台" \
   --prompt "Cinematic wide shot, cyberpunk rooftops in pouring rain, neon reflections, 35mm film" \
   --from <scriptDocNodeId> \
   --ratio 16:9
