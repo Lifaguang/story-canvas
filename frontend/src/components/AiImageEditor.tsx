@@ -786,7 +786,11 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
               refImages={refImages}
               excludedRefIds={excludedRefIds}
               onToggleExclude={toggleExcludeRef}
-              maxRefSlots={slotCount === 1 ? undefined : slotCount || undefined}
+              maxRefSlots={
+                slotCount === 1 || workflowCaps.workflow?.workflow_json?.includes('AddGuide')
+                  ? undefined
+                  : slotCount || undefined
+              }
             />
 
             {(refVideos.length > 0 || refAudio.length > 0) && (
@@ -908,7 +912,10 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
               </div>
             )}
 
-            {workflowCaps.workflow && slotCount > 1 && activeRefImages.length > slotCount && (
+            {workflowCaps.workflow &&
+              slotCount > 1 &&
+              !workflowCaps.workflow.workflow_json?.includes('AddGuide') &&
+              activeRefImages.length > slotCount && (
               <div className="ai-editor-banner warning">
                 <span>
                   ⚠️ 已连接 {activeRefImages.length} 张参考图，当前固定多槽模板仅有 {slotCount} 个槽位，第 {slotCount + 1}～{activeRefImages.length} 张不会生效
