@@ -157,45 +157,58 @@ cd frontend && npm run build
 
 ---
 
-## 五、 AI Agent (Antigravity) 本地直连与跨机器部署
+## 五、 AI Agent (Antigravity) × ComfyUI 本地深度联动与部署
 
-Story Canvas 内置了面向本地 AI 编程助手的环回直连通道（`127.0.0.1` + `X-Local-Agent: antigravity`）与 SSE 实时画布同步机制。
+Story Canvas 内置了面向本地 AI 助手的环回直连通道（`127.0.0.1` + `X-Local-Agent: antigravity`）与 SSE 实时画布同步机制，通过 [`scripts/sc-agent.mjs`](./scripts/sc-agent.mjs) 可直接打通 **Antigravity → Story Canvas → ComfyUI** 完整创作闭环（剧本分镜 → ComfyUI 出图 → 视觉质检迭代 → 多模态/多帧 AI 生视频 → 实时落盘推送画布）。
 
 ### 1. 常用 CLI 命令速查
 ```bash
-# 查看所有项目列表
-node ./scripts/sc-agent.mjs projects
+# 查看 ComfyUI 状态、GPU/显存 与 已安装工作流
+node ./scripts/sc-agent.mjs comfy-status
+node ./scripts/sc-agent.mjs comfy-workflows
 
-# 批量创建多个文档节点（支持直接传项目名称，自动纵向排列并聚焦）
-node ./scripts/sc-agent.mjs batch-add-doc \
-  --project "国风" \
-  --json '[{"title":"标题1","summary":"提要1","roles":"角色A","content":"# 正文1"},{"title":"标题2","summary":"提要2","content":"# 正文2"}]'
+# 直接从磁盘导入 ComfyUI Export (API) 工作流（自动识别分类与节点映射）
+node ./scripts/sc-agent.mjs comfy-import --file /path/to/MiniMax_H3_guide.json --name "MiniMax_H3_guide"
 
-# 创建单个文档节点并挂载连线
-node ./scripts/sc-agent.mjs add-doc \
-  --project "国风" \
-  --title "新场次" \
-  --summary "场次摘要" \
-  --content "# 正文内容" \
-  --from <上游节点ID> --edge-type inherit
+# 预览动态扩缩容后的 ComfyUI 节点图（查看 auto_guide_* / auto_vid_* 等真实节点 ID 与参数选项）
+node ./scripts/sc-agent.mjs comfy-preview "MiniMax_H3_guide" --images 4 --guide-seconds "1.5,3.0,4.5"
 
-# 上传本地图片并连线
-node ./scripts/sc-agent.mjs add-image \
+# 精简查看项目画布拓扑（附带本地资产 asset_path，便于 Agent 视觉检查）
+node ./scripts/sc-agent.mjs canvas --project "AI生图实验项目" --summary
+
+# 统一上传本地图片 / 视频 / 音频 / 文档并自动建卡连线
+node ./scripts/sc-agent.mjs add-media --project "AI生图实验项目" --file /path/to/clip.mp4 --title "运镜参考"
+
+# 端到端 AI 生图（自动创建节点、连线、调用 ComfyUI、流式输出步进、落盘推送画布并返回本地原图路径）
+node ./scripts/sc-agent.mjs gen-image \
   --project "AI生图实验项目" \
-  --file /path/to/image.jpg \
-  --title "分镜图 01" \
-  --from <上游节点ID> --edge-type reference
+  --workflow "image_qwen_image_2_1_image_edit" \
+  --title "角色定妆分镜" \
+  --ref-images "<charImgNodeId>,<sceneImgNodeId>" \
+  --prompt "保持<image1>角色外貌，置于<image2>赛博雨夜街景中"
 
-# 创建 AI 生图卡片（若带 --from 与 --auto-gen，会先确保连线建立再触发前端自动调用 ComfyUI 生图）
-node ./scripts/sc-agent.mjs add-ai-image \
+# 端到端 AI 生视频 —— 模式 A：多参融合（支持 :both / :video / :audio 音视频轨独立开关）
+node ./scripts/sc-agent.mjs gen-video \
   --project "AI生图实验项目" \
-  --title "AI 分镜" \
-  --prompt "Cinematic cyberpunk..." \
-  --ratio 16:9 \
-  --from <上游节点ID> \
-  --auto-gen
+  --workflow "MiniMax_H3_mr" \
+  --title "多参视频：色彩+运镜" \
+  --ref-images "<charImgNodeId>" \
+  --ref-videos "<vid1NodeId>:both,<vid2NodeId>:video" \
+  --ref-audio "<bgmNodeId>" \
+  --prompt "保持<Picture 1>身份，采用<Video 1>色彩与环境音，参考<Video 2>运镜" \
+  --overrides '{"132":{"value":5},"146":{"value":true}}'
+
+# 端到端 AI 生视频 —— 模式 B：多帧关键帧（自动克隆 AddGuide 模块并注入每张图的秒数）
+node ./scripts/sc-agent.mjs gen-video \
+  --project "AI生图实验项目" \
+  --workflow "MiniMax_H3_guide" \
+  --title "四关键帧连贯镜头" \
+  --ref-images "<shot1Id>,<shot2Id>,<shot3Id>,<shot4Id>" \
+  --guide-seconds "1.5,3.0,4.5" \
+  --prompt "Starting from <Picture 1>, smooth cinematic cuts across keyframes..." \
+  --overrides '{"132":{"value":5}}'
 ```
 
 ### 2. 迁移到其他电脑部署
-1. **克隆仓库与迁移数据**：克隆本仓库，若需保留历史画布与图片资产，拷贝 `./data/` 目录即可；也可在客户端使用「导出整板」导出包含图片资产的 JSON 包，再在新环境「导入整板」。
+1. **克隆仓库与迁移数据**：克隆本仓库，若需保留历史画布与媒体资产，拷贝 `./data/` 目录即可；也可在客户端使用「导出整板」导出包含资产的 JSON 包，再在新环境「导入整板」。
 2. **挂载 Skill 技能文件**：将 [`skills/story-canvas/SKILL.md`](./skills/story-canvas/SKILL.md) 复制或软链接到目标助手的技能目录（如 `~/.gemini/config/skills/story-canvas/SKILL.md`），如有路径差异替换其中项目路径即可。
