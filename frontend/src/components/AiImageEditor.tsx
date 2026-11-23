@@ -143,7 +143,31 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
     Object.values(paramOverrides).reduce((sum, fMap) => sum + Object.keys(fMap || {}).length, 0) +
     ignoredNodes.length
 
-  // 解析并同步当前激活工作流的 ComfyUI 实时节点 Schema
+  const activeVideoSpecs = refVideos
+    .filter((v) => !excludedRefIds.has(v.nodeId))
+    .map((v) => {
+      const t = videoMediaToggles[v.nodeId] || {}
+      return { include_video: t.video !== false, include_audio: t.audio !== false }
+    })
+    .filter((sp) => sp.include_video || sp.include_audio)
+  const activeAudioCount = refAudio.filter((a) => !excludedRefIds.has(a.nodeId)).length
+  const isGuideWf = Boolean(workflowCaps.workflow?.workflow_json?.includes('AddGuide'))
+  const activeGuideSecs =
+    isGuideWf && activeRefImages.length >= 2
+      ? Array.from({ length: activeRefImages.length - 1 }, (_, i) => {
+          const v = guideFrameSeconds[i]
+          return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : Number(((i + 1) * 1.5).toFixed(2))
+        })
+      : []
+  const previewDepsKey = JSON.stringify({
+    wfId: workflowCaps.workflow?.id || '',
+    imgCount: activeRefImages.length,
+    vidSpecs: activeVideoSpecs,
+    audCount: activeAudioCount,
+    guideSecs: activeGuideSecs,
+  })
+
+  // 解析并同步当前激活工作流的 ComfyUI 实时动态节点 Schema（含自动扩容/裁剪后的节点）
   useEffect(() => {
     const activeWf = workflowCaps.workflow
     if (!activeWf) {
@@ -155,7 +179,13 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
     let alive = true
     setInspectLoading(true)
     comfyApi
-      .inspectWorkflow(activeWf.id)
+      .previewNodes({
+        workflow_id: activeWf.id,
+        image_count: activeRefImages.length,
+        video_specs: activeVideoSpecs,
+        audio_count: activeAudioCount,
+        guide_frame_seconds: activeGuideSecs,
+      })
       .then((res) => {
         if (alive && Array.isArray(res?.nodes) && res.nodes.length > 0) {
           setInspectedNodes(res.nodes)
@@ -168,7 +198,7 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
     return () => {
       alive = false
     }
-  }, [workflowCaps.workflow?.id, workflowCaps.workflow?.workflow_json])
+  }, [workflowCaps.workflow?.id, workflowCaps.workflow?.workflow_json, previewDepsKey])
 
   // 清理防抖定时器
   useEffect(() => {

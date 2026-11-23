@@ -264,6 +264,87 @@ func (h *RouterHandler) handleInspectComfyWorkflow(w http.ResponseWriter, r *htt
 	})
 }
 
+func (h *RouterHandler) handlePreviewComfyNodes(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		WorkflowID string `json:"workflow_id"`
+		ImageCount int    `json:"image_count"`
+		VideoSpecs []struct {
+			IncludeVideo bool `json:"include_video"`
+			IncludeAudio bool `json:"include_audio"`
+		} `json:"video_specs"`
+		AudioCount        int       `json:"audio_count"`
+		GuideFrameSeconds []float64 `json:"guide_frame_seconds"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, "解析预览请求失败: "+err.Error(), 400)
+		return
+	}
+
+	wf, err := getComfyWorkflowByID(req.WorkflowID)
+	if err != nil {
+		jsonErr(w, "未找到该工作流模板", 404)
+		return
+	}
+
+	imgs := make([]string, 0, req.ImageCount)
+	for i := 0; i < req.ImageCount; i++ {
+		imgs = append(imgs, fmt.Sprintf("preview_img_%d.png", i+1))
+	}
+	vidSpecs := make([]comfy.VideoInputSpec, 0, len(req.VideoSpecs))
+	for i, sp := range req.VideoSpecs {
+		if !sp.IncludeVideo && !sp.IncludeAudio {
+			continue
+		}
+		vidSpecs = append(vidSpecs, comfy.VideoInputSpec{
+			Filename:     fmt.Sprintf("preview_vid_%d.mp4", i+1),
+			IncludeVideo: sp.IncludeVideo,
+			IncludeAudio: sp.IncludeAudio,
+		})
+	}
+	auds := make([]string, 0, req.AudioCount)
+	for i := 0; i < req.AudioCount; i++ {
+		auds = append(auds, fmt.Sprintf("preview_aud_%d.mp3", i+1))
+	}
+
+	promptMap, _, err := comfy.BuildExecutablePrompt(wf.WorkflowJSON, wf.Mapping, comfy.ExecParams{
+		Category:           wf.Category,
+		Prompt:             "",
+		Seed:               -1,
+		UploadedImages:     imgs,
+		UploadedVideoSpecs: vidSpecs,
+		UploadedAudio:      auds,
+		GuideFrameSeconds:  req.GuideFrameSeconds,
+	})
+	if err != nil {
+		// 若无法预构建（如 0 图给纯编辑模板），回退到原始静态模板检查
+		summary, perr := comfy.ParseAndAnalyzeWorkflow(wf.WorkflowJSON)
+		if perr != nil {
+			jsonErr(w, err.Error(), 400)
+			return
+		}
+		enriched := comfy.EnrichNodesWithObjectInfo(getComfyBaseURL(), summary.Nodes)
+		jsonOK(w, map[string]any{"ok": true, "nodes": enriched})
+		return
+	}
+
+	previewBytes, err := json.Marshal(promptMap)
+	if err != nil {
+		jsonErr(w, err.Error(), 500)
+		return
+	}
+	summary, err := comfy.ParseAndAnalyzeWorkflow(string(previewBytes))
+	if err != nil {
+		jsonErr(w, err.Error(), 400)
+		return
+	}
+
+	enrichedNodes := comfy.EnrichNodesWithObjectInfo(getComfyBaseURL(), summary.Nodes)
+	jsonOK(w, map[string]any{
+		"ok":    true,
+		"nodes": enrichedNodes,
+	})
+}
+
 func (h *RouterHandler) handleListComfyWorkflows(w http.ResponseWriter, r *http.Request) {
 	list, err := listComfyWorkflowsFromDB()
 	if err != nil {

@@ -400,6 +400,18 @@ export const comfyApi = {
       `/comfy/workflows/${encodeURIComponent(id)}/inspect`,
     ),
 
+  previewNodes: (params: {
+    workflow_id: string
+    image_count: number
+    video_specs?: Array<{ include_video: boolean; include_audio: boolean }>
+    audio_count?: number
+    guide_frame_seconds?: number[]
+  }) =>
+    req<{ ok: boolean; nodes: ComfyNodeInfo[] }>('/comfy/preview-nodes', {
+      method: 'POST',
+      body: params,
+    }),
+
   getWorkflows: () => req<ComfyWorkflowData[]>('/comfy/workflows'),
 
   createWorkflow: (wf: Partial<ComfyWorkflowData>) =>
