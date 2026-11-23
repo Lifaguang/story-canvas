@@ -1310,6 +1310,101 @@ func TestMiniMaxH3MRPromptDetection(t *testing.T) {
 	}
 }
 
+func TestMiniMaxH3GuideScaleUpAndScaleDown(t *testing.T) {
+	wfJSON := `{
+		"92": {"class_type": "SaveVideo", "inputs": {"video": ["130", 0]}},
+		"119": {"class_type": "VAELoader", "inputs": {"vae_name": "v.safetensors"}},
+		"120": {"class_type": "VAELoader", "inputs": {"vae_name": "a.safetensors"}},
+		"125": {"class_type": "SamplerCustomAdvanced", "inputs": {"guider": ["126", 0], "latent_image": ["136", 1]}},
+		"126": {"class_type": "BasicGuider", "inputs": {"conditioning": ["147", 0]}},
+		"130": {"class_type": "CreateVideo", "inputs": {"images": ["122", 0]}},
+		"131": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(a*24)", "values.a": ["132", 0]}},
+		"132": {"class_type": "PrimitiveFloat", "inputs": {"value": 3}},
+		"136": {
+			"class_type": "MiniMaxH3ReferenceToVideo",
+			"inputs": {
+				"prompt": ["138", 0],
+				"length": ["131", 1],
+				"ref_images.ref_image_0": ["164", 0]
+			}
+		},
+		"138": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "orig"}, "_meta": {"title": "Input Text (Prompt)"}},
+		"147": {
+			"class_type": "MiniMaxH3AddGuide",
+			"inputs": {
+				"frame_idx": ["153", 1],
+				"positive": ["136", 0],
+				"latent": ["136", 1],
+				"vae": ["119", 0],
+				"audio_vae": ["120", 0],
+				"image": ["157", 0]
+			}
+		},
+		"153": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(a*24)", "values.a": ["154", 0]}},
+		"154": {"class_type": "PrimitiveFloat", "inputs": {"value": 1.5}},
+		"157": {"class_type": "LoadImage", "inputs": {"image": "f2.png"}},
+		"164": {"class_type": "LoadImage", "inputs": {"image": "f1.png"}}
+	}`
+
+	summary, err := ParseAndAnalyzeWorkflow(wfJSON)
+	if err != nil {
+		t.Fatalf("ParseAndAnalyzeWorkflow failed: %v", err)
+	}
+
+	// Case A: Scale UP from 2 images to 4 images
+	outUp, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
+		Category:       "video",
+		Prompt:         "four keyframes",
+		UploadedImages: []string{"k1.png", "k2.png", "k3.png", "k4.png"},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt(4) failed: %v", err)
+	}
+	if outUp["164"].(map[string]any)["inputs"].(map[string]any)["image"] != "k1.png" {
+		t.Fatalf("expected 164 image k1.png")
+	}
+	if outUp["157"].(map[string]any)["inputs"].(map[string]any)["image"] != "k2.png" {
+		t.Fatalf("expected 157 image k2.png")
+	}
+	if _, ok := outUp["auto_guide_1"]; !ok {
+		t.Fatalf("expected auto_guide_1 to be cloned")
+	}
+	if _, ok := outUp["auto_guide_2"]; !ok {
+		t.Fatalf("expected auto_guide_2 to be cloned")
+	}
+	g2Inputs := outUp["auto_guide_2"].(map[string]any)["inputs"].(map[string]any)
+	if posLink, _ := g2Inputs["positive"].([]any); len(posLink) == 0 || posLink[0] != "auto_guide_1" {
+		t.Fatalf("expected auto_guide_2 positive linked to auto_guide_1, got %#v", g2Inputs["positive"])
+	}
+	if _, hasAudio := g2Inputs["audio"]; hasAudio {
+		t.Fatalf("expected cloned AddGuide audio to remain empty")
+	}
+	guiderCond := outUp["126"].(map[string]any)["inputs"].(map[string]any)["conditioning"].([]any)
+	if guiderCond[0] != "auto_guide_2" {
+		t.Fatalf("expected BasicGuider 126 conditioning wired to auto_guide_2, got %#v", guiderCond)
+	}
+
+	// Case B: Scale DOWN from 2 images to 1 image -> BasicGuider must wire to ["136", 0] (positive), NOT ["136", 1] (latent)!
+	outDown, _, err := BuildExecutablePrompt(wfJSON, summary.SuggestedMapping, ExecParams{
+		Category:       "video",
+		Prompt:         "single keyframe",
+		UploadedImages: []string{"only1.png"},
+	})
+	if err != nil {
+		t.Fatalf("BuildExecutablePrompt(1) failed: %v", err)
+	}
+	if _, exists := outDown["157"]; exists {
+		t.Fatalf("expected 157 to be removed")
+	}
+	if _, exists := outDown["147"]; exists {
+		t.Fatalf("expected 147 AddGuide to be bypassed/removed")
+	}
+	downCond := outDown["126"].(map[string]any)["inputs"].(map[string]any)["conditioning"].([]any)
+	if len(downCond) < 2 || downCond[0] != "136" || int(downCond[1].(float64)) != 0 {
+		t.Fatalf("expected BasicGuider 126 conditioning wired to [136, 0], got %#v", downCond)
+	}
+}
+
 
 
 

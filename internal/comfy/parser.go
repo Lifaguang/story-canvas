@@ -66,7 +66,11 @@ func isLinkValue(v any) (string, bool) {
 			okStr = true
 		}
 	}
-	_, okIdx := arr[1].(float64)
+	okIdx := false
+	switch arr[1].(type) {
+	case float64, int:
+		okIdx = true
+	}
 	return srcID, okStr && okIdx && srcID != ""
 }
 
@@ -896,7 +900,39 @@ func detachUnusedImageChain(graph map[string]map[string]any, rootNodeID string) 
 
 	sort.Strings(guideIDs)
 	for _, gid := range guideIDs {
-		bypassIgnoredNode(graph, gid)
+		gNode, exists := graph[gid]
+		if !exists {
+			continue
+		}
+		gInputs, _ := gNode["inputs"].(map[string]any)
+		var posLink any
+		for _, pk := range []string{"positive", "previous_guide", "conditioning"} {
+			if val, ok := gInputs[pk]; ok {
+				if _, isLink := isLinkValue(val); isLink {
+					posLink = val
+					break
+				}
+			}
+		}
+		for otherID, otherNode := range graph {
+			if otherID == gid {
+				continue
+			}
+			otherInputs, ok := otherNode["inputs"].(map[string]any)
+			if !ok {
+				continue
+			}
+			for fk, fv := range otherInputs {
+				if srcID, isLink := isLinkValue(fv); isLink && srcID == gid {
+					if posLink != nil {
+						otherInputs[fk] = posLink
+					} else {
+						delete(otherInputs, fk)
+					}
+				}
+			}
+		}
+		delete(graph, gid)
 	}
 }
 
@@ -1040,22 +1076,29 @@ func BuildExecutablePrompt(rawJSON string, mapping models.ComfyWorkflowMapping, 
 		}
 	}
 
-	// 单图槽位动态扩容：若模板只配置了 1 个 LoadImage，但画布接入了多张图，自动克隆 LoadImage 并按后缀编号递增连入下游动态端口（如 images.image_1 / images.image1 / images.image0）
-	if len(mapping.Images) == 1 && len(params.UploadedImages) > 1 {
-		baseNodeID := mapping.Images[0].NodeID
-		for i := 1; i < len(params.UploadedImages); i++ {
-			if strings.TrimSpace(params.UploadedImages[i]) != "" {
-				expandImageSlot(graph, baseNodeID, i, params.UploadedImages[i])
+	// 动态扩容：
+	// 1. 若工作流包含 AddGuide 关键帧引导链（如 MiniMax_H3_guide.json），且传入图片数超出模板预设槽位数，自动复制 AddGuide 引导模块串联到 BasicGuider 前；
+	// 2. 否则若模板为单图槽位，自动克隆 LoadImage 并按后缀编号递增连入下游动态端口（如 images.image_1 / ref_images.ref_image_1）。
+	if len(mapping.Images) >= 1 && len(params.UploadedImages) > len(mapping.Images) {
+		if hasAddGuideNode(graph) {
+			expandAddGuideChain(graph, params.UploadedImages[len(mapping.Images):])
+		} else if len(mapping.Images) == 1 {
+			baseNodeID := mapping.Images[0].NodeID
+			for i := 1; i < len(params.UploadedImages); i++ {
+				if strings.TrimSpace(params.UploadedImages[i]) != "" {
+					expandImageSlot(graph, baseNodeID, i, params.UploadedImages[i])
+				}
 			}
 		}
 	}
 
-	// 多图槽位自动裁剪：接入 N (>0) 张图时，自动剥离多余的空闲 LoadImage 槽位（仅在 universal/DetachUnusedImages 时才允许 0 图剥离）
+	// 多图槽位自动裁剪：接入 N (>0) 张图时，自动剥离多余的空闲 LoadImage 槽位与对应 AddGuide 节点；
+	// 在 universal 或 ReferenceToVideo 工作流中，0 张图也允许剥离。
 	if len(params.UploadedImages) > 0 {
 		for i := len(params.UploadedImages); i < len(mapping.Images); i++ {
 			detachUnusedImageChain(graph, mapping.Images[i].NodeID)
 		}
-	} else if mapping.DetachUnusedImages || params.Category == "universal" {
+	} else if mapping.DetachUnusedImages || params.Category == "universal" || hasReferenceToVideoNode(graph) {
 		for i := 0; i < len(mapping.Images); i++ {
 			detachUnusedImageChain(graph, mapping.Images[i].NodeID)
 		}
@@ -1548,6 +1591,234 @@ func injectExtraMediaInputs(graph map[string]map[string]any, videos []VideoInput
 		}
 	}
 }
+
+func hasAddGuideNode(graph map[string]map[string]any) bool {
+	for _, node := range graph {
+		ct, _ := node["class_type"].(string)
+		if strings.Contains(ct, "AddGuide") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasReferenceToVideoNode(graph map[string]map[string]any) bool {
+	for _, node := range graph {
+		ct, _ := node["class_type"].(string)
+		if strings.Contains(ct, "ReferenceToVideo") || strings.Contains(ct, "Ref2V") {
+			return true
+		}
+	}
+	return false
+}
+
+// expandAddGuideChain 当工作流使用 MiniMaxH3AddGuide 链式关键帧（如 MiniMax_H3_guide.json）且传入图片数多于模板槽位数时，
+// 自动复制「LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide」模块，
+// 将 positive 串联到最后一个引导节点并接入 BasicGuider，复用同一套 VAE/LATENT，且保持 audio 为空。
+func expandAddGuideChain(graph map[string]map[string]any, extraImages []string) {
+	if len(extraImages) == 0 {
+		return
+	}
+
+	// 1. 找到链尾的 AddGuide 节点（即下游消费它输出的不是另一个 AddGuide）
+	guideSet := make(map[string]bool)
+	for id, node := range graph {
+		ct, _ := node["class_type"].(string)
+		if strings.Contains(ct, "AddGuide") {
+			guideSet[id] = true
+		}
+	}
+	if len(guideSet) == 0 {
+		return
+	}
+
+	referencedByGuide := make(map[string]bool)
+	for id := range guideSet {
+		inputs, _ := graph[id]["inputs"].(map[string]any)
+		for _, pk := range []string{"positive", "previous_guide"} {
+			if srcID, isLink := isLinkValue(inputs[pk]); isLink && guideSet[srcID] {
+				referencedByGuide[srcID] = true
+			}
+		}
+	}
+
+	var tailGuideID string
+	sortedGuides := make([]string, 0, len(guideSet))
+	for id := range guideSet {
+		sortedGuides = append(sortedGuides, id)
+	}
+	sort.Strings(sortedGuides)
+	for _, id := range sortedGuides {
+		if !referencedByGuide[id] {
+			tailGuideID = id
+			break
+		}
+	}
+	if tailGuideID == "" {
+		tailGuideID = sortedGuides[len(sortedGuides)-1]
+	}
+
+	// 2. 探测总时长（秒），用于保证新增关键帧的秒数不超过视频总时长
+	totalDuration := 0.0
+	for _, node := range graph {
+		ct, _ := node["class_type"].(string)
+		if !strings.Contains(ct, "ReferenceToVideo") {
+			continue
+		}
+		inputs, _ := node["inputs"].(map[string]any)
+		if lenSrc, ok := isLinkValue(inputs["length"]); ok {
+			if exprNode, ok2 := graph[lenSrc]; ok2 {
+				exprInputs, _ := exprNode["inputs"].(map[string]any)
+				if durSrc, ok3 := isLinkValue(exprInputs["values.a"]); ok3 {
+					if durNode, ok4 := graph[durSrc]; ok4 {
+						durInputs, _ := durNode["inputs"].(map[string]any)
+						if v, ok5 := durInputs["value"].(float64); ok5 && v > 0 {
+							totalDuration = v
+						}
+					}
+				}
+			}
+		}
+	}
+
+	nextUniqueID := func(prefix string) string {
+		idx := 1
+		for {
+			cand := fmt.Sprintf("%s_%d", prefix, idx)
+			if _, exists := graph[cand]; !exists {
+				return cand
+			}
+			idx++
+		}
+	}
+
+	// 3. 解析链尾 AddGuide 的模板结构（image, frame_idx -> expr -> secFloat）
+	tailNode := graph[tailGuideID]
+	tailInputs, _ := tailNode["inputs"].(map[string]any)
+	baseImgID, _ := isLinkValue(tailInputs["image"])
+	baseExprID, _ := isLinkValue(tailInputs["frame_idx"])
+	var baseSecID string
+	lastSec := 1.5
+	if baseExprID != "" {
+		if exprNode, ok := graph[baseExprID]; ok {
+			exprInputs, _ := exprNode["inputs"].(map[string]any)
+			if sID, ok2 := isLinkValue(exprInputs["values.a"]); ok2 {
+				baseSecID = sID
+				if secNode, ok3 := graph[baseSecID]; ok3 {
+					secInputs, _ := secNode["inputs"].(map[string]any)
+					if v, ok4 := secInputs["value"].(float64); ok4 {
+						lastSec = v
+					}
+				}
+			}
+		}
+	}
+
+	posPortKey := "positive"
+	if _, hasPrev := tailInputs["previous_guide"]; hasPrev {
+		posPortKey = "previous_guide"
+	}
+
+	curTailID := tailGuideID
+	for idx, imgName := range extraImages {
+		imgName = strings.TrimSpace(imgName)
+		if imgName == "" {
+			continue
+		}
+
+		// A. 克隆 LoadImage
+		newImgID := nextUniqueID("auto_guide_img")
+		if baseImgID != "" && graph[baseImgID] != nil {
+			if cloned := cloneGraphNode(graph[baseImgID]); cloned != nil {
+				if ci, ok := cloned["inputs"].(map[string]any); ok {
+					ci["image"] = imgName
+				}
+				graph[newImgID] = cloned
+			}
+		}
+		if _, exists := graph[newImgID]; !exists {
+			graph[newImgID] = map[string]any{
+				"class_type": "LoadImage",
+				"inputs":     map[string]any{"image": imgName},
+				"_meta":      map[string]any{"title": fmt.Sprintf("加载图像 #%d", idx+1)},
+			}
+		}
+
+		// B. 克隆 Frame Index (Second) + Math Expression（若模板存在）
+		nextSec := lastSec + 1.5
+		if totalDuration > 0 && nextSec > totalDuration {
+			nextSec = totalDuration
+		}
+		lastSec = nextSec
+
+		var newFrameIdxVal any
+		if baseExprID != "" && graph[baseExprID] != nil {
+			newExprID := nextUniqueID("auto_guide_expr")
+			clonedExpr := cloneGraphNode(graph[baseExprID])
+			if clonedExpr != nil {
+				if baseSecID != "" && graph[baseSecID] != nil {
+					newSecID := nextUniqueID("auto_guide_sec")
+					if clonedSec := cloneGraphNode(graph[baseSecID]); clonedSec != nil {
+						if si, ok := clonedSec["inputs"].(map[string]any); ok {
+							si["value"] = nextSec
+						}
+						graph[newSecID] = clonedSec
+						if ei, ok := clonedExpr["inputs"].(map[string]any); ok {
+							ei["values.a"] = []any{newSecID, 0}
+						}
+					}
+				}
+				graph[newExprID] = clonedExpr
+				// 保持与原 frame_idx 相同的输出槽位号
+				outSlot := 1
+				if arr, isArr := tailInputs["frame_idx"].([]any); isArr && len(arr) >= 2 {
+					if s, ok := arr[1].(float64); ok {
+						outSlot = int(s)
+					} else if s, ok := arr[1].(int); ok {
+						outSlot = s
+					}
+				}
+				newFrameIdxVal = []any{newExprID, outSlot}
+			}
+		}
+		if newFrameIdxVal == nil {
+			newFrameIdxVal = int(nextSec * 24)
+		}
+
+		// C. 克隆 AddGuide 并串联 positive，复用 VAE/LATENT，不接 audio
+		newGuideID := nextUniqueID("auto_guide")
+		clonedGuide := cloneGraphNode(tailNode)
+		if clonedGuide == nil {
+			continue
+		}
+		if gi, ok := clonedGuide["inputs"].(map[string]any); ok {
+			gi[posPortKey] = []any{curTailID, 0}
+			gi["image"] = []any{newImgID, 0}
+			gi["frame_idx"] = newFrameIdxVal
+			delete(gi, "audio")
+		}
+		graph[newGuideID] = clonedGuide
+
+		// D. 将原本连到 curTailID 的下游节点（如 BasicGuider.conditioning）改连到 newGuideID
+		for otherID, otherNode := range graph {
+			if otherID == newGuideID || otherID == curTailID {
+				continue
+			}
+			otherInputs, ok := otherNode["inputs"].(map[string]any)
+			if !ok {
+				continue
+			}
+			for fk, fv := range otherInputs {
+				if srcID, isLink := isLinkValue(fv); isLink && srcID == curTailID {
+					otherInputs[fk] = []any{newGuideID, 0}
+				}
+			}
+		}
+
+		curTailID = newGuideID
+	}
+}
+
 
 
 
