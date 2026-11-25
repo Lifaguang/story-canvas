@@ -183,6 +183,18 @@ function assetDiskPath(projectId, assetIdOrUrl) {
   return fs.existsSync(full) ? full : full
 }
 
+// 返回可供 view_file 直接查看的预览图路径（.exr 等不可直接查看的原图 -> 同名 _preview.png / _thumb.jpg）
+function assetViewPath(fullPath) {
+  if (!fullPath) return ''
+  const ext = path.extname(fullPath)
+  if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov'].includes(ext.toLowerCase())) return fullPath
+  const base = fullPath.slice(0, -ext.length)
+  for (const suffix of ['_preview.png', '_thumb.jpg']) {
+    if (fs.existsSync(base + suffix)) return base + suffix
+  }
+  return fullPath
+}
+
 async function calcPosition(projectId, fromNodeIds, flags, canvasCache = null, batchIndex = 0, batchTotal = 1) {
   if (flags.x !== undefined && flags.y !== undefined) {
     return { x: Number(flags.x), y: Number(flags.y) + batchIndex * 240 }
@@ -348,6 +360,7 @@ async function uploadMediaNode(projectId, filePath, opts = {}, canvasCache = nul
     url: parsedData.url || '',
     asset_id: parsedData.asset_id || '',
     asset_path: assetDiskPath(projectId, parsedData.asset_id || parsedData.url),
+    view_path: assetViewPath(assetDiskPath(projectId, parsedData.asset_id || parsedData.url)),
     width: created.width,
     height: created.height,
     node: created,
@@ -712,6 +725,7 @@ async function handleGenerateMedia(projectId, mediaMode, flags) {
         url: genRes.url,
         asset_id: genRes.asset_id,
         asset_path: assetDiskPath(projectId, genRes.asset_id || genRes.url),
+        view_path: assetViewPath(assetDiskPath(projectId, genRes.asset_id || genRes.url)),
         media_type: genRes.media_type || mediaMode,
         width: genRes.width,
         height: genRes.height,
@@ -964,6 +978,7 @@ async function main() {
         if (d.url) {
           item.url = d.url
           item.asset_path = assetDiskPath(projectId, d.asset_id || d.url)
+          item.view_path = assetViewPath(item.asset_path)
         }
         if (d.media_type) item.media_type = d.media_type
         if (d.prompt) item.prompt = String(d.prompt).slice(0, 120)
