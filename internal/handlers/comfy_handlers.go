@@ -10,6 +10,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -527,6 +528,14 @@ func (h *RouterHandler) handleGetComfyProgress(w http.ResponseWriter, r *http.Re
 	jsonOK(w, comfy.GetTaskProgress(taskID))
 }
 
+func (h *RouterHandler) handleListComfyTasks(w http.ResponseWriter, r *http.Request) {
+	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	if projectID == "" {
+		projectID = strings.TrimSpace(r.Header.Get("X-Project-ID"))
+	}
+	jsonOK(w, comfy.ListActiveTasks(projectID))
+}
+
 func (h *RouterHandler) resolveReferenceImageBytes(defaultProjectID string, ref string) ([]byte, string, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -678,20 +687,24 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	projectID := getProjectIDFromRequest(r)
 
 	var req struct {
-		TaskID         string                    `json:"task_id"`
-		WorkflowID     string                    `json:"workflow_id"`
-		Prompt         string                    `json:"prompt"`
-		NegativePrompt string                    `json:"negative_prompt"`
-		AspectRatio    string                    `json:"aspect_ratio"`
-		Size           string                    `json:"size"`
-		Width          int                       `json:"width"`
-		Height         int                       `json:"height"`
-		Steps          int                       `json:"steps"`
-		CFG            float64                   `json:"cfg"`
-		Seed           int64                     `json:"seed"`
-		ImageURLs      []string                  `json:"image_urls"`
-		VideoURLs      []string                  `json:"video_urls"`
-		VideoSpecs     []struct {
+		TaskID            string                    `json:"task_id"`
+		Async             bool                      `json:"async"`
+		NodeID            string                    `json:"node_id"`
+		Title             string                    `json:"title"`
+		NodeWidth         float64                   `json:"node_width"`
+		WorkflowID        string                    `json:"workflow_id"`
+		Prompt            string                    `json:"prompt"`
+		NegativePrompt    string                    `json:"negative_prompt"`
+		AspectRatio       string                    `json:"aspect_ratio"`
+		Size              string                    `json:"size"`
+		Width             int                       `json:"width"`
+		Height            int                       `json:"height"`
+		Steps             int                       `json:"steps"`
+		CFG               float64                   `json:"cfg"`
+		Seed              int64                     `json:"seed"`
+		ImageURLs         []string                  `json:"image_urls"`
+		VideoURLs         []string                  `json:"video_urls"`
+		VideoSpecs        []struct {
 			URL          string `json:"url"`
 			IncludeVideo *bool  `json:"include_video"`
 			IncludeAudio *bool  `json:"include_audio"`
@@ -699,9 +712,9 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 		AudioURLs         []string                  `json:"audio_urls"`
 		GuideFrameSeconds []float64                 `json:"guide_frame_seconds"`
 		MediaMode         string                    `json:"media_mode"`
-		ImageBase64    string                    `json:"image_base64"`
-		ParamOverrides map[string]map[string]any `json:"param_overrides"`
-		IgnoredNodes   []string                  `json:"ignored_nodes"`
+		ImageBase64       string                    `json:"image_base64"`
+		ParamOverrides    map[string]map[string]any `json:"param_overrides"`
+		IgnoredNodes      []string                  `json:"ignored_nodes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonErr(w, "解析生图请求失败: "+err.Error(), 400)
@@ -731,8 +744,6 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	}
 
 	baseURL := getComfyBaseURL()
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Minute)
-	defer cancel()
 
 	// 解析并上传参考图到 ComfyUI /upload/image
 	uploadedNames := make([]string, 0, len(rawRefs))
@@ -864,44 +875,220 @@ func (h *RouterHandler) handleComfyGenerate(w http.ResponseWriter, r *http.Reque
 	if taskID == "" {
 		taskID = uuid.New().String()
 	}
+	nodeID := strings.TrimSpace(req.NodeID)
+	titleOverride := strings.TrimSpace(req.Title)
+	promptText := strings.TrimSpace(req.Prompt)
 
-	imgBytes, outFilename, err := comfy.ExecuteWorkflow(ctx, baseURL, promptMap, wf.Mapping.OutputNodeID, taskID)
-	if err != nil {
-		jsonErr(w, err.Error(), 502)
-		return
-	}
-
-	if strings.TrimSpace(outFilename) == "" {
-		outFilename = "comfy_" + uuid.New().String()[:8] + ".png"
-	}
-	asset, err := h.storageMgr.SaveUploadedFile(projectID, outFilename, bytes.NewReader(imgBytes))
-	if err != nil {
-		jsonErr(w, "保存 ComfyUI 生成媒体到项目资产库失败: "+err.Error(), 500)
-		return
-	}
-
-	outW := asset.Width
-	outH := asset.Height
-	if outW == 0 {
-		outW = width
-	}
-	if outH == 0 {
-		outH = height
-	}
-	mediaType := "image"
-	if storage.IsVideoExtension(outFilename) {
-		mediaType = "video"
-	}
-
-	jsonOK(w, map[string]any{
-		"success":       true,
-		"url":           asset.URL,
-		"asset_id":      asset.ID,
-		"media_type":    mediaType,
-		"width":         outW,
-		"height":        outH,
-		"seed_used":     seedUsed,
-		"workflow_id":   wf.ID,
-		"workflow_name": wf.Name,
+	comfy.SetTaskProgress(taskID, comfy.TaskProgress{
+		ProjectID:    projectID,
+		CanvasNodeID: nodeID,
+		Status:       "queued",
+		Message:      "正在提交工作流到 ComfyUI...",
 	})
+
+	runTask := func(ctx context.Context) (map[string]any, int, error) {
+		imgBytes, outFilename, err := comfy.ExecuteWorkflow(ctx, baseURL, promptMap, wf.Mapping.OutputNodeID, taskID)
+		if err != nil {
+			comfy.SetTaskProgress(taskID, comfy.TaskProgress{
+				ProjectID:    projectID,
+				CanvasNodeID: nodeID,
+				Status:       "error",
+				Error:        err.Error(),
+				Message:      err.Error(),
+			})
+			return nil, 502, err
+		}
+
+		if strings.TrimSpace(outFilename) == "" {
+			outFilename = "comfy_" + uuid.New().String()[:8] + ".png"
+		}
+		asset, err := h.storageMgr.SaveUploadedFile(projectID, outFilename, bytes.NewReader(imgBytes))
+		if err != nil {
+			msg := "保存 ComfyUI 生成媒体到项目资产库失败: " + err.Error()
+			comfy.SetTaskProgress(taskID, comfy.TaskProgress{
+				ProjectID:    projectID,
+				CanvasNodeID: nodeID,
+				Status:       "error",
+				Error:        msg,
+				Message:      msg,
+			})
+			return nil, 500, fmt.Errorf("%s", msg)
+		}
+
+		outW := asset.Width
+		outH := asset.Height
+		if outW == 0 {
+			outW = width
+		}
+		if outH == 0 {
+			outH = height
+		}
+		mediaType := "image"
+		if storage.IsVideoExtension(outFilename) {
+			mediaType = "video"
+		}
+
+		res := map[string]any{
+			"success":       true,
+			"task_id":       taskID,
+			"url":           asset.URL,
+			"asset_id":      asset.ID,
+			"media_type":    mediaType,
+			"width":         outW,
+			"height":        outH,
+			"seed_used":     seedUsed,
+			"workflow_id":   wf.ID,
+			"workflow_name": wf.Name,
+		}
+
+		if nodeID != "" {
+			if err := h.persistGeneratedMediaToNode(projectID, nodeID, titleOverride, promptText, req.NodeWidth, res); err != nil {
+				msg := "写入画布节点失败: " + err.Error()
+				comfy.SetTaskProgress(taskID, comfy.TaskProgress{
+					ProjectID:    projectID,
+					CanvasNodeID: nodeID,
+					Status:       "error",
+					Error:        msg,
+					Message:      msg,
+				})
+				return nil, 500, fmt.Errorf("%s", msg)
+			}
+		}
+
+		comfy.SetTaskProgress(taskID, comfy.TaskProgress{
+			ProjectID:    projectID,
+			CanvasNodeID: nodeID,
+			Status:       "completed",
+			Message:      "生成完成",
+			Result:       res,
+		})
+		if nodeID != "" {
+			BroadcastCanvasEvent(projectID, nodeID)
+		}
+		return res, 200, nil
+	}
+
+	if req.Async {
+		go func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+			defer cancel()
+			_, _, _ = runTask(bgCtx)
+		}()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"accepted":   true,
+			"async":      true,
+			"task_id":    taskID,
+			"status":     "queued",
+			"project_id": projectID,
+			"node_id":    nodeID,
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	defer cancel()
+	res, statusCode, err := runTask(ctx)
+	if err != nil {
+		jsonErr(w, err.Error(), statusCode)
+		return
+	}
+	jsonOK(w, res)
+}
+
+func (h *RouterHandler) persistGeneratedMediaToNode(projectID, nodeID, titleOverride, promptText string, requestedCardWidth float64, res map[string]any) error {
+	if !database.EnsureProjectExists(projectID) {
+		return fmt.Errorf("项目不存在: %s", projectID)
+	}
+	projectDB, err := database.ProjectManager.GetProjectDB(projectID)
+	if err != nil {
+		return err
+	}
+
+	var existingTitle string
+	var existingWidth float64
+	var rawData string
+	err = projectDB.QueryRow("SELECT title, width, data FROM canvas_nodes WHERE id = ?", nodeID).
+		Scan(&existingTitle, &existingWidth, &rawData)
+	if err != nil {
+		return err
+	}
+
+	dataMap := map[string]any{}
+	if strings.TrimSpace(rawData) != "" {
+		_ = json.Unmarshal([]byte(rawData), &dataMap)
+	}
+
+	mediaType, _ := res["media_type"].(string)
+	isVideo := mediaType == "video"
+	outW, _ := res["width"].(int)
+	outH, _ := res["height"].(int)
+
+	finalTitle := existingTitle
+	if titleOverride != "" {
+		finalTitle = titleOverride
+	} else {
+		trimmed := strings.TrimSpace(existingTitle)
+		isDefault := trimmed == "" ||
+			trimmed == "AI 生图" ||
+			trimmed == "AI 生视频" ||
+			trimmed == "AI 视频" ||
+			trimmed == "新图片" ||
+			strings.HasPrefix(trimmed, "融合：") ||
+			strings.HasPrefix(trimmed, "编辑：")
+		if isDefault && promptText != "" {
+			prefix := ""
+			if isVideo {
+				prefix = "视频："
+			}
+			runes := []rune(promptText)
+			if len(runes) > 12 {
+				finalTitle = prefix + string(runes[:12]) + "..."
+			} else {
+				finalTitle = prefix + promptText
+			}
+		}
+	}
+
+	cardW := existingWidth
+	if requestedCardWidth >= 220 {
+		cardW = requestedCardWidth
+	} else if cardW < 220 {
+		if isVideo {
+			cardW = 360
+		} else {
+			cardW = 320
+		}
+	}
+	cardH := cardW
+	if outW > 0 && outH > 0 {
+		cardH = math.Max(120, math.Round(cardW/(float64(outW)/float64(outH))))
+	}
+
+	dataMap["title"] = finalTitle
+	dataMap["url"] = res["url"]
+	dataMap["asset_id"] = res["asset_id"]
+	dataMap["media_type"] = mediaType
+	dataMap["width"] = outW
+	dataMap["height"] = outH
+	dataMap["seed_used"] = res["seed_used"]
+	if existingWf, _ := dataMap["workflow_id"].(string); strings.TrimSpace(existingWf) == "" {
+		dataMap["workflow_id"] = res["workflow_id"]
+	}
+	dataMap["workflow_name"] = res["workflow_name"]
+	dataMap["autoGen"] = false
+	delete(dataMap, "base64")
+
+	nextBytes, err := json.Marshal(dataMap)
+	if err != nil {
+		return err
+	}
+
+	_, err = database.ExecWrite(
+		projectDB,
+		"UPDATE canvas_nodes SET width = ?, height = ?, title = ?, data = ? WHERE id = ?",
+		cardW, cardH, finalTitle, string(nextBytes), nodeID,
+	)
+	return err
 }

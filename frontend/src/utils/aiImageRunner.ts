@@ -147,33 +147,16 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
   const effectiveWorkflowId =
     workflowId === 'auto' && caps.workflow ? caps.workflow.id : workflowId
 
+  const curNode = getNode(nodeId)
+  const currentWidth = curNode?.style?.width ? Number(curNode.style.width) : 320
+  const targetCardWidth = currentWidth >= 220 ? currentWidth : mediaMode === 'video' ? 360 : 320
+
   const taskId = `comfy_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
   store.setAiGenTask(nodeId, {
     running: true,
     progress: '提交任务到 ComfyUI...',
     error: '',
   })
-
-  const pollTimer = window.setInterval(async () => {
-    try {
-      const prog = await comfyApi.getProgress(taskId)
-      if (prog.max_steps > 0 && prog.step > 0) {
-        useStore.getState().setAiGenTask(nodeId, {
-          running: true,
-          progress: `ComfyUI 采样中 ${prog.step} / ${prog.max_steps} 步...`,
-          error: '',
-        })
-      } else if (prog.message) {
-        useStore.getState().setAiGenTask(nodeId, {
-          running: true,
-          progress: prog.message,
-          error: '',
-        })
-      }
-    } catch {
-      // ignore transient polling error
-    }
-  }, 500)
 
   const cleanOverrides: Record<string, Record<string, any>> = {}
   for (const [nid, fm] of Object.entries(paramOverrides)) {
@@ -183,8 +166,11 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
   const resolvedAspectRatio = aspectRatio && aspectRatio.trim() ? aspectRatio.trim() : 'workflow'
 
   try {
-    const res = await comfyApi.generate({
+    const initialRes = await comfyApi.generate({
       task_id: taskId,
+      async: true,
+      node_id: nodeId,
+      node_width: targetCardWidth,
       workflow_id: effectiveWorkflowId,
       prompt: targetPrompt,
       aspect_ratio: resolvedAspectRatio,
@@ -199,14 +185,54 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
     })
 
+    let res = initialRes
+    if (initialRes.accepted && !initialRes.url) {
+      let idleStreak = 0
+      while (true) {
+        await new Promise((r) => window.setTimeout(r, 700))
+        try {
+          const prog = await comfyApi.getProgress(taskId)
+          if (prog.status === 'completed' && prog.result) {
+            res = prog.result
+            break
+          }
+          if (prog.status === 'error') {
+            throw new Error(prog.error || prog.message || 'ComfyUI 生成失败')
+          }
+          if (prog.status === 'idle') {
+            idleStreak += 1
+            if (idleStreak >= 15) {
+              throw new Error('后台任务状态丢失，请查看画布或 ComfyUI 队列')
+            }
+            continue
+          }
+          idleStreak = 0
+          const progressText =
+            prog.max_steps > 0 && prog.step > 0
+              ? `ComfyUI 采样中 ${prog.step} / ${prog.max_steps} 步...`
+              : prog.message || 'ComfyUI 处理中...'
+          useStore.getState().setAiGenTask(nodeId, {
+            running: true,
+            progress: progressText,
+            error: '',
+          })
+        } catch (pollErr: any) {
+          if (pollErr?.message && !String(pollErr.message).includes('Failed to fetch')) {
+            throw pollErr
+          }
+        }
+      }
+    }
+
     if (res && res.url) {
-      const curNode = getNode(nodeId)
-      const prevData = parseAiNodeData(curNode?.data)
+      const latestNode = getNode(nodeId)
+      const prevData = parseAiNodeData(latestNode?.data)
       const existingTitle = String(prevData.title || '').trim()
       const isDefaultTitle =
         !existingTitle ||
         existingTitle === 'AI 生图' ||
         existingTitle === 'AI 生视频' ||
+        existingTitle === 'AI 视频' ||
         existingTitle === '新图片' ||
         existingTitle.startsWith('融合：') ||
         existingTitle.startsWith('编辑：')
@@ -218,9 +244,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       const isVideoOut = res.media_type === 'video' || /\.(mp4|webm|mov|mkv|gif)(?:[?#]|$)/i.test(res.url)
       const imgWidth = res.width || (isVideoOut ? 1280 : 1024)
       const imgHeight = res.height || (isVideoOut ? 720 : 1024)
-      const currentWidth = curNode?.style?.width ? Number(curNode.style.width) : 320
-      const targetWidth = currentWidth >= 220 ? currentWidth : 320
-      const adaptiveHeight = Math.max(120, Math.round(targetWidth / (imgWidth / imgHeight)))
+      const adaptiveHeight = Math.max(120, Math.round(targetCardWidth / (imgWidth / imgHeight)))
 
       persistAiNodeData(
         nodeId,
@@ -243,7 +267,7 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
         },
         getNode,
         setNodes,
-        { title: newTitle, width: targetWidth, height: adaptiveHeight },
+        { title: newTitle, width: targetCardWidth, height: adaptiveHeight },
       )
       useStore.getState().clearAiGenTask(nodeId)
       return true
@@ -256,7 +280,5 @@ export async function runAiImageGeneration(opts: RunAiImageGenOptions): Promise<
       error: err?.message || 'ComfyUI 生成失败，请检查本地 ComfyUI 服务与工作流设置',
     })
     return false
-  } finally {
-    window.clearInterval(pollTimer)
   }
 }

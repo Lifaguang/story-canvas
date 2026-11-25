@@ -365,13 +365,33 @@ export interface ComfyConfigResponse {
   workflows: ComfyWorkflowData[]
 }
 
+export interface ComfyGenerateResult {
+  success?: boolean
+  accepted?: boolean
+  async?: boolean
+  task_id?: string
+  status?: string
+  url?: string
+  media_type?: 'image' | 'video'
+  asset_id?: string
+  width?: number
+  height?: number
+  seed_used?: number
+  workflow_id?: string
+  workflow_name?: string
+}
+
 export interface ComfyTaskProgress {
   task_id: string
+  project_id?: string
+  canvas_node_id?: string
   status: 'idle' | 'queued' | 'running' | 'completed' | 'error' | string
   step: number
   max_steps: number
   node_id?: string
   message?: string
+  error?: string
+  result?: ComfyGenerateResult
 }
 
 // 🎨 ComfyUI 工作流与生图引擎客户端
@@ -434,8 +454,17 @@ export const comfyApi = {
   getProgress: (taskId: string) =>
     req<ComfyTaskProgress>(`/comfy/progress/${encodeURIComponent(taskId)}`),
 
+  getActiveTasks: (projectId?: string) =>
+    req<ComfyTaskProgress[]>(
+      projectId ? `/comfy/tasks?project_id=${encodeURIComponent(projectId)}` : '/comfy/tasks',
+    ),
+
   generate: (params: {
     task_id?: string
+    async?: boolean
+    node_id?: string
+    title?: string
+    node_width?: number
     workflow_id?: string
     prompt: string
     negative_prompt?: string
@@ -456,17 +485,7 @@ export const comfyApi = {
     param_overrides?: Record<string, Record<string, any>>
     ignored_nodes?: string[]
   }) =>
-    req<{
-      success: boolean
-      url: string
-      media_type?: 'image' | 'video'
-      asset_id: string
-      width: number
-      height: number
-      seed_used: number
-      workflow_id: string
-      workflow_name: string
-    }>('/comfy/generate', {
+    req<ComfyGenerateResult>('/comfy/generate', {
       method: 'POST',
       body: params,
     }),

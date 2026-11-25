@@ -8,20 +8,14 @@ import (
 	"sync"
 	"time"
 
+	"story-canvas/internal/comfy"
 	"story-canvas/internal/database"
 	"story-canvas/internal/storage"
 )
 
 var canvasEventClients sync.Map
 
-// BroadcastCanvasEvent 向所有已连接的前端画布推送实时刷新与聚焦事件
-func BroadcastCanvasEvent(projectID string, highlightNodeID string) {
-	msg, _ := json.Marshal(map[string]any{
-		"project_id":        projectID,
-		"highlight_node_id": highlightNodeID,
-		"ts":                time.Now().UnixMilli(),
-	})
-	payload := string(msg)
+func pushSSEPayload(payload string) {
 	canvasEventClients.Range(func(key, _ any) bool {
 		ch := key.(chan string)
 		select {
@@ -30,6 +24,37 @@ func BroadcastCanvasEvent(projectID string, highlightNodeID string) {
 		}
 		return true
 	})
+}
+
+// BroadcastCanvasEvent 向所有已连接的前端画布推送实时刷新与聚焦事件
+func BroadcastCanvasEvent(projectID string, highlightNodeID string) {
+	msg, _ := json.Marshal(map[string]any{
+		"type":              "canvas_refresh",
+		"project_id":        projectID,
+		"highlight_node_id": highlightNodeID,
+		"ts":                time.Now().UnixMilli(),
+	})
+	pushSSEPayload(string(msg))
+}
+
+// BroadcastComfyProgress 向前端画布推送后台 ComfyUI 任务实时步进与完成事件（不触发整板刷新）
+func BroadcastComfyProgress(p comfy.TaskProgress) {
+	if p.CanvasNodeID == "" {
+		return
+	}
+	msg, _ := json.Marshal(map[string]any{
+		"type":       "comfy_progress",
+		"project_id": p.ProjectID,
+		"node_id":    p.CanvasNodeID,
+		"task_id":    p.TaskID,
+		"status":     p.Status,
+		"step":       p.Step,
+		"max_steps":  p.MaxSteps,
+		"message":    p.Message,
+		"error":      p.Error,
+		"ts":         time.Now().UnixMilli(),
+	})
+	pushSSEPayload(string(msg))
 }
 
 type RouterHandler struct {
@@ -44,6 +69,7 @@ func NewRouterHandler(storageMgr *storage.StorageManager) *RouterHandler {
 		mux:        http.NewServeMux(),
 	}
 	h.registerRoutes()
+	comfy.SetProgressObserver(BroadcastComfyProgress)
 	return h
 }
 
@@ -86,8 +112,11 @@ func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	h.mux.ServeHTTP(w, r)
 
-	// 外部本地 Agent 修改画布后自动推送 SSE 实时同步事件
-	if r.Header.Get("X-Local-Agent") != "" && r.URL.Path != "/api/canvas/notify" &&
+	// 外部本地 Agent 修改画布后自动推送 SSE 实时同步事件（生成与预览接口由后台进度/完成事件精确推送）
+	if r.Header.Get("X-Local-Agent") != "" &&
+		r.URL.Path != "/api/canvas/notify" &&
+		r.URL.Path != "/api/comfy/generate" &&
+		r.URL.Path != "/api/comfy/preview-nodes" &&
 		(r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) {
 		BroadcastCanvasEvent(r.Header.Get("X-Project-ID"), r.Header.Get("X-Highlight-Node"))
 	}
@@ -167,6 +196,7 @@ func (h *RouterHandler) registerRoutes() {
 	m.HandleFunc("PUT /api/comfy/workflows/{id}", h.handleUpdateComfyWorkflow)
 	m.HandleFunc("DELETE /api/comfy/workflows/{id}", h.handleDeleteComfyWorkflow)
 	m.HandleFunc("GET /api/comfy/progress/{taskId}", h.handleGetComfyProgress)
+	m.HandleFunc("GET /api/comfy/tasks", h.handleListComfyTasks)
 	m.HandleFunc("POST /api/comfy/generate", h.handleComfyGenerate)
 
 	// 搜索

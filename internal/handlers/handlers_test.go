@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"story-canvas/internal/database"
 	"story-canvas/internal/storage"
@@ -343,6 +344,56 @@ func TestComfyWorkflowsAndEndToEndGenerate(t *testing.T) {
 	assetOnDisk := filepath.Join(tmp, "data", "projects", proj.ID, "assets", genResp.AssetID)
 	if _, err := os.Stat(assetOnDisk); err != nil {
 		t.Fatalf("expected generated comfy image saved to project assets: %v", err)
+	}
+
+	// 5.5 测试异步 /api/comfy/generate + 脱离 HTTP 请求自动写回画布节点 + /api/comfy/progress 轮询
+	createAsyncNode := doJSONReq(t, router, "POST", "/api/nodes", proj.ID, map[string]any{
+		"id":    "ai-async-1",
+		"type":  "ai_image",
+		"title": "AI 生图",
+		"data":  `{"prompt":"霓虹雨夜","workflow_id":"auto"}`,
+	})
+	if createAsyncNode.Code != 200 {
+		t.Fatalf("create async node failed status=%d body=%s", createAsyncNode.Code, createAsyncNode.Body.String())
+	}
+
+	asyncTaskID := "test-async-task-1"
+	asyncRec := doJSONReq(t, router, "POST", "/api/comfy/generate", proj.ID, map[string]any{
+		"task_id":      asyncTaskID,
+		"async":        true,
+		"node_id":      "ai-async-1",
+		"prompt":       "霓虹雨夜街景特写镜头",
+		"aspect_ratio": "16:9",
+		"image_urls":   []string{makeSampleDataURI()},
+	})
+	if asyncRec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted for async generate, got status=%d body=%s", asyncRec.Code, asyncRec.Body.String())
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	var finalProg struct {
+		Status string         `json:"status"`
+		Result map[string]any `json:"result"`
+		Error  string         `json:"error"`
+	}
+	for time.Now().Before(deadline) {
+		pStatusRec := doJSONReq(t, router, "GET", "/api/comfy/progress/"+asyncTaskID, proj.ID, nil)
+		if pStatusRec.Code != 200 {
+			t.Fatalf("progress poll failed status=%d", pStatusRec.Code)
+		}
+		_ = json.Unmarshal(pStatusRec.Body.Bytes(), &finalProg)
+		if finalProg.Status == "completed" || finalProg.Status == "error" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if finalProg.Status != "completed" || finalProg.Result == nil || finalProg.Result["asset_id"] == "" {
+		t.Fatalf("expected async task completed with asset result, got: %+v", finalProg)
+	}
+
+	canvasRec := doJSONReq(t, router, "GET", "/api/canvas", proj.ID, nil)
+	if canvasRec.Code != 200 || !strings.Contains(canvasRec.Body.String(), `"ai-async-1"`) || !strings.Contains(canvasRec.Body.String(), finalProg.Result["asset_id"].(string)) {
+		t.Fatalf("expected async generated asset persisted on canvas node, got: %s", canvasRec.Body.String())
 	}
 
 	// 6. max_nodes 与 max_upstream_nodes 双字段兼容

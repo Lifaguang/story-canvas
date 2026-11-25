@@ -27,24 +27,57 @@ type ComfyHealthStatus struct {
 	VRAMFreeGB   float64 `json:"vram_free_gb,omitempty"`
 }
 
-// TaskProgress 记录正在执行的 ComfyUI 采样步进状态
+// TaskProgress 记录正在执行的 ComfyUI 采样步进与完成结果状态
 type TaskProgress struct {
-	TaskID   string `json:"task_id"`
-	Status   string `json:"status"` // "queued" | "running" | "completed" | "error"
-	Step     int    `json:"step"`
-	MaxSteps int    `json:"max_steps"`
-	NodeID   string `json:"node_id,omitempty"`
-	Message  string `json:"message,omitempty"`
+	TaskID       string         `json:"task_id"`
+	ProjectID    string         `json:"project_id,omitempty"`
+	CanvasNodeID string         `json:"canvas_node_id,omitempty"`
+	Status       string         `json:"status"` // "queued" | "running" | "completed" | "error"
+	Step         int            `json:"step"`
+	MaxSteps     int            `json:"max_steps"`
+	NodeID       string         `json:"node_id,omitempty"`
+	Message      string         `json:"message,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Result       map[string]any `json:"result,omitempty"`
+	UpdatedAt    int64          `json:"updated_at,omitempty"`
 }
 
-var taskProgressMap sync.Map
+var (
+	taskProgressMap    sync.Map
+	progressObserverMu sync.RWMutex
+	progressObserver   func(TaskProgress)
+)
+
+// SetProgressObserver 注册全局任务进度监听回调（用于 SSE 实时广播到画布前端）
+func SetProgressObserver(fn func(TaskProgress)) {
+	progressObserverMu.Lock()
+	progressObserver = fn
+	progressObserverMu.Unlock()
+}
 
 func SetTaskProgress(taskID string, p TaskProgress) {
 	if taskID == "" {
 		return
 	}
+	if prev, ok := taskProgressMap.Load(taskID); ok {
+		old := prev.(TaskProgress)
+		if p.ProjectID == "" {
+			p.ProjectID = old.ProjectID
+		}
+		if p.CanvasNodeID == "" {
+			p.CanvasNodeID = old.CanvasNodeID
+		}
+	}
 	p.TaskID = taskID
+	p.UpdatedAt = time.Now().UnixMilli()
 	taskProgressMap.Store(taskID, p)
+
+	progressObserverMu.RLock()
+	obs := progressObserver
+	progressObserverMu.RUnlock()
+	if obs != nil {
+		obs(p)
+	}
 }
 
 func GetTaskProgress(taskID string) TaskProgress {
@@ -52,6 +85,23 @@ func GetTaskProgress(taskID string) TaskProgress {
 		return v.(TaskProgress)
 	}
 	return TaskProgress{TaskID: taskID, Status: "idle"}
+}
+
+// ListActiveTasks 返回当前排队或执行中的后台 ComfyUI 任务（可按 projectID 过滤）
+func ListActiveTasks(projectID string) []TaskProgress {
+	out := make([]TaskProgress, 0)
+	taskProgressMap.Range(func(_, v any) bool {
+		p := v.(TaskProgress)
+		if p.Status != "queued" && p.Status != "running" {
+			return true
+		}
+		if projectID != "" && p.ProjectID != "" && p.ProjectID != projectID {
+			return true
+		}
+		out = append(out, p)
+		return true
+	})
+	return out
 }
 
 func ClearTaskProgressLater(taskID string, delay time.Duration) {
@@ -140,7 +190,7 @@ func UploadImage(rawBaseURL string, filename string, imgBytes []byte) (string, e
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 120 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("上传参考图到 ComfyUI 失败: %w", err)
@@ -177,7 +227,7 @@ func buildWSURL(baseHTTP string, clientID string) string {
 	return fmt.Sprintf("%s://%s/ws?clientId=%s", scheme, u.Host, url.QueryEscape(clientID))
 }
 
-// ExecuteWorkflow 提交工作流到 ComfyUI 并监听进度与完成结果，拉取最终生成的图像二进制流
+// ExecuteWorkflow 提交工作流到 ComfyUI 并监听进度与完成结果，拉取最终生成的图像/视频二进制流
 func ExecuteWorkflow(ctx context.Context, rawBaseURL string, promptGraph map[string]any, outputNodeID string, taskID string) ([]byte, string, error) {
 	base := normalizeBaseURL(rawBaseURL)
 	clientID := uuid.New().String()
@@ -186,7 +236,7 @@ func ExecuteWorkflow(ctx context.Context, rawBaseURL string, promptGraph map[str
 		Status:  "queued",
 		Message: "正在提交工作流到 ComfyUI...",
 	})
-	defer ClearTaskProgressLater(taskID, 15*time.Second)
+	defer ClearTaskProgressLater(taskID, 10*time.Minute)
 
 	// 1. 尝试连接 WebSocket 实时监听步数进度（若连接失败则平滑降级为纯 HTTP 轮询 /history）
 	wsDone := make(chan struct{})
@@ -216,6 +266,7 @@ func ExecuteWorkflow(ctx context.Context, rawBaseURL string, promptGraph map[str
 	req.Header.Set("Content-Type", "application/json")
 
 	httpClient := &http.Client{Timeout: 30 * time.Second}
+	downloadClient := &http.Client{Timeout: 120 * time.Second}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("无法连接 ComfyUI (%s)，请确认 ComfyUI 已启动: %w", base, err)
@@ -294,9 +345,12 @@ func ExecuteWorkflow(ctx context.Context, rawBaseURL string, promptGraph map[str
 							return
 						}
 						cur := GetTaskProgress(taskID)
+						prevNodeID := cur.NodeID
 						cur.Status = "running"
 						cur.NodeID = *ex.Node
-						if cur.Message == "" || strings.HasPrefix(cur.Message, "正在提交") {
+						if cur.MaxSteps > 0 && cur.Step >= cur.MaxSteps && *ex.Node != prevNodeID {
+							cur.Message = fmt.Sprintf("采样完成，正在解码/编码输出 (#%s)...", *ex.Node)
+						} else if cur.Message == "" || strings.HasPrefix(cur.Message, "正在提交") || strings.HasPrefix(cur.Message, "正在执行节点") {
 							cur.Message = fmt.Sprintf("正在执行节点 #%s...", *ex.Node)
 						}
 						SetTaskProgress(taskID, cur)
@@ -325,28 +379,41 @@ func ExecuteWorkflow(ctx context.Context, rawBaseURL string, promptGraph map[str
 	ticker := time.NewTicker(450 * time.Millisecond)
 	defer ticker.Stop()
 
+	failWith := func(msg string, err error) ([]byte, string, error) {
+		SetTaskProgress(taskID, TaskProgress{Status: "error", Error: msg, Message: msg})
+		if err != nil {
+			return nil, "", err
+		}
+		return nil, "", fmt.Errorf("%s", msg)
+	}
+
+	finishWith := func(ref comfyImageOutput) ([]byte, string, error) {
+		cur := GetTaskProgress(taskID)
+		cur.Status = "running"
+		cur.Message = "生成完成，正在取回产物..."
+		SetTaskProgress(taskID, cur)
+		return downloadComfyImage(ctx, downloadClient, base, ref)
+	}
+
 	for {
 		wsErrMu.Lock()
 		errMsg := wsErrMsg
 		wsErrMu.Unlock()
 		if errMsg != "" {
-			SetTaskProgress(taskID, TaskProgress{Status: "error", Message: errMsg})
-			return nil, "", fmt.Errorf("%s", errMsg)
+			return failWith(errMsg, nil)
 		}
 
 		imgRef, done, err := checkHistoryOutput(ctx, httpClient, base, promptID, outputNodeID)
 		if err != nil {
-			SetTaskProgress(taskID, TaskProgress{Status: "error", Message: err.Error()})
-			return nil, "", err
+			return failWith(err.Error(), err)
 		}
 		if done && imgRef != nil {
-			SetTaskProgress(taskID, TaskProgress{Status: "completed", Message: "生成完成，正在取回图像..."})
-			return downloadComfyImage(ctx, httpClient, base, *imgRef)
+			return finishWith(*imgRef)
 		}
 
 		select {
 		case <-ctx.Done():
-			return nil, "", fmt.Errorf("生图任务超时或已取消")
+			return failWith("生成任务超时或已取消", nil)
 		case <-wsDone:
 			// WS 提示完成，再立即查一次 history（最多重试 6 次等待 history 落盘）
 			for retry := 0; retry < 6; retry++ {
@@ -354,14 +421,14 @@ func ExecuteWorkflow(ctx context.Context, rawBaseURL string, promptGraph map[str
 				eMsg := wsErrMsg
 				wsErrMu.Unlock()
 				if eMsg != "" {
-					return nil, "", fmt.Errorf("%s", eMsg)
+					return failWith(eMsg, nil)
 				}
 				imgRef, done, err := checkHistoryOutput(ctx, httpClient, base, promptID, outputNodeID)
 				if err != nil {
-					return nil, "", err
+					return failWith(err.Error(), err)
 				}
 				if done && imgRef != nil {
-					return downloadComfyImage(ctx, httpClient, base, *imgRef)
+					return finishWith(*imgRef)
 				}
 				time.Sleep(250 * time.Millisecond)
 			}

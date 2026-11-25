@@ -576,89 +576,135 @@ async function handleGenerateMedia(projectId, mediaMode, flags) {
     )
   }
 
-  // Trigger real ComfyUI generation and stream progress to stderr
+  // Submit async ComfyUI generation (backend detaches from HTTP ctx, saves asset, updates canvas node, and pushes SSE)
   const taskId = `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-  let lastProgressMsg = ''
-  const pollTimer = setInterval(async () => {
-    try {
-      const prog = await req('GET', `/comfy/progress/${encodeURIComponent(taskId)}`)
-      const msg =
-        prog.max_steps > 0 && prog.step > 0
-          ? `[comfy] ${prog.step}/${prog.max_steps} steps`
-          : prog.message
-            ? `[comfy] ${prog.message}`
-            : ''
-      if (msg && msg !== lastProgressMsg) {
-        lastProgressMsg = msg
-        console.error(msg)
-      }
-    } catch {}
-  }, 1500)
-
-  let genRes
-  try {
-    genRes = await req('POST', '/comfy/generate', {
-      projectId,
-      body: {
-        task_id: taskId,
-        workflow_id: wfRes.id,
-        prompt,
-        negative_prompt: flags.negative || '',
-        aspect_ratio: ratio,
-        size: flags.size || '',
-        width: flags.width ? Number(flags.width) : 0,
-        height: flags.height ? Number(flags.height) : 0,
-        steps: flags.steps ? Number(flags.steps) : 0,
-        cfg: flags.cfg ? Number(flags.cfg) : 0,
-        seed: flags.seed !== undefined ? Number(flags.seed) : -1,
-        image_urls: imageUrls,
-        video_urls: videoSpecs.map((s) => s.url),
-        video_specs: videoSpecs.length > 0 ? videoSpecs : undefined,
-        audio_urls: audioUrls.length > 0 ? audioUrls : undefined,
-        guide_frame_seconds: guideFrameSeconds.length > 0 ? guideFrameSeconds : undefined,
-        media_mode: mediaMode,
-        param_overrides: Object.keys(paramOverrides).length > 0 ? paramOverrides : undefined,
-        ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
-      },
-    })
-  } finally {
-    clearInterval(pollTimer)
-  }
-
-  // Persist finished media back onto the canvas node (triggers instant SSE refresh!)
   const finalW = isVideo ? 360 : 320
-  const finalH =
-    genRes.width > 0 && genRes.height > 0
-      ? Math.round(finalW / (genRes.width / genRes.height))
-      : cardDefaultSize.h
 
-  const finalNodeData = {
-    ...preNodeData,
-    url: genRes.url,
-    asset_id: genRes.asset_id,
-    media_type: genRes.media_type || mediaMode,
-    width: genRes.width || finalW,
-    height: genRes.height || finalH,
-    seed_used: genRes.seed_used,
-    workflow_id: genRes.workflow_id || wfRes.id,
-    workflow_name: genRes.workflow_name || preNodeData.workflow_name || '',
-  }
-
-  await req('PUT', `/nodes/${encodeURIComponent(nodeId)}`, {
+  const submitRes = await req('POST', '/comfy/generate', {
     projectId,
-    highlightNodeId: nodeId,
     body: {
+      task_id: taskId,
+      async: true,
+      node_id: nodeId,
       title,
-      width: finalW,
-      height: finalH,
-      data: JSON.stringify(finalNodeData),
+      node_width: finalW,
+      workflow_id: wfRes.id,
+      prompt,
+      negative_prompt: flags.negative || '',
+      aspect_ratio: ratio,
+      size: flags.size || '',
+      width: flags.width ? Number(flags.width) : 0,
+      height: flags.height ? Number(flags.height) : 0,
+      steps: flags.steps ? Number(flags.steps) : 0,
+      cfg: flags.cfg ? Number(flags.cfg) : 0,
+      seed: flags.seed !== undefined ? Number(flags.seed) : -1,
+      image_urls: imageUrls,
+      video_urls: videoSpecs.map((s) => s.url),
+      video_specs: videoSpecs.length > 0 ? videoSpecs : undefined,
+      audio_urls: audioUrls.length > 0 ? audioUrls : undefined,
+      guide_frame_seconds: guideFrameSeconds.length > 0 ? guideFrameSeconds : undefined,
+      media_mode: mediaMode,
+      param_overrides: Object.keys(paramOverrides).length > 0 ? paramOverrides : undefined,
+      ignored_nodes: ignoredNodes.length > 0 ? ignoredNodes : undefined,
     },
   })
+
+  if (flags['no-wait']) {
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          accepted: true,
+          async: true,
+          task_id: submitRes.task_id || taskId,
+          project_id: projectId,
+          node_id: nodeId,
+          node_type: nodeType,
+          title,
+          status: submitRes.status || 'queued',
+        },
+        null,
+        2,
+      ),
+    )
+    return
+  }
+
+  // Poll /comfy/progress locally inside Node (0 LLM tokens, no 5m headersTimeout)
+  let genRes = submitRes
+  if (submitRes.accepted && !submitRes.url) {
+    let lastProgressMsg = ''
+    let consecutiveErrors = 0
+    let idleStreak = 0
+    while (true) {
+      try {
+        const prog = await req('GET', `/comfy/progress/${encodeURIComponent(taskId)}`)
+        consecutiveErrors = 0
+        const msg =
+          prog.max_steps > 0 && prog.step > 0
+            ? `[comfy] ${prog.step}/${prog.max_steps} steps`
+            : prog.message
+              ? `[comfy] ${prog.message}`
+              : ''
+        if (msg && msg !== lastProgressMsg) {
+          lastProgressMsg = msg
+          console.error(msg)
+        }
+        if (prog.status === 'completed' && prog.result) {
+          genRes = prog.result
+          break
+        }
+        if (prog.status === 'error') {
+          throw new Error(prog.error || prog.message || 'ComfyUI generation failed')
+        }
+        if (prog.status === 'idle') {
+          idleStreak += 1
+          if (idleStreak >= 15) {
+            throw new Error(`Task ${taskId} disappeared from backend progress tracker`)
+          }
+        } else {
+          idleStreak = 0
+        }
+      } catch (err) {
+        consecutiveErrors += 1
+        if (err.message?.includes('ComfyUI') || err.message?.includes('disappeared') || consecutiveErrors >= 10) {
+          throw err
+        }
+      }
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+  } else {
+    const finalH =
+      genRes.width > 0 && genRes.height > 0
+        ? Math.round(finalW / (genRes.width / genRes.height))
+        : cardDefaultSize.h
+    await req('PUT', `/nodes/${encodeURIComponent(nodeId)}`, {
+      projectId,
+      highlightNodeId: nodeId,
+      body: {
+        title,
+        width: finalW,
+        height: finalH,
+        data: JSON.stringify({
+          ...preNodeData,
+          url: genRes.url,
+          asset_id: genRes.asset_id,
+          media_type: genRes.media_type || mediaMode,
+          width: genRes.width || finalW,
+          height: genRes.height || finalH,
+          seed_used: genRes.seed_used,
+          workflow_id: genRes.workflow_id || wfRes.id,
+          workflow_name: genRes.workflow_name || preNodeData.workflow_name || '',
+        }),
+      },
+    })
+  }
 
   console.log(
     JSON.stringify(
       {
         ok: true,
+        task_id: taskId,
         project_id: projectId,
         node_id: nodeId,
         node_type: nodeType,
@@ -710,23 +756,25 @@ Documents, Media & Graph Editing:
 
 ComfyUI Engine & Workflows:
   comfy-status
+  comfy-tasks [--project <p>]
+  comfy-progress <taskId>
   comfy-workflows [--category t2i|edit|multi|universal|video]
   comfy-import --file <apiJsonPath> [--name "<name>"] [--category auto|t2i|edit|multi|universal|video] [--default]
   comfy-inspect <workflowNameOrId>
   comfy-preview <workflowNameOrId> [--images <n>] [--videos "both,video"] [--audios <n>] [--guide-seconds "1.5,3.0"]
   rewrite-prompt --text "<scene>" [--ref-count <n>] [--project <p>]
 
-AI Image & AI Video Generation (End-to-End ComfyUI → Story Canvas):
+AI Image & AI Video Generation (Async ComfyUI → Story Canvas):
   gen-image --prompt "<prompt>" [--project <p>] [--node <existingId>] [--workflow <nameOrId|auto>]
             [--from "id1,id2"] [--ref-images "idOrPath1,idOrPath2"]
             [--ratio 16:9|9:16|1:1|4:3|3:4|workflow] [--size 1k|2k] [--seed <n>] [--steps <n>] [--cfg <n>]
-            [--negative "<neg>"] [--overrides '<json>'] [--ignore-nodes "id1,id2"] [--title "<t>"]
+            [--negative "<neg>"] [--overrides '<json>'] [--ignore-nodes "id1,id2"] [--title "<t>"] [--no-wait]
 
   gen-video --prompt "<prompt>" [--project <p>] [--node <existingId>] [--workflow <nameOrId|auto>]
             [--from "id1,id2"] [--ref-images "idOrPath1,idOrPath2"]
             [--ref-videos "id1:both,id2:video,id3:audio"] [--ref-audio "idOrPath1"]
             [--guide-seconds "1.5,3.0,4.5"] [--ratio 16:9|9:16|workflow] [--seed <n>]
-            [--overrides '<json>'] [--ignore-nodes "id1,id2"] [--title "<t>"]
+            [--overrides '<json>'] [--ignore-nodes "id1,id2"] [--title "<t>"] [--no-wait]
 
   add-ai-image / add-ai-video --prompt "<prompt>" [--workflow <nameOrId|auto>] [--from "id1,id2"] [--auto-gen] [--project <p>]`)
 }
@@ -772,6 +820,25 @@ async function main() {
         2,
       ),
     )
+    return
+  }
+
+  if (cmd === 'comfy-tasks') {
+    let qs = ''
+    if (flags.project) {
+      const pid = await resolveProjectId(flags.project)
+      qs = `?project_id=${encodeURIComponent(pid)}`
+    }
+    const list = await req('GET', `/comfy/tasks${qs}`)
+    console.log(JSON.stringify(list, null, 2))
+    return
+  }
+
+  if (cmd === 'comfy-progress') {
+    const taskId = positional[1] || flags.task
+    if (!taskId) throw new Error('Missing <taskId>')
+    const prog = await req('GET', `/comfy/progress/${encodeURIComponent(taskId)}`)
+    console.log(JSON.stringify(prog, null, 2))
     return
   }
 

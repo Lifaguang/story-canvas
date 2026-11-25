@@ -65,6 +65,7 @@ When asked to turn a story/idea into storyboards, keyframe art, or AI videos on 
    - **Before overriding workflow node params** (e.g. video duration, Lightning LoRA toggle, steps, resolution), run `comfy-preview <workflow> --images N --videos ...` to see the exact live node IDs and valid options.
    - **Default Multimodal Reference Video** (`MiniMax_H3_mr`): pass `--workflow "MiniMax_H3_mr"`, `--ref-images`, optional `--ref-videos "vid1:both,vid2:video"` (to keep video 1's picture+sound while using only video 2's motion/color with its audio disconnected), and `--ref-audio`.
    - **Multi-Frame Keyframe Video** (`MiniMax_H3_guide`, only when precision keyframes/start-end/continuation are needed): pass 2–9 ordered `--ref-images` and `--guide-seconds "1.5,3.0,4.5"`. Story Canvas automatically clones `LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide` modules and wires them cleanly into `BasicGuider`.
+   - **Zero-Token Async Waiting**: `gen-image` and `gen-video` submit `async: true` with `node_id` to Story Canvas's Go backend, which detaches ComfyUI execution from HTTP request cancellation, streams live step progress via SSE to the desktop card, automatically saves assets and updates `canvas_nodes` on completion even if clients disconnect, and lets `sc-agent.mjs` poll `/api/comfy/progress/:taskId` locally at zero LLM token cost (printing `[comfy]` lines to `stderr`). Let slow `gen-video` runs finish in the background instead of manually polling in agent turns; optionally pass `--no-wait` for fire-and-forget batch queuing.
 5. **Keep the Canvas Clean & Navigable**
    - Use `group --title "<scene>" --nodes "id1,id2,..."` to frame asset and shot sequences neatly.
    - Use `focus <nodeId>` when you want the user's open desktop window to pan directly to the final output.
@@ -96,10 +97,14 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs get-doc <nodeId> --project "<
 node /home/guang/story-canvas/scripts/sc-agent.mjs context <nodeId> --mode static --project "<projectNameOrId>"
 ```
 
-### 2. ComfyUI Status, Workflows & Dynamic Node Preview
+### 2. ComfyUI Status, Active Tasks, Workflows & Dynamic Node Preview
 ```bash
 # Check ComfyUI health, GPU, VRAM, and workflow count
 node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-status
+
+# Check active background ComfyUI tasks or a specific task's progress/result
+node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-tasks [--project "<projectNameOrId>"]
+node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-progress <taskId>
 
 # List installed workflows (sorted: t2i -> edit -> multi -> universal -> video)
 node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-workflows [--category video|t2i|edit|multi]

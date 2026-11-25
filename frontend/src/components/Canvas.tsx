@@ -15,7 +15,7 @@ import ReactFlow, {
 } from 'reactflow'
 import 'reactflow/dist/style.css'
 import { FileText, Upload, MessageSquare } from 'lucide-react'
-import { api } from '../api'
+import { api, comfyApi } from '../api'
 import { useStore } from '../store'
 import DocumentNode from './nodes/DocumentNode'
 import ChatNode from './nodes/ChatNode'
@@ -542,6 +542,25 @@ export default function Canvas() {
 
   useEffect(() => {
     loadCanvas().then(() => {
+      const curPid = useStore.getState().currentProjectId
+      if (curPid) {
+        comfyApi.getActiveTasks(curPid).then((tasks) => {
+          if (!Array.isArray(tasks)) return
+          const st = useStore.getState()
+          for (const t of tasks) {
+            if (!t.canvas_node_id) continue
+            const progressText =
+              t.max_steps > 0 && t.step > 0
+                ? `ComfyUI 采样中 ${t.step} / ${t.max_steps} 步...`
+                : t.message || 'ComfyUI 处理中...'
+            st.setAiGenTask(t.canvas_node_id, {
+              running: true,
+              progress: progressText,
+              error: '',
+            })
+          }
+        }).catch(() => {})
+      }
       setTimeout(() => {
         const saved = localStorage.getItem('sc-viewport')
         if (saved) {
@@ -569,6 +588,31 @@ export default function Canvas() {
         const msg = JSON.parse(e.data || '{}')
         const curPid = useStore.getState().currentProjectId
         if (!msg.project_id || msg.project_id === curPid || msg.project_id === '*') {
+          if (msg.type === 'comfy_progress') {
+            if (msg.node_id) {
+              const st = useStore.getState()
+              if (msg.status === 'queued' || msg.status === 'running') {
+                const progressText =
+                  msg.max_steps > 0 && msg.step > 0
+                    ? `ComfyUI 采样中 ${msg.step} / ${msg.max_steps} 步...`
+                    : msg.message || 'ComfyUI 处理中...'
+                st.setAiGenTask(msg.node_id, {
+                  running: true,
+                  progress: progressText,
+                  error: '',
+                })
+              } else if (msg.status === 'error') {
+                st.setAiGenTask(msg.node_id, {
+                  running: false,
+                  progress: '',
+                  error: msg.error || msg.message || 'ComfyUI 生成失败',
+                })
+              } else if (msg.status === 'completed') {
+                st.clearAiGenTask(msg.node_id)
+              }
+            }
+            return
+          }
           useStore.getState().refresh()
           if (msg.highlight_node_id) {
             setTimeout(() => useStore.getState().setHighlighted(msg.highlight_node_id), 120)
