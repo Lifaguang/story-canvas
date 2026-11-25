@@ -15,6 +15,34 @@ function formatTime(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+const MAX_FRAME_CACHE = 64
+const videoFrameCache = new Map<string, string>()
+
+function captureVideoPoster(src: string, video: HTMLVideoElement): string | null {
+  if (!src || video.videoWidth <= 0 || video.videoHeight <= 0) return null
+  try {
+    const maxW = 480
+    const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1
+    const w = Math.max(1, Math.round(video.videoWidth * scale))
+    const h = Math.max(1, Math.round(video.videoHeight * scale))
+    const cvs = document.createElement('canvas')
+    cvs.width = w
+    cvs.height = h
+    const ctx = cvs.getContext('2d')
+    if (!ctx) return null
+    ctx.drawImage(video, 0, 0, w, h)
+    const dataUrl = cvs.toDataURL('image/jpeg', 0.84)
+    if (videoFrameCache.size >= MAX_FRAME_CACHE) {
+      const oldestKey = videoFrameCache.keys().next().value
+      if (oldestKey !== undefined) videoFrameCache.delete(oldestKey)
+    }
+    videoFrameCache.set(src, dataUrl)
+    return dataUrl
+  } catch {
+    return null
+  }
+}
+
 export default function CanvasVideoPlayer({
   src,
   defaultMuted = false,
@@ -26,11 +54,15 @@ export default function CanvasVideoPlayer({
   const [muted, setMuted] = useState(defaultMuted)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const [cachedPoster, setCachedPoster] = useState<string>(() => videoFrameCache.get(src) || '')
+  const [frameReady, setFrameReady] = useState(false)
 
   useEffect(() => {
     setPlaying(false)
     setCurrentTime(0)
     setDuration(0)
+    setCachedPoster(videoFrameCache.get(src) || '')
+    setFrameReady(false)
   }, [src])
 
   const togglePlay = (e: React.MouseEvent) => {
@@ -67,15 +99,33 @@ export default function CanvasVideoPlayer({
       style={{
         position: 'absolute',
         inset: 0,
-        background: '#000',
+        background: 'var(--surface-2)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
+      {cachedPoster && !frameReady && (
+        <img
+          src={cachedPoster}
+          alt=""
+          draggable={false}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
+            pointerEvents: 'none',
+            display: 'block',
+          }}
+        />
+      )}
+
       <video
         ref={videoRef}
         src={src}
+        poster={cachedPoster || undefined}
         muted={muted}
         loop={loop}
         playsInline
@@ -85,6 +135,13 @@ export default function CanvasVideoPlayer({
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onLoadedData={(e) => {
+          setFrameReady(true)
+          if (!videoFrameCache.has(src)) {
+            const captured = captureVideoPoster(src, e.currentTarget)
+            if (captured) setCachedPoster(captured)
+          }
+        }}
         onLoadedMetadata={(e) => {
           setDuration(e.currentTarget.duration || 0)
           onLoadedMetadata?.(e)
@@ -95,6 +152,7 @@ export default function CanvasVideoPlayer({
           objectFit: 'contain',
           display: 'block',
           cursor: 'pointer',
+          opacity: frameReady || !cachedPoster ? 1 : 0,
         }}
       />
 

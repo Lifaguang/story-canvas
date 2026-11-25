@@ -251,7 +251,7 @@ export default memo(function VideoNode({ id, data, selected }: any) {
               overflow: 'hidden',
               borderRadius: '6px',
               contain: 'paint layout',
-              background: '#000',
+              background: 'var(--surface-2)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',

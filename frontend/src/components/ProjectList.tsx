@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import ReactFlow, {
   Node,
   Background,
+  BackgroundVariant,
   useNodesState,
   useReactFlow,
   NodeProps,
@@ -1179,7 +1180,7 @@ export default function ProjectList() {
             fitViewOptions={{ padding: 0.3, duration: 300 }}
             style={{ position: 'absolute', inset: 0 }}
           >
-            <Background gap={24} size={1} color="var(--bg-pattern)" />
+            <Background variant={BackgroundVariant.Cross} gap={32} size={6} lineWidth={2} color="var(--bg-pattern)" />
           </ReactFlow>
         </div>
       )}

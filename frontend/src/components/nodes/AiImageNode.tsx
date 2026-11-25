@@ -314,7 +314,7 @@ export default memo(function AiImageNode({ id, data, selected, type }: any) {
               overflow: 'hidden',
               borderRadius: '6px',
               contain: 'paint layout',
-              background: isVideoOutput ? '#000' : 'var(--surface-2)',
+              background: 'var(--surface-2)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',

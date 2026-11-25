@@ -8,6 +8,7 @@ import ReactFlow, {
   useEdgesState,
   Connection,
   Background,
+  BackgroundVariant,
   MiniMap,
   useReactFlow,
   MarkerType,
@@ -80,6 +81,7 @@ export default function Canvas() {
   const [edgeDropMenu, setEdgeDropMenu] = useState<{ x: number; y: number; targetNodeId: string } | null>(null)
   const edgeDropFileRef = useRef<HTMLInputElement>(null)
   const [currentViewport, setCurrentViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
+  const lastBgZoomRef = useRef<number>(1)
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -568,6 +570,7 @@ export default function Canvas() {
             restoringRef.current = true
             const vp = JSON.parse(saved)
             setViewport(vp)
+            lastBgZoomRef.current = vp.zoom || 1
             setCurrentViewport(vp)
             setTimeout(() => { restoringRef.current = false }, 200)
           } catch {
@@ -711,10 +714,12 @@ export default function Canvas() {
   }, [pendingSelectNodeIds, setNodes, setPendingSelectNodeIds])
 
   const onMove = useCallback((_: any, vp: Viewport) => {
-    if (!restoringRef.current) {
-      localStorage.setItem('sc-viewport', JSON.stringify(vp))
+    document.documentElement.style.setProperty('--vp-zoom', vp.zoom.toString())
+    const zoomDelta = Math.abs(vp.zoom - lastBgZoomRef.current) / Math.max(lastBgZoomRef.current, 0.05)
+    if (useStore.getState().boxSelection || zoomDelta >= 0.05) {
+      lastBgZoomRef.current = vp.zoom
+      setCurrentViewport(vp)
     }
-    setCurrentViewport(vp)
   }, [])
 
   const persistNodeUpdates = useCallback(async (updates: NodeUpdatePayload[]) => {
@@ -1934,6 +1939,25 @@ export default function Canvas() {
     }
   }, [boxSelection, nodes, currentViewport])
 
+  const bgGrid = useMemo(() => {
+    const z = Math.max(currentViewport.zoom || 1, 0.05)
+    let worldGap = 32
+    while (worldGap * z < 24) {
+      worldGap *= 2
+    }
+    while (worldGap * z > 60 && worldGap > 16) {
+      worldGap /= 2
+    }
+    const screenGap = worldGap * z
+    const lineWidth = z >= 0.5 ? 2 : 1.5
+    const armPx = Math.max(lineWidth + 1, screenGap * 0.08)
+    return {
+      gap: worldGap,
+      size: (armPx * 2) / z,
+      lineWidth,
+    }
+  }, [currentViewport.zoom])
+
   return (
     <div className={`canvas-wrap mode-${mode}`} ref={containerRef}>
       <ReactFlow
@@ -1953,8 +1977,17 @@ export default function Canvas() {
           closeScissors()
           setContextMenu(null)
         }}
-        onMoveEnd={() => {
+        onMoveEnd={(_: any, vp: Viewport) => {
           disablePerfMode()
+          if (!restoringRef.current && vp) {
+            try {
+              localStorage.setItem('sc-viewport', JSON.stringify(vp))
+            } catch {}
+          }
+          if (vp) {
+            lastBgZoomRef.current = vp.zoom
+            setCurrentViewport(vp)
+          }
         }}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
@@ -2061,7 +2094,13 @@ export default function Canvas() {
           })
         }}
       >
-        <Background gap={20} size={1} color="var(--bg-pattern)" />
+        <Background
+          variant={BackgroundVariant.Cross}
+          gap={bgGrid.gap}
+          size={bgGrid.size}
+          lineWidth={bgGrid.lineWidth}
+          color="var(--bg-pattern)"
+        />
         <MiniMap
           nodeColor={(n) => {
             if (n.type === 'document') return 'var(--mini-node-doc)'
