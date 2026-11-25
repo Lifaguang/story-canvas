@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -8,6 +9,7 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -52,9 +54,55 @@ func hasTransparency(img image.Image) bool {
 	return false
 }
 
-// GenerateThumbnail 为指定图片生成轻量级缩略图
+func generateVideoThumbnail(srcPath string, thumbPath string, maxDim int) (string, error) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return "", fmt.Errorf("未检测到 ffmpeg: %w", err)
+	}
+	if maxDim <= 0 {
+		maxDim = DefaultThumbnailMaxDim
+	}
+
+	tmpPath := fmt.Sprintf("%s.%d_%d.tmp.jpg", thumbPath, os.Getpid(), time.Now().UnixNano())
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+
+	scaleFilter := fmt.Sprintf("scale='if(gte(iw,ih),min(%d,iw),-2)':'if(gt(ih,iw),min(%d,ih),-2)'", maxDim, maxDim)
+	cmd := exec.CommandContext(
+		ctx,
+		ffmpegPath,
+		"-y",
+		"-loglevel", "error",
+		"-i", srcPath,
+		"-frames:v", "1",
+		"-vf", scaleFilter,
+		"-q:v", "3",
+		tmpPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("ffmpeg 提取视频首帧失败: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+
+	if fi, err := os.Stat(tmpPath); err != nil || fi.Size() == 0 {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("视频缩略图输出为空")
+	}
+
+	if err := os.Rename(tmpPath, thumbPath); err != nil {
+		_ = os.Remove(tmpPath)
+		if fi, errStat := os.Stat(thumbPath); errStat == nil && fi.Size() > 0 {
+			return thumbPath, nil
+		}
+		return "", fmt.Errorf("重命名视频缩略图失败: %w", err)
+	}
+
+	return thumbPath, nil
+}
+
+// GenerateThumbnail 为指定图片或视频生成轻量级缩略图
 // 如果原图长宽均不超过 maxDim，则直接复用原图
-// 若包含透明通道则编码为 PNG，无透明通道则以高质量 JPEG 编码（极小显存与传输体积）
+// 若包含透明通道则编码为 PNG，无透明通道或视频首帧则以高质量 JPEG 编码（极小显存与传输体积）
 func GenerateThumbnail(srcPath string, maxDim int) (string, error) {
 	ext := filepath.Ext(srcPath)
 	base := strings.TrimSuffix(srcPath, ext)
@@ -69,6 +117,10 @@ func GenerateThumbnail(srcPath string, maxDim int) (string, error) {
 		if fi, err := os.Stat(cand); err == nil && fi.Size() > 0 {
 			return cand, nil
 		}
+	}
+
+	if IsVideoExtension(srcPath) {
+		return generateVideoThumbnail(srcPath, base+"_thumb.jpg", maxDim)
 	}
 
 	decodePath := srcPath

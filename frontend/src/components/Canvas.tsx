@@ -25,6 +25,8 @@ import ImageNode from './nodes/ImageNode'
 import VideoNode from './nodes/VideoNode'
 import AudioNode from './nodes/AudioNode'
 import AiImageNode from './nodes/AiImageNode'
+import { prewarmVideoPosters } from './nodes/CanvasVideoPlayer'
+import { resolveNodeAssetUrl } from './nodes/ai-image/upstream'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
 import { getNodeAbsolutePosition, getNodeBounds, buildNodePersistPayload } from '../utils/position'
@@ -536,6 +538,20 @@ export default function Canvas() {
       })
       latestPositionsRef.current = posMap
       groupMembersMapRef.current = {}
+
+      const videoUrls = sortedNodes
+        .filter((n) => {
+          const url = typeof n.data?.url === 'string' ? n.data.url : ''
+          if (!url) return false
+          if (n.type === 'video') return true
+          if (n.type === 'ai_video' || n.type === 'ai_image') {
+            return n.data?.media_type === 'video' || /\.(mp4|webm|mov|mkv)(\?|$)/i.test(url)
+          }
+          return false
+        })
+        .map((n) => resolveNodeAssetUrl(n.data.url))
+        .filter(Boolean)
+      prewarmVideoPosters(videoUrls)
 
     }).catch(err => {
       console.error('[Canvas] load error:', err)

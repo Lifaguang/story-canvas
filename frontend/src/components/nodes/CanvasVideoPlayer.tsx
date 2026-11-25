@@ -17,9 +17,45 @@ function formatTime(sec: number): string {
 
 const MAX_FRAME_CACHE = 64
 const videoFrameCache = new Map<string, string>()
+const videoDurationCache = new Map<string, number>()
+const failedThumbUrls = new Set<string>()
+const posterListeners = new Set<(src: string) => void>()
+
+let prewarmGeneration = 0
+let prewarmRunning = false
+
+function shouldUseAnonymousCors(url: string): boolean {
+  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(url)
+}
+
+function getVideoThumbUrl(src: string): string {
+  const u = (src || '').trim()
+  if (!u || u.startsWith('data:')) return ''
+  if (!/\/api\/projects\/[^/]+\/assets\//i.test(u)) return ''
+  if (/[?&]type=thumb\b/i.test(u)) return u
+  const thumbUrl = `${u}${u.includes('?') ? '&' : '?'}type=thumb`
+  return failedThumbUrls.has(thumbUrl) ? '' : thumbUrl
+}
+
+function setCachedFrame(src: string, dataUrl: string) {
+  if (!src || !dataUrl) return
+  if (videoFrameCache.size >= MAX_FRAME_CACHE) {
+    const oldestKey = videoFrameCache.keys().next().value
+    if (oldestKey !== undefined) videoFrameCache.delete(oldestKey)
+  }
+  videoFrameCache.set(src, dataUrl)
+  posterListeners.forEach((cb) => cb(src))
+}
+
+function resolveInitialPoster(src: string): string {
+  return videoFrameCache.get(src) || getVideoThumbUrl(src) || ''
+}
 
 function captureVideoPoster(src: string, video: HTMLVideoElement): string | null {
   if (!src || video.videoWidth <= 0 || video.videoHeight <= 0) return null
+  if (Number.isFinite(video.duration) && video.duration > 0) {
+    videoDurationCache.set(src, video.duration)
+  }
   try {
     const maxW = 480
     const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1
@@ -32,14 +68,130 @@ function captureVideoPoster(src: string, video: HTMLVideoElement): string | null
     if (!ctx) return null
     ctx.drawImage(video, 0, 0, w, h)
     const dataUrl = cvs.toDataURL('image/jpeg', 0.84)
-    if (videoFrameCache.size >= MAX_FRAME_CACHE) {
-      const oldestKey = videoFrameCache.keys().next().value
-      if (oldestKey !== undefined) videoFrameCache.delete(oldestKey)
-    }
-    videoFrameCache.set(src, dataUrl)
+    setCachedFrame(src, dataUrl)
     return dataUrl
   } catch {
     return null
+  }
+}
+
+function preloadImageUrl(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!url || failedThumbUrls.has(url)) {
+      resolve(false)
+      return
+    }
+    const img = new Image()
+    let settled = false
+    const done = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      img.onload = null
+      img.onerror = null
+      if (!ok) failedThumbUrls.add(url)
+      resolve(ok)
+    }
+    const timer = window.setTimeout(() => done(false), 5000)
+    img.onload = () => done(img.naturalWidth > 0 && img.naturalHeight > 0)
+    img.onerror = () => done(false)
+    img.src = url
+  })
+}
+
+function releaseTempVideo(video: HTMLVideoElement) {
+  try {
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+  } catch {
+    // 忽略清理异常
+  }
+}
+
+function captureOffscreenPoster(src: string): Promise<void> {
+  return new Promise((resolve) => {
+    if (!src || videoFrameCache.has(src)) {
+      resolve()
+      return
+    }
+    const video = document.createElement('video')
+    if (shouldUseAnonymousCors(src)) {
+      video.crossOrigin = 'anonymous'
+    }
+    video.muted = true
+    video.playsInline = true
+    video.preload = 'auto'
+
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      video.onloadeddata = null
+      video.onerror = null
+      releaseTempVideo(video)
+      resolve()
+    }
+
+    const timer = window.setTimeout(finish, 6000)
+
+    video.onloadeddata = () => {
+      captureVideoPoster(src, video)
+      finish()
+    }
+    video.onerror = finish
+    video.src = src
+  })
+}
+
+/**
+ * 在画布空闲时串行（并发=1）预热视野外视频首帧：
+ * 1) 优先预加载后端轻量级 JPEG 缩略图 (?type=thumb)；
+ * 2) 若后端暂未支持或外部 URL 失败，则回退为 CORS 离屏 <video> 抓帧并立即释放解码器。
+ */
+export function prewarmVideoPosters(urls: string[]) {
+  const uniqueUrls: string[] = []
+  const seen = new Set<string>()
+  for (const raw of urls) {
+    const u = (raw || '').trim()
+    if (!u || seen.has(u) || videoFrameCache.has(u)) continue
+    seen.add(u)
+    uniqueUrls.push(u)
+  }
+  if (uniqueUrls.length === 0) return
+
+  const gen = ++prewarmGeneration
+  const limited = uniqueUrls.slice(0, MAX_FRAME_CACHE)
+
+  const runQueue = async () => {
+    prewarmRunning = true
+    await new Promise((r) => window.setTimeout(r, 350))
+    for (const url of limited) {
+      if (gen !== prewarmGeneration) break
+      if (!videoFrameCache.has(url)) {
+        const thumbUrl = getVideoThumbUrl(url)
+        if (thumbUrl && (await preloadImageUrl(thumbUrl))) {
+          setCachedFrame(url, thumbUrl)
+        } else if (gen === prewarmGeneration) {
+          await captureOffscreenPoster(url)
+        }
+        if (gen !== prewarmGeneration) break
+        await new Promise((r) => window.setTimeout(r, 40))
+      }
+    }
+    if (gen === prewarmGeneration) {
+      prewarmRunning = false
+    }
+  }
+
+  // 若已有旧轮次正在收尾，gen 递增会让其主动退出，下一轮直接接管
+  if (!prewarmRunning) {
+    void runQueue()
+  } else {
+    window.setTimeout(() => {
+      if (gen === prewarmGeneration) void runQueue()
+    }, 80)
   }
 }
 
@@ -50,52 +202,138 @@ export default function CanvasVideoPlayer({
   onLoadedMetadata,
 }: CanvasVideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const rafReadyRef = useRef<number | null>(null)
+  const pendingPlayRef = useRef(false)
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(defaultMuted)
   const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(0)
-  const [cachedPoster, setCachedPoster] = useState<string>(() => videoFrameCache.get(src) || '')
+  const [duration, setDuration] = useState<number>(() => videoDurationCache.get(src) || 0)
+  const [cachedPoster, setCachedPoster] = useState<string>(() => resolveInitialPoster(src))
+  const [videoActivated, setVideoActivated] = useState(false)
+  const [hasInteracted, setHasInteracted] = useState(false)
   const [frameReady, setFrameReady] = useState(false)
 
+  const useCors = shouldUseAnonymousCors(src)
+  const shouldMountVideo = videoActivated || !cachedPoster
+
+  const cancelPendingFrameReady = () => {
+    if (rafReadyRef.current !== null) {
+      cancelAnimationFrame(rafReadyRef.current)
+      rafReadyRef.current = null
+    }
+  }
+
+  const scheduleFrameReady = () => {
+    cancelPendingFrameReady()
+    rafReadyRef.current = requestAnimationFrame(() => {
+      rafReadyRef.current = requestAnimationFrame(() => {
+        rafReadyRef.current = null
+        setFrameReady(true)
+      })
+    })
+  }
+
   useEffect(() => {
+    cancelPendingFrameReady()
+    pendingPlayRef.current = false
     setPlaying(false)
     setCurrentTime(0)
-    setDuration(0)
-    setCachedPoster(videoFrameCache.get(src) || '')
+    setDuration(videoDurationCache.get(src) || 0)
+    setCachedPoster(resolveInitialPoster(src))
+    setVideoActivated(false)
+    setHasInteracted(false)
     setFrameReady(false)
+    return () => cancelPendingFrameReady()
   }, [src])
+
+  useEffect(() => {
+    const onPosterReady = (posterSrc: string) => {
+      if (posterSrc !== src) return
+      const nextPoster = videoFrameCache.get(src) || ''
+      if (nextPoster) {
+        setCachedPoster((prev) => {
+          if (!prev || nextPoster.startsWith('data:')) return nextPoster
+          return prev
+        })
+      }
+      const nextDur = videoDurationCache.get(src)
+      if (nextDur && nextDur > 0) {
+        setDuration((prev) => prev || nextDur)
+      }
+    }
+    posterListeners.add(onPosterReady)
+    return () => {
+      posterListeners.delete(onPosterReady)
+    }
+  }, [src])
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    v.muted = muted
+  }, [muted, shouldMountVideo])
+
+  const triggerPlayIfPending = () => {
+    if (!pendingPlayRef.current) return
+    const v = videoRef.current
+    if (!v) return
+    pendingPlayRef.current = false
+    v.play().catch(() => {})
+  }
+
+  useEffect(() => {
+    if (shouldMountVideo && pendingPlayRef.current) {
+      triggerPlayIfPending()
+    }
+  }, [shouldMountVideo])
 
   const togglePlay = (e: React.MouseEvent) => {
     e.stopPropagation()
+    setHasInteracted(true)
     const v = videoRef.current
-    if (!v) return
+    if (!v || !shouldMountVideo) {
+      pendingPlayRef.current = true
+      setVideoActivated(true)
+      return
+    }
     if (v.paused) {
       v.play().catch(() => {})
     } else {
+      pendingPlayRef.current = false
       v.pause()
     }
   }
 
   const toggleMute = (e: React.MouseEvent) => {
     e.stopPropagation()
-    const v = videoRef.current
-    if (!v) return
-    v.muted = !v.muted
-    setMuted(v.muted)
+    setMuted((prev) => {
+      const next = !prev
+      if (videoRef.current) videoRef.current.muted = next
+      return next
+    })
   }
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     e.stopPropagation()
-    const v = videoRef.current
-    if (!v) return
     const next = Number(e.target.value)
-    v.currentTime = next
+    setHasInteracted(true)
+    setVideoActivated(true)
     setCurrentTime(next)
+    const v = videoRef.current
+    if (v) {
+      v.currentTime = next
+    }
   }
+
+  const showPosterOverlay = Boolean(cachedPoster) && !(hasInteracted && frameReady)
 
   return (
     <div
       className="canvas-video-player"
+      onMouseEnter={() => {
+        if (!videoActivated) setVideoActivated(true)
+      }}
+      onClick={togglePlay}
       style={{
         position: 'absolute',
         inset: 0,
@@ -103,58 +341,92 @@ export default function CanvasVideoPlayer({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        cursor: 'pointer',
       }}
     >
-      {cachedPoster && !frameReady && (
+      {shouldMountVideo && (
+        <video
+          ref={videoRef}
+          src={src}
+          crossOrigin={useCors ? 'anonymous' : undefined}
+          muted={muted}
+          loop={loop}
+          playsInline
+          preload="auto"
+          onPlay={() => {
+            setPlaying(true)
+            setHasInteracted(true)
+          }}
+          onPlaying={() => {
+            setPlaying(true)
+            setHasInteracted(true)
+            scheduleFrameReady()
+          }}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onSeeked={() => {
+            if (hasInteracted) scheduleFrameReady()
+          }}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onLoadedData={(e) => {
+            if (!videoFrameCache.has(src) || !videoFrameCache.get(src)?.startsWith('data:')) {
+              const captured = captureVideoPoster(src, e.currentTarget)
+              if (captured) setCachedPoster(captured)
+            }
+            if (hasInteracted) scheduleFrameReady()
+            triggerPlayIfPending()
+          }}
+          onCanPlay={() => {
+            triggerPlayIfPending()
+            if (hasInteracted) scheduleFrameReady()
+          }}
+          onLoadedMetadata={(e) => {
+            const dur = e.currentTarget.duration || 0
+            if (dur > 0) videoDurationCache.set(src, dur)
+            setDuration(dur)
+            onLoadedMetadata?.(e)
+          }}
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
+            display: 'block',
+            cursor: 'pointer',
+            opacity: !cachedPoster || (hasInteracted && frameReady) ? 1 : 0,
+          }}
+        />
+      )}
+
+      {cachedPoster && (
         <img
           src={cachedPoster}
           alt=""
           draggable={false}
+          decoding="sync"
+          onError={() => {
+            if (cachedPoster) failedThumbUrls.add(cachedPoster)
+            if (videoFrameCache.get(src) === cachedPoster) {
+              videoFrameCache.delete(src)
+            }
+            setCachedPoster('')
+            void captureOffscreenPoster(src)
+          }}
           style={{
             position: 'absolute',
             inset: 0,
+            zIndex: 2,
             width: '100%',
             height: '100%',
             objectFit: 'contain',
             pointerEvents: 'none',
             display: 'block',
+            opacity: showPosterOverlay ? 1 : 0,
+            transition: hasInteracted && frameReady ? 'opacity 90ms ease-out' : undefined,
           }}
         />
       )}
-
-      <video
-        ref={videoRef}
-        src={src}
-        poster={cachedPoster || undefined}
-        muted={muted}
-        loop={loop}
-        playsInline
-        preload="metadata"
-        onClick={togglePlay}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedData={(e) => {
-          setFrameReady(true)
-          if (!videoFrameCache.has(src)) {
-            const captured = captureVideoPoster(src, e.currentTarget)
-            if (captured) setCachedPoster(captured)
-          }
-        }}
-        onLoadedMetadata={(e) => {
-          setDuration(e.currentTarget.duration || 0)
-          onLoadedMetadata?.(e)
-        }}
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: 'contain',
-          display: 'block',
-          cursor: 'pointer',
-          opacity: frameReady || !cachedPoster ? 1 : 0,
-        }}
-      />
 
       {/* 极简底部控制条：彻底替代原生 controls，消除左上/右上原生遮挡按钮 */}
       <div
