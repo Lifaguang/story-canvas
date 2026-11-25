@@ -3,7 +3,7 @@ import { Handle, Position, NodeResizer, useReactFlow } from 'reactflow'
 import { Film, Upload, Maximize2 } from 'lucide-react'
 import { useStore } from '../../store'
 import { api } from '../../api'
-import CanvasVideoPlayer from './CanvasVideoPlayer'
+import CanvasVideoPlayer, { releaseVideoElement } from './CanvasVideoPlayer'
 
 export default memo(function VideoNode({ id, data, selected }: any) {
   const fileRef = useRef<HTMLInputElement>(null)
@@ -80,6 +80,7 @@ export default memo(function VideoNode({ id, data, selected }: any) {
         naturalWidth = 360
         naturalHeight = Math.round(naturalWidth / ratio)
       }
+      releaseVideoElement(videoEl)
       URL.revokeObjectURL(objUrl)
     } catch {}
 

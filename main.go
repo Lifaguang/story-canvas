@@ -4,6 +4,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 
 	"story-canvas/internal/ai"
 	"story-canvas/internal/auth"
@@ -19,6 +20,14 @@ import (
 )
 
 func main() {
+	// 禁用 GStreamer 的 nvcodec CUDA 硬解插件，防止 WebKitWebProcess 为画布 <video> 创建独立 CUDA 上下文抢占数 GB 显卡显存（保留全部 VRAM 给 ComfyUI）
+	if os.Getenv("GST_PLUGIN_FEATURE_RANK") == "" {
+		_ = os.Setenv(
+			"GST_PLUGIN_FEATURE_RANK",
+			"nvh264dec:NONE,nvh264sldec:NONE,nvautogpuh264dec:NONE,nvh265dec:NONE,nvh265sldec:NONE,nvautogpuh265dec:NONE,nvav1dec:NONE,nvvp9dec:NONE,nvvp8dec:NONE",
+		)
+	}
+
 	dataDir := paths.DataDir()
 
 	// 1. 初始化 SQLite 存储与系统配置

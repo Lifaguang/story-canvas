@@ -25,7 +25,7 @@ import ImageNode from './nodes/ImageNode'
 import VideoNode from './nodes/VideoNode'
 import AudioNode from './nodes/AudioNode'
 import AiImageNode from './nodes/AiImageNode'
-import { prewarmVideoPosters, toPlayableVideoUrl } from './nodes/CanvasVideoPlayer'
+import { prewarmVideoPosters, toPlayableVideoUrl, releaseVideoElement } from './nodes/CanvasVideoPlayer'
 import { resolveNodeAssetUrl } from './nodes/ai-image/upstream'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
@@ -2333,7 +2333,18 @@ export default function Canvas() {
           </button>
           {/\.(mp4|webm|mov|mkv)(\?|$)/i.test(previewImg.src) ? (
             <video
+              key={previewImg.src}
+              ref={(el) => {
+                const prev = (window as any).__scModalPreviewVideo as HTMLVideoElement | undefined
+                if (prev && prev !== el) {
+                  releaseVideoElement(prev)
+                }
+                ;(window as any).__scModalPreviewVideo = el || undefined
+              }}
               src={toPlayableVideoUrl(previewImg.src)}
+              width={768}
+              height={1344}
+              preload="metadata"
               controls
               autoPlay
               playsInline

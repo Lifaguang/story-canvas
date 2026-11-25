@@ -108,13 +108,37 @@ function preloadImageUrl(url: string): Promise<boolean> {
   })
 }
 
-function releaseTempVideo(video: HTMLVideoElement) {
+export function releaseVideoElement(video: HTMLVideoElement | null) {
+  if (!video) return
   try {
     video.pause()
     video.removeAttribute('src')
     video.load()
   } catch {
     // 忽略清理异常
+  }
+}
+
+const releaseTempVideo = releaseVideoElement
+
+// 全局单活跃解码器池：画布上同时只保留 1 个挂载的 <video> 解码管道，彻底杜绝 GStreamer 管道与显存/内存累积
+let currentActivePlayerToken: symbol | null = null
+const activePlayerDeactivators = new Map<symbol, () => void>()
+
+function claimActiveVideoPlayer(token: symbol, deactivateSelf: () => void) {
+  if (currentActivePlayerToken && currentActivePlayerToken !== token) {
+    const prevDeactivate = activePlayerDeactivators.get(currentActivePlayerToken)
+    activePlayerDeactivators.delete(currentActivePlayerToken)
+    prevDeactivate?.()
+  }
+  currentActivePlayerToken = token
+  activePlayerDeactivators.set(token, deactivateSelf)
+}
+
+function releaseActiveVideoPlayerClaim(token: symbol) {
+  activePlayerDeactivators.delete(token)
+  if (currentActivePlayerToken === token) {
+    currentActivePlayerToken = null
   }
 }
 
@@ -130,7 +154,7 @@ function captureOffscreenPoster(src: string): Promise<void> {
     }
     video.muted = true
     video.playsInline = true
-    video.preload = 'auto'
+    video.preload = 'metadata'
 
     let settled = false
     const finish = () => {
@@ -211,6 +235,7 @@ export default function CanvasVideoPlayer({
   onLoadedMetadata,
 }: CanvasVideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const playerTokenRef = useRef<symbol>(Symbol('canvas-video-player'))
   const rafReadyRef = useRef<number | null>(null)
   const pendingPlayRef = useRef(false)
   const [playing, setPlaying] = useState(false)
@@ -223,13 +248,35 @@ export default function CanvasVideoPlayer({
   const [frameReady, setFrameReady] = useState(false)
   const [posterHidden, setPosterHidden] = useState(false)
 
-  const shouldMountVideo = videoActivated || !cachedPoster
+  // 仅在用户主动点击播放或拖动进度条时才挂载 <video>，平时静止态仅展示轻量级缩略图 <img>（零 GStreamer 管道开销）
+  const shouldMountVideo = videoActivated
 
   const cancelPendingFrameReady = () => {
     if (rafReadyRef.current !== null) {
       cancelAnimationFrame(rafReadyRef.current)
       rafReadyRef.current = null
     }
+  }
+
+  const deactivateAndRelease = () => {
+    cancelPendingFrameReady()
+    pendingPlayRef.current = false
+    if (videoRef.current) {
+      if (!videoFrameCache.has(src)) {
+        captureVideoPoster(src, videoRef.current)
+      }
+      releaseVideoElement(videoRef.current)
+    }
+    setPlaying(false)
+    setVideoActivated(false)
+    setHasInteracted(false)
+    setFrameReady(false)
+    setPosterHidden(false)
+  }
+
+  const activatePlayer = () => {
+    claimActiveVideoPlayer(playerTokenRef.current, deactivateAndRelease)
+    setVideoActivated(true)
   }
 
   const scheduleFrameReady = () => {
@@ -243,17 +290,32 @@ export default function CanvasVideoPlayer({
   }
 
   useEffect(() => {
+    const token = playerTokenRef.current
+    releaseActiveVideoPlayerClaim(token)
+    if (videoRef.current) {
+      releaseVideoElement(videoRef.current)
+    }
     cancelPendingFrameReady()
     pendingPlayRef.current = false
     setPlaying(false)
     setCurrentTime(0)
     setDuration(videoDurationCache.get(src) || 0)
-    setCachedPoster(resolveInitialPoster(src))
+    const initialPoster = resolveInitialPoster(src)
+    setCachedPoster(initialPoster)
     setVideoActivated(false)
     setHasInteracted(false)
     setFrameReady(false)
     setPosterHidden(false)
-    return () => cancelPendingFrameReady()
+    if (!initialPoster && src) {
+      void captureOffscreenPoster(src)
+    }
+    return () => {
+      cancelPendingFrameReady()
+      releaseActiveVideoPlayerClaim(token)
+      if (videoRef.current) {
+        releaseVideoElement(videoRef.current)
+      }
+    }
   }, [src])
 
   useEffect(() => {
@@ -309,10 +371,11 @@ export default function CanvasVideoPlayer({
     const v = videoRef.current
     if (!v || !shouldMountVideo) {
       pendingPlayRef.current = true
-      setVideoActivated(true)
+      activatePlayer()
       return
     }
     if (v.paused) {
+      claimActiveVideoPlayer(playerTokenRef.current, deactivateAndRelease)
       if (v.readyState >= 3) {
         pendingPlayRef.current = false
         v.play().catch(() => {})
@@ -338,7 +401,7 @@ export default function CanvasVideoPlayer({
     e.stopPropagation()
     const next = Number(e.target.value)
     setHasInteracted(true)
-    setVideoActivated(true)
+    activatePlayer()
     setCurrentTime(next)
     const v = videoRef.current
     if (v) {
@@ -351,9 +414,6 @@ export default function CanvasVideoPlayer({
   return (
     <div
       className="canvas-video-player"
-      onMouseEnter={() => {
-        if (!videoActivated) setVideoActivated(true)
-      }}
       onClick={togglePlay}
       style={{
         position: 'absolute',
@@ -369,9 +429,11 @@ export default function CanvasVideoPlayer({
         <video
           ref={videoRef}
           src={toPlayableVideoUrl(src)}
+          width={360}
+          height={640}
           muted={muted}
           playsInline
-          preload="auto"
+          preload="metadata"
           onPlay={() => {
             setPlaying(true)
             setHasInteracted(true)

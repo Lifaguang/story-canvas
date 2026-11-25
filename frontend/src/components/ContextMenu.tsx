@@ -234,6 +234,9 @@ export default function ContextMenu() {
         if (videoEl.videoWidth && videoEl.videoHeight) {
           h = Math.round(w / (videoEl.videoWidth / videoEl.videoHeight))
         }
+        videoEl.pause()
+        videoEl.removeAttribute('src')
+        videoEl.load()
         URL.revokeObjectURL(objUrl)
       } catch {}
     } else if (kind === 'image') {
