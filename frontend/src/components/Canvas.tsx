@@ -25,7 +25,7 @@ import ImageNode from './nodes/ImageNode'
 import VideoNode from './nodes/VideoNode'
 import AudioNode from './nodes/AudioNode'
 import AiImageNode from './nodes/AiImageNode'
-import { prewarmVideoPosters } from './nodes/CanvasVideoPlayer'
+import { prewarmVideoPosters, toPlayableVideoUrl } from './nodes/CanvasVideoPlayer'
 import { resolveNodeAssetUrl } from './nodes/ai-image/upstream'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
@@ -2333,11 +2333,15 @@ export default function Canvas() {
           </button>
           {/\.(mp4|webm|mov|mkv)(\?|$)/i.test(previewImg.src) ? (
             <video
-              src={previewImg.src}
+              src={toPlayableVideoUrl(previewImg.src)}
               controls
               autoPlay
-              loop
               playsInline
+              onEnded={(e) => {
+                const v = e.currentTarget
+                v.currentTime = 0
+                v.play().catch(() => {})
+              }}
               onClick={(e) => e.stopPropagation()}
               onContextMenu={(e) => {
                 e.preventDefault();

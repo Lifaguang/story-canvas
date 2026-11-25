@@ -150,3 +150,80 @@ func TestEXRPreviewThumbnailServeAndDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestVideoPreviewThumbnailServeAndDelete(t *testing.T) {
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed, skipping video sidecar test")
+	}
+
+	tmpSrc := t.TempDir()
+	srcVid := filepath.Join(tmpSrc, "sample.mp4")
+	// 模拟 ComfyUI 输出的 32kHz AAC + H.264 视频
+	cmd := exec.Command(
+		ffmpegBin, "-y",
+		"-f", "lavfi", "-i", "testsrc=size=320x240:rate=12:duration=1",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=32000:duration=1",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "32000",
+		srcVid,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to generate test MP4: %v (%s)", err, string(out))
+	}
+	vidBytes, err := os.ReadFile(srcVid)
+	if err != nil {
+		t.Fatalf("read sample.mp4 failed: %v", err)
+	}
+
+	mgr := NewStorageManager(t.TempDir())
+	asset, err := mgr.SaveUploadedFile("proj-vid", "clip.mp4", bytes.NewReader(vidBytes))
+	if err != nil {
+		t.Fatalf("SaveUploadedFile MP4 failed: %v", err)
+	}
+
+	absPath := mgr.GetAssetAbsolutePath("proj-vid", asset.ID)
+	previewPath := WebPlayableVideoPath(absPath)
+	thumbPath := strings.TrimSuffix(absPath, ".mp4") + "_thumb.jpg"
+
+	// 1. 默认流请求按需生成 _preview.mp4，且不下发 Cache-Control
+	recVid := httptest.NewRecorder()
+	reqVid := httptest.NewRequest(http.MethodGet, asset.URL+"?stream=2", nil)
+	mgr.ServeAsset(recVid, reqVid, "proj-vid", asset.ID)
+	if recVid.Code != 200 || recVid.Body.Len() == 0 {
+		t.Fatalf("expected web playable MP4 bytes, code=%d", recVid.Code)
+	}
+	if cc := recVid.Header().Get("Cache-Control"); cc != "" {
+		t.Fatalf("expected empty Cache-Control on video stream, got %q", cc)
+	}
+	if _, err := os.Stat(previewPath); err != nil {
+		t.Fatalf("expected preview sidecar %s created: %v", previewPath, err)
+	}
+
+	// 2. ?type=thumb 返回 JPEG 缩略图且保留强缓存
+	recThumb := httptest.NewRecorder()
+	reqThumb := httptest.NewRequest(http.MethodGet, asset.URL+"?type=thumb", nil)
+	mgr.ServeAsset(recThumb, reqThumb, "proj-vid", asset.ID)
+	if recThumb.Code != 200 || recThumb.Body.Len() == 0 || recThumb.Header().Get("Cache-Control") == "" {
+		t.Fatalf("expected cached JPEG thumbnail for video, code=%d cc=%q", recThumb.Code, recThumb.Header().Get("Cache-Control"))
+	}
+	if _, err := os.Stat(thumbPath); err != nil {
+		t.Fatalf("expected video thumb %s created: %v", thumbPath, err)
+	}
+
+	// 3. ?raw=1 返回原始字节流
+	recRaw := httptest.NewRecorder()
+	reqRaw := httptest.NewRequest(http.MethodGet, asset.URL+"?raw=1", nil)
+	mgr.ServeAsset(recRaw, reqRaw, "proj-vid", asset.ID)
+	if recRaw.Code != 200 || !bytes.Equal(recRaw.Body.Bytes(), vidBytes) {
+		t.Fatalf("expected raw MP4 bytes when raw=1, code=%d", recRaw.Code)
+	}
+
+	// 4. DeleteAssetFile 连带清理原视频、_preview.mp4 与 _thumb.jpg
+	mgr.DeleteAssetFile("proj-vid", asset.ID)
+	for _, p := range []string{absPath, previewPath, thumbPath} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("expected %s deleted, err=%v", p, err)
+		}
+	}
+}
+

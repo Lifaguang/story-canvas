@@ -37,6 +37,15 @@ function getVideoThumbUrl(src: string): string {
   return failedThumbUrls.has(thumbUrl) ? '' : thumbUrl
 }
 
+/** 为本地资产视频附加轻量流标识，绕过历史版本曾写入 WebKit 磁盘缓存的截断分片 */
+export function toPlayableVideoUrl(src: string): string {
+  const u = (src || '').trim()
+  if (!u || u.startsWith('data:')) return u
+  if (!/\/api\/projects\/[^/]+\/assets\//i.test(u)) return u
+  if (/[?&]stream=2\b/i.test(u)) return u
+  return `${u}${u.includes('?') ? '&' : '?'}stream=2`
+}
+
 function setCachedFrame(src: string, dataUrl: string) {
   if (!src || !dataUrl) return
   if (videoFrameCache.size >= MAX_FRAME_CACHE) {
@@ -212,8 +221,8 @@ export default function CanvasVideoPlayer({
   const [videoActivated, setVideoActivated] = useState(false)
   const [hasInteracted, setHasInteracted] = useState(false)
   const [frameReady, setFrameReady] = useState(false)
+  const [posterHidden, setPosterHidden] = useState(false)
 
-  const useCors = shouldUseAnonymousCors(src)
   const shouldMountVideo = videoActivated || !cachedPoster
 
   const cancelPendingFrameReady = () => {
@@ -243,8 +252,15 @@ export default function CanvasVideoPlayer({
     setVideoActivated(false)
     setHasInteracted(false)
     setFrameReady(false)
+    setPosterHidden(false)
     return () => cancelPendingFrameReady()
   }, [src])
+
+  useEffect(() => {
+    if (!hasInteracted || !frameReady) return
+    const timer = window.setTimeout(() => setPosterHidden(true), 120)
+    return () => window.clearTimeout(timer)
+  }, [hasInteracted, frameReady])
 
   useEffect(() => {
     const onPosterReady = (posterSrc: string) => {
@@ -282,7 +298,7 @@ export default function CanvasVideoPlayer({
   }
 
   useEffect(() => {
-    if (shouldMountVideo && pendingPlayRef.current) {
+    if (shouldMountVideo && pendingPlayRef.current && videoRef.current && videoRef.current.readyState >= 3) {
       triggerPlayIfPending()
     }
   }, [shouldMountVideo])
@@ -297,7 +313,12 @@ export default function CanvasVideoPlayer({
       return
     }
     if (v.paused) {
-      v.play().catch(() => {})
+      if (v.readyState >= 3) {
+        pendingPlayRef.current = false
+        v.play().catch(() => {})
+      } else {
+        pendingPlayRef.current = true
+      }
     } else {
       pendingPlayRef.current = false
       v.pause()
@@ -347,10 +368,8 @@ export default function CanvasVideoPlayer({
       {shouldMountVideo && (
         <video
           ref={videoRef}
-          src={src}
-          crossOrigin={useCors ? 'anonymous' : undefined}
+          src={toPlayableVideoUrl(src)}
           muted={muted}
-          loop={loop}
           playsInline
           preload="auto"
           onPlay={() => {
@@ -363,18 +382,24 @@ export default function CanvasVideoPlayer({
             scheduleFrameReady()
           }}
           onPause={() => setPlaying(false)}
-          onEnded={() => setPlaying(false)}
+          onEnded={(e) => {
+            if (loop) {
+              const v = e.currentTarget
+              v.currentTime = 0
+              v.play().catch(() => setPlaying(false))
+            } else {
+              setPlaying(false)
+            }
+          }}
           onSeeked={() => {
             if (hasInteracted) scheduleFrameReady()
           }}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-          onLoadedData={(e) => {
-            if (!videoFrameCache.has(src) || !videoFrameCache.get(src)?.startsWith('data:')) {
-              const captured = captureVideoPoster(src, e.currentTarget)
-              if (captured) setCachedPoster(captured)
+          onLoadedData={() => {
+            if (!cachedPoster && !videoFrameCache.has(src)) {
+              void captureOffscreenPoster(src)
             }
             if (hasInteracted) scheduleFrameReady()
-            triggerPlayIfPending()
           }}
           onCanPlay={() => {
             triggerPlayIfPending()
@@ -421,7 +446,7 @@ export default function CanvasVideoPlayer({
             height: '100%',
             objectFit: 'contain',
             pointerEvents: 'none',
-            display: 'block',
+            display: posterHidden ? 'none' : 'block',
             opacity: showPosterOverlay ? 1 : 0,
             transition: hasInteracted && frameReady ? 'opacity 90ms ease-out' : undefined,
           }}

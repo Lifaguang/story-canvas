@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useReactFlow, useEdges, useNodes } from 'reactflow'
+import { toPlayableVideoUrl } from './nodes/CanvasVideoPlayer'
 import {
   Sparkles,
   Wand2,
@@ -697,11 +698,15 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
             {hasImage && (
               isVideoOutput ? (
                 <video
-                  src={fullUrl}
+                  src={toPlayableVideoUrl(fullUrl)}
                   controls
                   muted
-                  loop
                   playsInline
+                  onEnded={(e) => {
+                    const v = e.currentTarget
+                    v.currentTime = 0
+                    v.play().catch(() => {})
+                  }}
                   style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                 />
               ) : (

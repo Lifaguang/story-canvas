@@ -206,8 +206,11 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 		return
 	}
 
-	// 静态资产按哈希命名，可安全开启持久缓存
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	// 静态图片与缩略图按哈希命名，可安全开启持久缓存；
+	// 音视频流不设置 Cache-Control（避免 Linux WebKitGTK SoupCache 在 Range/二次播放时截断或卡死）
+	if !(IsVideoExtension(assetPath) || IsAudioExtension(assetPath)) || r.URL.Query().Get("type") == "thumb" {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	// 检查是否请求轻量级缩略图 (?type=thumb)
@@ -246,6 +249,15 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 		}
 	}
 
+	// 若为视频且未显式请求原始下载，自动按需无损重封装为 48kHz AAC + faststart 兼容流，修复 WebKitGTK/GStreamer 首播卡死
+	if IsVideoExtension(assetPath) && r.URL.Query().Get("raw") != "1" && r.URL.Query().Get("download") != "1" {
+		if previewVideo, err := EnsureWebPlayableVideo(assetPath); err == nil && previewVideo != "" {
+			http.ServeFile(w, r, previewVideo)
+			_ = stat
+			return
+		}
+	}
+
 	if r.URL.Query().Get("download") == "1" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", cleanName))
 	}
@@ -273,7 +285,7 @@ func (s *StorageManager) DeleteAssetFile(projectID string, fileName string) {
 
 	ext := filepath.Ext(cleanName)
 	base := strings.TrimSuffix(cleanName, ext)
-	for _, extraName := range []string{base + "_thumb.jpg", base + "_thumb.png", base + "_thumb" + ext, base + "_preview.png"} {
+	for _, extraName := range []string{base + "_thumb.jpg", base + "_thumb.png", base + "_thumb" + ext, base + "_preview.png", base + "_preview.mp4"} {
 		_ = os.Remove(filepath.Join(assetDir, extraName))
 	}
 }
