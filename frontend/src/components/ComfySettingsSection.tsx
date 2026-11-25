@@ -765,8 +765,11 @@ export default function ComfySettingsSection() {
               style={{
                 flex: '1 1 200px',
                 minWidth: 0,
-                padding: '6px 8px',
+                height: '30px',
+                padding: '0 10px',
                 fontSize: '12px',
+                lineHeight: '1.2',
+                fontFamily: 'var(--font-sans)',
                 background: 'var(--bg-input, var(--surface-2))',
                 border: '1px solid var(--border)',
                 borderRadius: '4px',
@@ -789,14 +792,18 @@ export default function ComfySettingsSection() {
                 })
               }}
               style={{
-                padding: '6px 8px',
+                height: '30px',
+                padding: '0 26px 0 10px',
                 fontSize: '12px',
-                background: 'var(--bg-input, var(--surface-2))',
+                lineHeight: '1.2',
+                fontFamily: 'var(--font-sans)',
+                backgroundColor: 'var(--bg-input, var(--surface-2))',
                 border: '1px solid var(--border)',
                 borderRadius: '4px',
                 color: 'var(--text)',
                 maxWidth: '100%',
                 minWidth: 0,
+                boxSizing: 'border-box',
               }}
             >
               <option value="t2i">文生图 (无参考图时自动匹配)</option>
@@ -1074,7 +1081,7 @@ export default function ComfySettingsSection() {
               maxWidth: '100%',
               padding: '5px 8px',
               fontSize: '11.5px',
-              background: 'var(--surface-2)',
+              backgroundColor: 'var(--surface-2)',
               border: '1px solid var(--border)',
               borderRadius: '4px',
               color: 'var(--text)',

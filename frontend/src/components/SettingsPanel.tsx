@@ -313,7 +313,7 @@ export default function SettingsPanel() {
                 </div>
                 {models.length > 0 && (
                   <select
-                    style={{ marginTop: 6, width: '100%', background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', padding: '6px', borderRadius: '4px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}
+                    style={{ marginTop: 6, width: '100%', backgroundColor: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', padding: '6px', borderRadius: '4px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}
                     value={form.model}
                     onChange={(e) => setForm({ ...form, model: e.target.value })}
                   >

@@ -18,10 +18,12 @@
 
 /* ── 主题1：暗黑（Figma / Miro 极简深灰画布风） ── */
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #111215;
   --surface: #18191d;
   --surface-2: #1f2127;
   --surface-3: #272a32;
+  --bg-input: #1f2127;
   --border: rgba(255, 255, 255, 0.08);
   --window-border: rgba(255, 255, 255, 0.12);
   --window-border-inner: rgba(255, 255, 255, 0.04);
@@ -29,6 +31,7 @@
   --card-bg: #18191d;
   --card-border: rgba(255, 255, 255, 0.09);
   --accent: #d49b54;
+  --primary: #d49b54;
   --accent-dim: #9c713b;
   --accent-glow: rgba(212, 155, 84, 0.16);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.03);
@@ -90,10 +93,12 @@
 
 /* ── 主题2：纯白（Figma 浅灰高对比画布风） ── */
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #f4f5f7;
   --surface: #ffffff;
   --surface-2: #f8f9fb;
   --surface-3: #eef0f4;
+  --bg-input: #f8f9fb;
   --border: rgba(15, 23, 42, 0.09);
   --window-border: rgba(15, 23, 42, 0.14);
   --window-border-inner: rgba(255, 255, 255, 0.6);
@@ -101,6 +106,7 @@
   --card-bg: #ffffff;
   --card-border: rgba(15, 23, 42, 0.09);
   --accent: #2563eb;
+  --primary: #2563eb;
   --accent-dim: #1d4ed8;
   --accent-glow: rgba(37, 99, 235, 0.12);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.02);
@@ -162,10 +168,12 @@
 
 /* ── 主题3：暖色（Miro / Craft 温润纸感画布风） ── */
 [data-theme="warm"] {
+  color-scheme: light;
   --bg: #f3efe6;
   --surface: #fbf9f4;
   --surface-2: #ede7db;
   --surface-3: #e3dccf;
+  --bg-input: #ede7db;
   --border: rgba(60, 48, 32, 0.11);
   --window-border: rgba(140, 74, 74, 0.25);
   --window-border-inner: rgba(255, 255, 255, 0.5);
@@ -173,6 +181,7 @@
   --card-bg: #fbf9f4;
   --card-border: rgba(60, 48, 32, 0.11);
   --accent: #9e4747;
+  --primary: #9e4747;
   --accent-dim: #7f3838;
   --accent-glow: rgba(158, 71, 71, 0.12);
   --shadow-sm: 0 1px 2px rgba(60, 48, 32, 0.06);
@@ -256,6 +265,41 @@ body {
   -webkit-user-select: none;
   touch-action: none;
   -ms-touch-action: none;
+}
+
+/* ── 原生表单控件三主题兜底（防止 Linux WebKitGTK / Chromium 暗黑模式下出现白底白字） ── */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--surface-2);
+  color: var(--text);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  padding-right: 26px !important;
+}
+[data-theme="dark"] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b909a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+[data-theme="light"] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23525866' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+[data-theme="warm"] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23625b50' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+select option,
+select optgroup {
+  background-color: var(--surface-2);
+  color: var(--text);
+}
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+textarea {
+  color: var(--text);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
 }
 
 /* ═══════ Wails 桌面无边框窗口外边缘描边与立体阴影 ═══════ */
@@ -940,7 +984,7 @@ a,
 
 .theme-select {
   padding: 4px 8px;
-  background: var(--surface);
+  background-color: var(--surface);
   border: 1px solid var(--border);
   color: var(--text-muted);
   font-family: var(--font-sans);
@@ -1186,7 +1230,7 @@ a,
   color: var(--text-muted);
 }
 .chat-settings-bar select {
-  background: var(--surface);
+  background-color: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
   padding: 4px 8px;
@@ -1226,6 +1270,9 @@ a,
 }
 [data-theme="light"] .chat-msg.user {
   border-color: rgba(37, 99, 235, 0.2);
+}
+[data-theme="warm"] .chat-msg.user {
+  border-color: rgba(158, 71, 71, 0.24);
 }
 .chat-msg.assistant {
   align-self: flex-start;
@@ -2007,18 +2054,18 @@ a,
 .field select {
   width: 100%;
   padding: 8px 11px;
-  background: var(--surface-2);
+  background-color: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: calc(var(--font-size-base) - 1px);
   outline: none;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.15s, background-color 0.15s;
 }
 .field input:focus,
 .field select:focus {
-  background: var(--bg);
+  background-color: var(--bg);
   border-color: var(--accent);
 }
 .field-row {
@@ -2278,9 +2325,10 @@ a,
   border-color: rgba(255, 255, 255, 0.16);
 }
 
-[data-theme="light"] .group-header-tag:hover {
+[data-theme="light"] .group-header-tag:hover,
+[data-theme="warm"] .group-header-tag:hover {
   background: rgba(255, 255, 255, 0.96);
-  border-color: rgba(0, 0, 0, 0.14);
+  border-color: rgba(60, 50, 30, 0.16);
 }
 
 .group-header-icon {
@@ -2324,7 +2372,8 @@ a,
   border: 1px solid rgba(255, 255, 255, 0.05);
 }
 
-[data-theme="light"] .group-count-badge {
+[data-theme="light"] .group-count-badge,
+[data-theme="warm"] .group-count-badge {
   background: rgba(0, 0, 0, 0.06);
   border-color: rgba(0, 0, 0, 0.04);
 }
@@ -2389,7 +2438,8 @@ a,
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
 }
 
-[data-theme="light"] .group-color-dot.active {
+[data-theme="light"] .group-color-dot.active,
+[data-theme="warm"] .group-color-dot.active {
   border-color: #1f1f1f;
 }
 
@@ -2421,12 +2471,14 @@ a,
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
 }
 
-[data-theme="light"] .group-color-custom-btn {
+[data-theme="light"] .group-color-custom-btn,
+[data-theme="warm"] .group-color-custom-btn {
   border-color: rgba(0, 0, 0, 0.25);
   background: rgba(0, 0, 0, 0.03);
 }
 
-[data-theme="light"] .group-color-custom-btn:hover {
+[data-theme="light"] .group-color-custom-btn:hover,
+[data-theme="warm"] .group-color-custom-btn:hover {
   border-color: rgba(0, 0, 0, 0.6);
   background: rgba(0, 0, 0, 0.06);
 }
@@ -2467,11 +2519,13 @@ a,
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
-[data-theme="light"] .group-opacity-slider {
+[data-theme="light"] .group-opacity-slider,
+[data-theme="warm"] .group-opacity-slider {
   background: rgba(0, 0, 0, 0.12);
 }
 
-[data-theme="light"] .group-opacity-slider::-webkit-slider-thumb {
+[data-theme="light"] .group-opacity-slider::-webkit-slider-thumb,
+[data-theme="warm"] .group-opacity-slider::-webkit-slider-thumb {
   background: #1f1f1f;
 }
 
@@ -2491,7 +2545,8 @@ a,
   background: rgba(255, 255, 255, 0.12);
 }
 
-[data-theme="light"] .group-island-sep {
+[data-theme="light"] .group-island-sep,
+[data-theme="warm"] .group-island-sep {
   background: rgba(0, 0, 0, 0.1);
 }
 
@@ -2515,7 +2570,8 @@ a,
   background: rgba(255, 255, 255, 0.08);
 }
 
-[data-theme="light"] .group-island-btn:hover {
+[data-theme="light"] .group-island-btn:hover,
+[data-theme="warm"] .group-island-btn:hover {
   background: rgba(0, 0, 0, 0.06);
 }
 

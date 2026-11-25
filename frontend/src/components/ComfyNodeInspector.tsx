@@ -152,7 +152,7 @@ export default function ComfyNodeInspector({
             maxWidth: '100%',
             padding: '4px 6px',
             fontSize: '11.5px',
-            background: 'var(--surface-2)',
+            backgroundColor: 'var(--surface-2)',
             border: `1px solid ${hasOverride ? 'var(--accent)' : 'var(--border)'}`,
             borderRadius: '4px',
             color: 'var(--text)',

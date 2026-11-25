@@ -533,7 +533,7 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
                     onChange={(e) => handleChangeOverride(ref.node_id, ref.field, e.target.value)}
                     style={{
                       maxWidth: '160px',
-                      background: 'var(--surface-2)',
+                      backgroundColor: 'var(--surface-2)',
                       border: `1px solid ${hasCustom ? 'var(--accent)' : 'var(--border)'}`,
                       borderRadius: 'var(--radius-sm)',
                       color: 'var(--text)',
@@ -1071,7 +1071,7 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    background: 'var(--surface-2)',
+                    backgroundColor: 'var(--surface-2)',
                     border: '1px solid var(--border)',
                     color: 'var(--text)',
                     borderRadius: 'var(--radius-sm)',

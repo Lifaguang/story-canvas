@@ -73,7 +73,7 @@ export default memo(function PromptControls({
             style={{
               flex: 1,
               minWidth: 0,
-              background: 'var(--surface-2)',
+              backgroundColor: 'var(--surface-2)',
               border: '1px solid var(--border)',
               color: 'var(--text)',
               borderRadius: '4px',
