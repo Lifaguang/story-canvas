@@ -13,12 +13,12 @@
 | :--- | :--- | :--- |
 | **ComfyUI 原生工作流接入** | **零额外 Python 进程 + 复用 ComfyUI 极致显存优化 (`internal/comfy`)** | 彻底移除独立 Diffusers 常驻脚本，直接对接本地或局域网 ComfyUI (`http://127.0.0.1:8188`)；天然享受 ComfyUI 的 **Smart Memory Management / Tiled VAE / FP8 / GGUF**，生成 **2K 高清大图**与 **AI 视频**再无爆显存顾虑 |
 | **全量节点检查与通用匹配** | **`universal` / `video` 自动分类 + `/object_info` 实时参数透视 + `SC_*` 约定** | 针对工作流自由度与结构差异：<br>1. **单工作流通吃 0/1/多图 (`universal`) & 视频拓扑排序**：适配 `QwenImage21PromptEnhancer` 与 `MiniMaxH3ReferenceToVideo -> AddGuide` 链式关键帧工作流，自动按拓扑序排列多图并旁路空闲 `AddGuide` / `LoadImage` 槽位；<br>2. **完整 ComfyUI 节点检查器**：自动拉取 ComfyUI `/object_info` 实时下拉选项、边界与连线拓扑，支持在设置及画布卡片内直接查看并自由覆写任意节点参数 (`param_overrides`)、📌 固定字段至卡片表面；<br>3. **拓扑穿透 & `SC_*` 标题约定**：自动逆向追踪采样器至源头文本/参考图槽位，并兼容可视化绑定与 `SC_PROMPT`/`SC_IMAGE_1` 标题 |
-| **多模态生图与 AI 视频** | **图片 / 视频 / 音频多模态参考 + `SaveVideo` / `VHS_VideoCombine` 输出** | 画布新增 **本地视频 (`video`)**、**本地音频 (`audio`)** 与 **AI 生视频 (`ai_video`)** 节点；支持参考图、参考视频 (`LoadVideo`) 与参考音频 (`LoadAudio`) 串联传入工作流，原生流式播放 `.mp4/.webm/.mov` 资产；支持 WebSocket 实时采样进度与一键锁种 (`Seed Lock`) |
+| **多模态生图与 AI 视频** | **图片 / 视频 / 音频多模态参考 + 异步后台脱离执行 + 零显存争抢播放** | 画布新增 **本地视频 (`video`)**、**本地音频 (`audio`)** 与 **AI 生视频 (`ai_video`)** 节点；支持参考图、参考视频 (`LoadVideo`) 与参考音频 (`LoadAudio`) 串联传入工作流；支持 `async: true` 后端脱离式异步生成、SSE 实时步进同步与一键锁种 (`Seed Lock`)；桌面端自动禁用 GStreamer `nvcodec` CUDA 硬解并采用**全局单活跃 `<video>` 解码器池 + 卸载强制销毁管道**，WebKit 显存占用恒为 `0 MB`，100% 释放显卡显存给 ComfyUI |
 | **生图提示词润色** | **AI 润色扩写 (`POST /api/ai/rewrite-image-prompt`)** | 支持一键调用默认 LLM 将简短小说片段扩写为高细节视觉描述，并在多图融合时自动规范 `<image1>` / `<image2>` 指代标签 |
 | **划选快速配图** | **选区气泡比例控制 (`AiImageGenMenuButton`) + 同步上游引用** | 划选正文直接选择 `1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3` 触发出图；`autoGen` 同步采集上游连线参考图，彻底消除首帧挂载竞态 |
 | **提示词框与连接点交互** | **三重滚轮事件隔离 + 近距感应精致锚点** | 提示词框内滚轮仅垂直滚动文字；节点左右连接点默认完全隐形（含选中态），仅在鼠标靠近或拖线时浮现，且与节点边缘 0 缝隙贴合 |
 | **多图剪贴板导入** | **系统剪贴板文本/图片兼容提取 (`clipboard.ts`)** | Wails 原生 Runtime + 标准 Web API 双通道安全剪贴板读写 |
-| **双轨缩略图与流媒体** | **512px 缩略图 LOD + 视频/音频 HTTP Range 原始流直出** | 图像远景加载 512px 缩略图、放大 ≥1.5x 切高清原图；视频与音频文件直接落盘至 `assets/` 并通过 `http.ServeFile` 原生流式播放，SQLite 仅存轻量 URL，不膨胀数据库 |
+| **双轨缩略图与流媒体** | **512px 缩略图 LOD + `ffmpeg` 视频首帧海报表 + 48kHz Faststart 预览流** | 图像远景加载 512px 缩略图、放大 ≥1.5x 切高清原图（`.exr` 自动生成 `_preview.png`）；视频落盘自动抽取 `_thumb.jpg` 首帧海报并异步转封装 48kHz AAC + `+faststart` `_preview.mp4`，静止态仅渲染轻量 `<img>` 缩略图，彻底消除画布平移黑闪与 WebKit 播放卡顿 |
 | **媒体资产闭环** | **全量独立资产落盘 + 安全 GC + 删项目物理清理** | 无论是本地上传图片还是 ComfyUI 生成结果，均由 Go 后端直接按 SHA-256 哈希去重落盘并同步生成 512px 缩略图；删节点保留资产以支撑 `Ctrl+Z` 撤销，支持 `POST /api/assets/gc` 回收孤儿文件；删项目彻底清理 `.db*` 与 `assets/` |
 | **跨项目导入导出** | **内嵌资产包导出 + `merge` / `replace` / `append` 三模式导入** | 导出自动打包引用图片资产，导入自动落盘并重写节点内 `url`/`asset_id` 至目标项目，同时兼容扁平（v2）与旧版嵌套格式 |
 | **AI 检索与上下文** | **二维拓扑排序 + 快速探针 + 全文/对话检索** | 修复同深度 Y 轴排序；动态模式大小写不敏感匹配且收敛间接图片注入；本地 Provider 增加 250ms TCP 探针与 30s 冷却避免阻塞；全局搜索同时覆盖节点标题、文档正文与 AI 对话历史（按 UTF-8 rune 安全截取） |
@@ -31,11 +31,11 @@
 
 ```
 story-canvas/
-├── main.go                           # Wails 桌面入口 + 127.0.0.1:8088 HTTP 服务 + CORS 拦截
+├── main.go                           # Wails 桌面入口 + 禁用 GStreamer CUDA 硬解 + 127.0.0.1:8088 HTTP 服务
 ├── app.go                            # Wails App 跨语言生命周期外壳
 ├── embed.go                          # Go embed 前端静态资源分发
 ├── wails.json                        # Wails 项目配置
-├── dev.sh / build.sh                 # 开发启动与一键构建脚本
+├── dev.sh / build.sh                 # 开发启动与一键构建脚本 (自动探测 webkit2gtk-4.0 / 4.1)
 │
 ├── internal/                         # 模块化 Go 后端核心
 │   ├── paths/paths.go                # CWD 无关的数据目录自动探测
@@ -47,7 +47,7 @@ story-canvas/
 │   │   ├── client.go                 # /system_stats 探活、/upload/image、WS 进度监听、/prompt 与 /view 下载
 │   │   ├── presets.go                # 内置标准文生图 / 单图编辑 / 多图融合预设工作流模板
 │   │   └── comfy_test.go             # 解析器、连线穿透、全能断线、/object_info 与模拟端到端单测
-│   ├── storage/                      # SHA-256 去重资产分发、512px PNG/JPEG 缩略图、清理与单测
+│   ├── storage/                      # SHA-256 去重资产分发、512px 缩略图、ffmpeg 视频首帧/预览转封装与单测
 │   │   ├── storage.go
 │   │   ├── thumbnail.go
 │   │   └── storage_test.go
@@ -61,13 +61,15 @@ story-canvas/
 │       ├── project_handlers.go       # 项目 CRUD 与物理文件删除
 │       ├── canvas_handlers.go        # 节点/连线 CRUD、上传、Base64 自动转存与 /api/assets/gc
 │       ├── doc_chat_handlers.go      # 文档、对话、上下文预览、摘要、实体提取与 Prompt 润色
-│       ├── comfy_handlers.go         # ComfyUI 配置、工作流解析/inspect/CRUD、实时进度与端到端生图落盘
+│       ├── comfy_handlers.go         # ComfyUI 配置、工作流解析/inspect/CRUD、异步任务进度与端到端生图落盘
 │       ├── provider_settings_handlers.go # LLM Provider 管理与系统设置
 │       ├── search_export_handlers.go # 全局搜索 (含对话) 与含资产导入导出
 │       └── handlers_test.go          # 端到端控制器单元测试
 │
-├── scripts/sc-agent.mjs              # 零依赖 Node.js Agent CLI 桥接脚本
-├── skills/story-canvas/SKILL.md      # AI 助手 Skill 技能定义备份
+├── scripts/sc-agent.mjs              # 零依赖 Node.js Agent CLI 桥接脚本 (返回 asset_path 与 view_path)
+├── skills/
+│   ├── story-canvas/SKILL.md         # Story Canvas × ComfyUI 核心编排 Skill 定义
+│   └── h3-prompt/                    # MiniMax H3 结构化提示词 (h3-prompt-writing) 与 8 个风格视频生成 Skill
 │
 └── frontend/                         # Vite + React 18 + TypeScript + ReactFlow 11 + Zustand
     └── src/
@@ -82,6 +84,7 @@ story-canvas/
             ├── AiImageGenMenuButton.tsx / ExtractModal.tsx / PromptModal.tsx / ProjectList.tsx / LoginPage.tsx
             └── nodes/
                 ├── DocumentNode.tsx / ChatNode.tsx / ImageNode.tsx / VideoNode.tsx / AudioNode.tsx / GroupNode.tsx / ActionNode.tsx
+                ├── CanvasVideoPlayer.tsx # 全局单活跃视频解码器池 + 静态缩略图懒挂载 + 卸载强制销毁管道
                 ├── AiImageNode.tsx   # AI 生图 / AI 生视频共享卡片 (工作流选择、固定参数、完整节点检查器、锁种)
                 └── ai-image/         # AiImageNode 模块化子组件与同步上下文解析
                     ├── upstream.ts
@@ -191,13 +194,14 @@ Story Canvas 内置了面向本地 AI 助手的环回直连通道（`127.0.0.1` 
 
 #### 配套避坑与提效补充
 
-* **标签严格对齐，切勿混用**：
+* **标签严格对齐 & H3 结构化提示词联动**：
   * Qwen Edit 系列按工作流规范使用 `<image1>` / `<image2>`；
   * MiniMax H3 系列按接入 `MiniMaxH3ReferenceToVideo` 的先后顺序使用 `<Picture 1>`、`<Video 1>`、`<Audio 1>`；
-  * 在 `MiniMax_H3_guide` 中，仅第 1 张图接入 `ref_images`（绑定 `<Picture 1>`），第 2~N 张图仅作为 `AddGuide` 时间线锚点，**不要在 Prompt 中错误引用未接入 `ref_images` 的 `<Picture 2>`**。
-* **先质检、先单测，再批量**：
-  * 角色/场景图生成后，Agent 应先读取落盘原图做视觉质检（核验五官、画风与服装一致性），确认达标后再批量连入视频工作流；
-  * 批量出视频前，优先先跑 1 条短时长或加速模式试片，验证身份保真与运镜节奏后再放量生成。
+  * 在 `MiniMax_H3_guide` 中，仅第 1 张图接入 `ref_images`（绑定 `<Picture 1>`），第 2~N 张图仅作为 `AddGuide` 时间线锚点，**不要在 Prompt 中错误引用未接入 `ref_images` 的 `<Picture 2>`**；
+  * 编写 MiniMax H3 视频提示词时，自动联动 [`skills/h3-prompt/h3-prompt-writing/SKILL.md`](./skills/h3-prompt/h3-prompt-writing/SKILL.md)（多参 `MiniMax_H3_mr` 采用 `ref-en.txt` 六段式结构，`MiniMax_H3_guide` / `video_minimax_h3_t2v` 采用 `base-en.txt` 三段式结构）；高动态动作戏优先拆为 **5 秒/段（单段仅 1～2 个镜头）** 并留足冲刺与过肩镜头（OTS）空间纵深。
+* **先质检、先单测，且严禁 `.mp4` 原视频塞入主对话上下文**：
+  * **图片质检**：Agent 应读取 `sc-agent.mjs` 返回的 **`view_path`**（自动将不可读的 `.exr` 映射为 `*_preview.png` / `*_thumb.jpg`）核验五官、画风与服装一致性，确认达标后再连入视频工作流；
+  * **视频质检（防多模态上下文膨胀卡顿）**：**严禁在主对话直接对 `.mp4` 调用 `view_file`**（每段视频会给后续每轮推理叠加数 MB 多模态负担）；应通过 `ffmpeg` 抽取单张轻量九宫格/五连帧 `.jpg` 接触表（~100 KB）或委派一次性子 Agent 核验画面。
 * **原地重抽优先，避免画布堆积废卡**：
   * 抽卡不满意微调 Prompt/种子时，默认使用 `--node <nodeId>` 在原节点原地覆盖重跑；仅当需要保留原版做版本对比时才新建节点。
 * **全局视觉规范卡与资产分区**：
@@ -215,13 +219,13 @@ node ./scripts/sc-agent.mjs comfy-import --file /path/to/MiniMax_H3_guide.json -
 # 预览动态扩缩容后的 ComfyUI 节点图（查看 auto_guide_* / auto_vid_* 等真实节点 ID 与参数选项）
 node ./scripts/sc-agent.mjs comfy-preview "MiniMax_H3_guide" --images 4 --guide-seconds "1.5,3.0,4.5"
 
-# 精简查看项目画布拓扑（附带本地资产 asset_path，便于 Agent 视觉检查）
+# 精简查看项目画布拓扑（附带本地资产 asset_path 与可直接查看的 view_path）
 node ./scripts/sc-agent.mjs canvas --project "AI生图实验项目" --summary
 
 # 统一上传本地图片 / 视频 / 音频 / 文档并自动建卡连线
 node ./scripts/sc-agent.mjs add-media --project "AI生图实验项目" --file /path/to/clip.mp4 --title "运镜参考"
 
-# 端到端 AI 生图（自动创建节点、连线、调用 ComfyUI、流式输出步进、落盘推送画布并返回本地原图路径）
+# 端到端 AI 生图（自动创建节点、连线、调用 ComfyUI、流式输出步进、落盘推送画布并返回 view_path）
 node ./scripts/sc-agent.mjs gen-image \
   --project "AI生图实验项目" \
   --workflow "image_qwen_image_2_1_image_edit" \
@@ -252,5 +256,15 @@ node ./scripts/sc-agent.mjs gen-video \
 ```
 
 ### 3. 迁移到其他电脑部署
-1. **克隆仓库与迁移数据**：克隆本仓库，若需保留历史画布与媒体资产，拷贝 `./data/` 目录即可；也可在客户端使用「导出整板」导出包含资产的 JSON 包，再在新环境「导入整板」。
-2. **挂载 Skill 技能文件**：将 [`skills/story-canvas/SKILL.md`](./skills/story-canvas/SKILL.md) 复制或软链接到目标助手的技能目录（如 `~/.gemini/config/skills/story-canvas/SKILL.md`），如有路径差异替换其中项目路径即可。
+1. **克隆仓库与迁移数据**：克隆本仓库，若需保留历史画布与媒体资产，拷贝 `./data/` 目录即可；也可在客户端使用「导出整板」导出包含资产的 JSON 包，再在新环境「导入整板」（Linux 源码环境部署步骤详见 [`USER_SETUP.md`](./USER_SETUP.md)）。
+2. **一键挂载全部 Skill 技能文件**（含 `story-canvas` 与 `h3-prompt` 下全部 9 个子技能）：
+   ```bash
+   mkdir -p ~/.gemini/config/skills ~/.agents/skills
+   ln -sfn "$(pwd)/skills/story-canvas" ~/.gemini/config/skills/story-canvas
+   ln -sfn "$(pwd)/skills/story-canvas" ~/.agents/skills/story-canvas
+   for d in "$(pwd)"/skills/h3-prompt/*/; do
+     name=$(basename "$d")
+     ln -sfn "${d%/}" "$HOME/.gemini/config/skills/$name"
+     ln -sfn "${d%/}" "$HOME/.agents/skills/$name"
+   done
+   ```
