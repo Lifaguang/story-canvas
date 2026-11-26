@@ -9,7 +9,9 @@
  * Zero external npm dependencies (pure Node.js built-ins).
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 
 const BASE_URL = process.env.SC_BASE_URL || 'http://127.0.0.1:8088/api'
 const DATA_DIR = process.env.SC_DATA_DIR || '/home/guang/story-canvas/data'
@@ -183,16 +185,72 @@ function assetDiskPath(projectId, assetIdOrUrl) {
   return fs.existsSync(full) ? full : full
 }
 
-// 返回可供 view_file 直接查看的预览图路径（.exr 等不可直接查看的原图 -> 同名 _preview.png / _thumb.jpg）
+const QA_PREVIEW_DIR = path.join(os.tmpdir(), 'sc-qa')
+
+// 返回可供 view_file 直接查看的轻量审图路径：
+// - 视频保持原路径（供 ffmpeg 抽帧或子代理检查，切勿在主对话直接 view_file 视频）
+// - 图片（含 .exr 对应的 _preview.png）自动转成缓存的长边 <=960px JPG（约 30-250 KB），避免几 MB PNG 拖慢多轮对话
 function assetViewPath(fullPath) {
   if (!fullPath) return ''
-  const ext = path.extname(fullPath)
-  if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov'].includes(ext.toLowerCase())) return fullPath
-  const base = fullPath.slice(0, -ext.length)
-  for (const suffix of ['_preview.png', '_thumb.jpg']) {
-    if (fs.existsSync(base + suffix)) return base + suffix
+  const ext = path.extname(fullPath).toLowerCase()
+  if (['.mp4', '.webm', '.mov'].includes(ext)) return fullPath
+
+  let srcPath = ''
+  if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
+    srcPath = fullPath
+  } else {
+    const base = fullPath.slice(0, -ext.length)
+    for (const suffix of ['_preview.png', '_thumb.jpg']) {
+      if (fs.existsSync(base + suffix)) {
+        srcPath = base + suffix
+        break
+      }
+    }
   }
-  return fullPath
+  if (!srcPath || !fs.existsSync(srcPath)) return fullPath
+
+  try {
+    const srcStat = fs.statSync(srcPath)
+    const srcExt = path.extname(srcPath).toLowerCase()
+    if ((srcExt === '.jpg' || srcExt === '.jpeg') && srcStat.size <= 300 * 1024) {
+      return srcPath
+    }
+
+    fs.mkdirSync(QA_PREVIEW_DIR, { recursive: true })
+    const projectTag = path.basename(path.dirname(path.dirname(srcPath))) || 'asset'
+    const stem = path.basename(srcPath, srcExt)
+    const qaPath = path.join(QA_PREVIEW_DIR, `${projectTag}_${stem}_960.jpg`)
+
+    if (fs.existsSync(qaPath)) {
+      const qaStat = fs.statSync(qaPath)
+      if (qaStat.size > 0 && qaStat.mtimeMs >= srcStat.mtimeMs) {
+        return qaPath
+      }
+    }
+
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-v',
+        'error',
+        '-i',
+        srcPath,
+        '-vf',
+        "scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease",
+        '-q:v',
+        '3',
+        qaPath,
+      ],
+      { stdio: 'ignore', timeout: 15000 },
+    )
+    if (fs.existsSync(qaPath) && fs.statSync(qaPath).size > 0) {
+      return qaPath
+    }
+  } catch {
+    // Fallback to full preview if ffmpeg is unavailable or fails
+  }
+  return srcPath
 }
 
 async function calcPosition(projectId, fromNodeIds, flags, canvasCache = null, batchIndex = 0, batchTotal = 1) {
