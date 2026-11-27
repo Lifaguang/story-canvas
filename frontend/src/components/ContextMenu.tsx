@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReactFlow } from 'reactflow'
-import { Download, FileText, Upload, MessageSquare, Film, FolderOpen, Save, Pencil, Trash2, ExternalLink, Sparkles } from 'lucide-react'
+import { Download, FileText, Upload, MessageSquare, Film, FolderOpen, Save, Pencil, Trash2, ExternalLink, Sparkles, Ungroup } from 'lucide-react'
 import { useStore } from '../store'
 import { api } from '../api'
 import { canvasHistoryApi } from './Canvas'
 import { collectExportData, downloadExportJSON } from '../utils/export'
+import { getStoredGroupId, sortGroupsFirst } from '../utils/parse'
+import { GROUP_PAD_X, GROUP_PAD_TOP, GROUP_PAD_BOTTOM, GROUP_MIN_W, GROUP_MIN_H, pickDistinctGroupColor } from '../utils/placement'
+import { getNodeBounds, resolveEnclosingGroupId, computeGroupExpansionUpdates, applyGroupRectMap } from '../utils/position'
 import type { CanvasNodeData } from '../types'
 
 function classifyUploadedFile(file: File): 'image' | 'video' | 'audio' | 'document' | 'unsupported' {
@@ -18,7 +21,7 @@ function classifyUploadedFile(file: File): 'image' | 'video' | 'audio' | 'docume
 }
 
 export default function ContextMenu() {
-  const { contextMenu, setContextMenu, openPanel, setBoxSelection, setGroupEditMode, setPendingSelectNodeIds, setRenamingNodeId } = useStore()
+  const { contextMenu, setContextMenu, openPanel, setBoxSelection, setPendingSelectNodeIds, setRenamingNodeId } = useStore()
   const { screenToFlowPosition, getNodes, setNodes, setEdges } = useReactFlow()
   const ref = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -98,18 +101,31 @@ export default function ContextMenu() {
     setCoords(computed)
   }, [contextMenu])
 
-  // 🌟 新建节点：0ms UI先行闪现
+  const expandGroupAfterInsert = useCallback((groupId: string, insertedNode: any) => {
+    if (!groupId || !insertedNode) return
+    const allWithNew = getNodes().filter(n => n.id !== insertedNode.id).concat(insertedNode)
+    const rectMap = computeGroupExpansionUpdates(allWithNew, [groupId])
+    if (Object.keys(rectMap).length === 0) return
+    setNodes(nds => applyGroupRectMap(nds, rectMap))
+    const rect = rectMap[groupId]
+    if (rect) api.updateNode(groupId, rect).catch(() => {})
+  }, [getNodes, setNodes])
+
+  // 🌟 新建节点：0ms UI先行闪现（落入分组内时自动归组并按需自动撑开组框）
   const createNode = useCallback((type: string) => {
     if (!contextMenu) return
     const pos = screenToFlowPosition({ x: contextMenu.x, y: contextMenu.y })
     const id = `${type}-${Date.now()}`
-    
+
     const titles: Record<string, string> = {
       document: '新文档', chat: '新对话', group: '新分组', image: '新图片', video: '新视频', audio: '新音频', ai_image: 'AI 生图', ai_video: 'AI 视频'
     }
-    
+
+    const existingNodes = getNodes()
+    const groupColor = type === 'group' ? pickDistinctGroupColor(existingNodes) : ''
+
     const dataStr = type === 'group'
-      ? JSON.stringify({ color: 'var(--group-default)', opacity: 0.12 })
+      ? JSON.stringify({ color: groupColor, opacity: 0.12 })
       : type === 'image'
       ? JSON.stringify({ base64: '' })
       : type === 'video' || type === 'audio'
@@ -122,34 +138,42 @@ export default function ContextMenu() {
 
     const width = type === 'group' ? 400 : type === 'image' ? 320 : type === 'video' ? 360 : type === 'audio' ? 300 : 250
     const height = type === 'group' ? 250 : type === 'image' ? 180 : type === 'video' ? 235 : type === 'audio' ? 118 : 100
+    const targetGroupId = type === 'group'
+      ? ''
+      : resolveEnclosingGroupId({ x: pos.x, y: pos.y, width, height }, existingNodes)
+
+    const newNode = {
+      id,
+      type,
+      position: { x: pos.x, y: pos.y },
+      data: {
+        title: titles[type] || '',
+        collapsed: false,
+        group_id: targetGroupId,
+        color: type === 'group' ? groupColor : undefined,
+        opacity: type === 'group' ? 0.12 : undefined,
+        base64: type === 'image' ? '' : undefined,
+        prompt: type === 'ai_image' ? '' : undefined,
+      },
+      style: { width, height },
+      zIndex: type === 'group' ? -10 : undefined,
+    }
 
     setNodes(nds => {
-      const newNode = {
-        id,
-        type,
-        position: { x: pos.x, y: pos.y },
-        data: { 
-          title: titles[type] || '', 
-          collapsed: false, 
-          group_id: '',
-          color: type === 'group' ? 'var(--group-default)' : undefined,
-          opacity: type === 'group' ? 0.12 : undefined,
-          base64: type === 'image' ? '' : undefined,
-          prompt: type === 'ai_image' ? '' : undefined,
-        },
-        style: { width, height },
-        zIndex: type === 'group' ? -10 : undefined,
-      }
-      return nds.concat(newNode)
+      const next = nds.concat(newNode)
+      return type === 'group' ? sortGroupsFirst(next) : next
     })
     setContextMenu(null)
+    if (targetGroupId) {
+      expandGroupAfterInsert(targetGroupId, newNode)
+    }
 
     api.createNode({
       id, type: type as CanvasNodeData['type'], x: pos.x, y: pos.y,
       width, height, title: titles[type], data: dataStr,
-      collapsed: false, group_id: '',
+      collapsed: false, group_id: targetGroupId,
     }).catch(() => {})
-  }, [contextMenu, screenToFlowPosition, setContextMenu, setNodes])
+  }, [contextMenu, screenToFlowPosition, setContextMenu, setNodes, getNodes, expandGroupAfterInsert])
 
   // 🌟 删除节点（如果是分组，则连带组框及组内所有成员节点一块删除）
   const deleteNode = useCallback(() => {
@@ -203,15 +227,18 @@ export default function ContextMenu() {
     if (kind === 'document') {
       const text = await file.text()
       const id = `document-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-      setNodes(nds => nds.concat({
+      const targetGroupId = resolveEnclosingGroupId({ x: pos.x, y: pos.y, width: 250, height: 100 }, getNodes())
+      const docNode = {
         id, type: 'document', position: { x: pos.x, y: pos.y },
-        data: { title: defaultTitle, collapsed: false, group_id: '' },
+        data: { title: defaultTitle, collapsed: false, group_id: targetGroupId },
         style: { width: 250, height: 100 }
-      }))
+      }
+      setNodes(nds => nds.concat(docNode))
+      if (targetGroupId) expandGroupAfterInsert(targetGroupId, docNode)
       api.createNode({
         id, type: 'document', x: pos.x, y: pos.y,
         width: 250, height: 100, title: defaultTitle, data: '{}',
-        collapsed: false, group_id: '',
+        collapsed: false, group_id: targetGroupId,
       }).then(() => {
         api.createDoc({ node_id: id, title: defaultTitle, content: text, html: '' }).catch(() => {})
       }).catch(() => {})
@@ -256,6 +283,7 @@ export default function ContextMenu() {
     }
 
     const id = `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const targetGroupId = resolveEnclosingGroupId({ x: pos.x, y: pos.y, width: w, height: h }, getNodes())
     try {
       const formData = new FormData()
       formData.append('file', file)
@@ -270,13 +298,19 @@ export default function ContextMenu() {
       const createdNode = await api.uploadAndCreateNode(formData)
       if (createdNode) {
         const parsedData = typeof createdNode.data === 'string' ? JSON.parse(createdNode.data || '{}') : (createdNode.data || {})
-        setNodes(nds => nds.concat({
-          id: createdNode.id || id,
+        const finalId = createdNode.id || id
+        const mediaNode = {
+          id: finalId,
           type: createdNode.type || kind,
           position: { x: createdNode.x ?? pos.x, y: createdNode.y ?? pos.y },
-          data: { ...parsedData, title: createdNode.title || defaultTitle, collapsed: false, group_id: '' },
+          data: { ...parsedData, title: createdNode.title || defaultTitle, collapsed: false, group_id: targetGroupId },
           style: { width: w, height: h },
-        }))
+        }
+        setNodes(nds => nds.concat(mediaNode))
+        if (targetGroupId) {
+          expandGroupAfterInsert(targetGroupId, mediaNode)
+          api.updateNode(finalId, { group_id: targetGroupId }).catch(() => {})
+        }
         return
       }
     } catch (err) {
@@ -291,13 +325,15 @@ export default function ContextMenu() {
     const reader = new FileReader()
     reader.onload = async (ev) => {
       const b64 = ev.target?.result as string
-      setNodes((nds) => nds.concat({
+      const fallbackNode = {
         id,
         type: 'image',
         position: { x: pos.x, y: pos.y },
-        data: { base64: b64, title: defaultTitle, collapsed: false, group_id: '' },
+        data: { base64: b64, title: defaultTitle, collapsed: false, group_id: targetGroupId },
         style: { width: w, height: h },
-      }))
+      }
+      setNodes((nds) => nds.concat(fallbackNode))
+      if (targetGroupId) expandGroupAfterInsert(targetGroupId, fallbackNode)
       await api.createNode({
         id,
         type: 'image',
@@ -308,7 +344,7 @@ export default function ContextMenu() {
         title: defaultTitle,
         data: JSON.stringify({ base64: b64 }),
         collapsed: false,
-        group_id: '',
+        group_id: targetGroupId,
       }).catch((err) => console.error('[ContextMenu] 创建图片节点失败:', err))
     }
     reader.readAsDataURL(file)
@@ -349,47 +385,47 @@ export default function ContextMenu() {
     })
     if (selected.length === 0) return
 
+    canvasHistoryApi.pushHistory()
+
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const n of selected) {
-      const nw = Number(n.style?.width) || 250
-      const nh = Number(n.style?.height) || 100
-      minX = Math.min(minX, n.position.x)
-      minY = Math.min(minY, n.position.y)
-      maxX = Math.max(maxX, n.position.x + nw)
-      maxY = Math.max(maxY, n.position.y + nh)
+      const b = getNodeBounds(n, currentNodes)
+      minX = Math.min(minX, b.x)
+      minY = Math.min(minY, b.y)
+      maxX = Math.max(maxX, b.x + b.width)
+      maxY = Math.max(maxY, b.y + b.height)
     }
 
-    const pad = 40
     const groupId = `group-${Date.now()}`
-    const groupX = minX - pad
-    const groupY = minY - pad
-    const groupW = (maxX - minX) + pad * 2
-    const groupH = (maxY - minY) + pad * 2
+    const groupColor = pickDistinctGroupColor(currentNodes)
+    const groupX = Math.round(minX - GROUP_PAD_X)
+    const groupY = Math.round(minY - GROUP_PAD_TOP)
+    const groupW = Math.max(GROUP_MIN_W, Math.round((maxX - minX) + GROUP_PAD_X * 2))
+    const groupH = Math.max(GROUP_MIN_H, Math.round((maxY - minY) + GROUP_PAD_TOP + GROUP_PAD_BOTTOM))
 
     const newGroupNode = {
       id: groupId, type: 'group', position: { x: groupX, y: groupY },
       style: { width: groupW, height: groupH },
-      data: { title: '新分组', color: '#c89b5e', opacity: 0.12 },
+      data: { title: '新分组', color: groupColor, opacity: 0.12 },
       zIndex: -10
     }
 
-    setNodes(nds => {
-      return nds.map(n => {
-        if (ids.includes(n.id)) {
-          return { ...n, data: { ...n.data, group_id: groupId } }
-        }
-        return n
-      }).concat(newGroupNode)
-    })
+    const selectedIdSet = new Set(selected.map(s => s.id))
+    setNodes(nds => sortGroupsFirst(
+      nds.map(n => selectedIdSet.has(n.id)
+        ? { ...n, data: { ...n.data, group_id: groupId } }
+        : n
+      ).concat(newGroupNode)
+    ))
     setBoxSelection(null)
 
     api.createNode({
       id: groupId, type: 'group', x: groupX, y: groupY,
       width: groupW, height: groupH, title: '新分组',
-      data: JSON.stringify({ color: '#c89b5e', opacity: 0.12 }),
+      data: JSON.stringify({ color: groupColor, opacity: 0.12 }),
       collapsed: false, group_id: '',
     }).then(() => {
-      Promise.all(ids.map(id => api.updateNode(id, { group_id: groupId }))).catch(() => {})
+      Promise.all(Array.from(selectedIdSet).map(id => api.updateNode(id, { group_id: groupId }))).catch(() => {})
     }).catch(() => {})
 
   }, [contextMenu, setContextMenu, setBoxSelection, getNodes, setNodes])
@@ -402,19 +438,19 @@ export default function ContextMenu() {
     setBoxSelection(null)
   }, [contextMenu, setContextMenu, setPendingSelectNodeIds, setBoxSelection])
 
-  // 🌟 安全解组
+  // 🌟 安全解组（删除组框但保留所有成员节点，支持撤销）
   const handleUngroup = useCallback(() => {
-    if (!contextMenu || !contextMenu.groupId) return
-    const gid = contextMenu.groupId
+    const gid = contextMenu?.groupId || (contextMenu?.type === 'node' && contextMenu.nodeType === 'group' ? contextMenu.nodeId : '')
+    if (!gid) return
+
+    canvasHistoryApi.pushHistory()
 
     const currentNodes = getNodes()
-    const members = currentNodes.filter(n => {
-      return (n.data as any)?.group_id === gid
-    })
+    const members = currentNodes.filter(n => getStoredGroupId(n) === gid)
 
     setNodes(nds => {
       return nds.filter(n => n.id !== gid).map(n => {
-        if ((n.data as any)?.group_id === gid) {
+        if (getStoredGroupId(n) === gid) {
           return { ...n, data: { ...n.data, group_id: '' } }
         }
         return n
@@ -426,7 +462,7 @@ export default function ContextMenu() {
     const memberPromises = members.map(m => {
       return api.updateNode(m.id, { group_id: '', x: m.position.x, y: m.position.y }).catch(() => {})
     })
-    
+
     Promise.all([...memberPromises, api.deleteNode(gid).catch(() => {})]).catch(() => {})
   }, [contextMenu, getNodes, setNodes, setContextMenu, setBoxSelection])
 
@@ -601,9 +637,16 @@ export default function ContextMenu() {
               </>
             )}
 
+            {isGroup && (
+              <button className="bubble-capsule-island ungroup" onClick={handleUngroup}>
+                <Ungroup size={15} />
+                <span>仅解散分组</span>
+              </button>
+            )}
+
             <button className="bubble-capsule-island danger" onClick={deleteNode}>
               <Trash2 size={15} />
-              <span>{isGroup ? '删除整组' : '删除'}</span>
+              <span>{isGroup ? '删除整组（含成员）' : '删除'}</span>
             </button>
           </>
         )}

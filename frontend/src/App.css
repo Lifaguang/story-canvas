@@ -2310,11 +2310,15 @@ a,
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
-  cursor: default;
+  cursor: grab;
   user-select: none;
   transition: all 0.18s ease;
   max-width: calc(100% - 24px);
   z-index: 2;
+}
+
+.group-header-tag:active {
+  cursor: grabbing;
 }
 
 [data-theme="light"] .group-header-tag {
@@ -2352,7 +2356,7 @@ a,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: text;
+  cursor: grab;
 }
 
 .group-title-input {
@@ -3144,14 +3148,9 @@ a,
   pointer-events: none; z-index: 55;
 }
 
-/* ═══════ 分组交互样式 ═══════ */
-.group-member-locked { pointer-events: none !important; }
-.group-bg-locked { pointer-events: none !important; opacity: 0.3; }
+/* ═══════ 分组交互样式（无模式隔离，组成员始终可直接交互） ═══════ */
 .group-inactive {
-  opacity: 0.18 !important;
-  pointer-events: none !important;
-  filter: grayscale(0.6);
-  transition: opacity 0.3s ease, filter 0.3s ease;
+  transition: opacity 0.2s ease;
 }
 
 /* ── 允许用户选择 ── */

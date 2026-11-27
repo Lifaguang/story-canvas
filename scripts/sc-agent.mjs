@@ -294,6 +294,161 @@ function findFreeCanvasSlot(nodes, anchorX, anchorY, targetW = 260, targetH = 15
   return { x: Math.round(anchorX), y: baseY }
 }
 
+const GROUP_PAD_X = 40
+const GROUP_PAD_TOP = 56
+const GROUP_PAD_BOTTOM = 40
+const GROUP_MIN_W = 280
+const GROUP_MIN_H = 180
+const GROUP_PRESET_COLORS = ['#c89b5e', '#4a80d4', '#3ea074', '#8b68c8', '#d45d52', '#737984']
+
+function hslToHex(h, s, l) {
+  const sNorm = s / 100
+  const lNorm = l / 100
+  const k = (n) => (n + h / 30) % 12
+  const a = sNorm * Math.min(lNorm, 1 - lNorm)
+  const f = (n) => Math.round(255 * (lNorm - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))))
+  const toHex = (v) => v.toString(16).padStart(2, '0')
+  return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`
+}
+
+function pickDistinctGroupColor(nodes) {
+  const used = new Set()
+  for (const n of nodes || []) {
+    if (n?.type !== 'group') continue
+    let rawColor = ''
+    if (n.data && typeof n.data === 'object') {
+      rawColor = String(n.data.color || '')
+    } else if (typeof n.data === 'string') {
+      rawColor = String(safeJSONParse(n.data, {})?.color || '')
+    }
+    const normalized = !rawColor || rawColor === 'var(--group-default)' ? '#c89b5e' : rawColor.trim().toLowerCase()
+    if (normalized.startsWith('#')) used.add(normalized)
+  }
+  const unused = GROUP_PRESET_COLORS.filter((c) => !used.has(c.toLowerCase()))
+  if (unused.length > 0) {
+    return unused[Math.floor(Math.random() * unused.length)]
+  }
+  const baseHue = Math.floor(Math.random() * 360)
+  for (let i = 0; i < 36; i++) {
+    const candidate = hslToHex(Math.round((baseHue + i * 137.508) % 360), 56, 56).toLowerCase()
+    if (!used.has(candidate)) return candidate
+  }
+  return GROUP_PRESET_COLORS[Math.floor(Math.random() * GROUP_PRESET_COLORS.length)]
+}
+
+async function resolveOrCreateGroup(projectId, groupRef, canvasCache = null, hintPos = null, color = '') {
+  const ref = String(groupRef || '').trim()
+  if (!ref) return ''
+  const canvas = canvasCache || (await req('GET', '/canvas', { projectId }))
+  if (!canvas.nodes) canvas.nodes = []
+
+  const existing =
+    canvas.nodes.find((n) => n.type === 'group' && n.id === ref) ||
+    canvas.nodes.find((n) => n.type === 'group' && String(n.title || '').trim() === ref)
+  if (existing) return existing.id
+
+  const resolvedColor = color || pickDistinctGroupColor(canvas.nodes)
+  const anchor = hintPos || findFreeCanvasSlot(canvas.nodes, 180, 180, 400, 260)
+  const gx = Math.round(Number(anchor.x || 180) - GROUP_PAD_X)
+  const gy = Math.round(Number(anchor.y || 180) - GROUP_PAD_TOP)
+  const gw = Math.max(400, GROUP_MIN_W)
+  const gh = Math.max(260, GROUP_MIN_H)
+  const groupId = ref.startsWith('group-') ? ref : `group-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
+
+  await req('POST', '/nodes', {
+    projectId,
+    highlightNodeId: groupId,
+    body: {
+      id: groupId,
+      type: 'group',
+      x: gx,
+      y: gy,
+      width: gw,
+      height: gh,
+      title: ref,
+      data: JSON.stringify({ color: resolvedColor, opacity: 0.12 }),
+      collapsed: false,
+      group_id: '',
+    },
+  })
+
+  canvas.nodes.push({
+    id: groupId,
+    type: 'group',
+    x: gx,
+    y: gy,
+    width: gw,
+    height: gh,
+    title: ref,
+    data: JSON.stringify({ color: resolvedColor, opacity: 0.12 }),
+    group_id: '',
+  })
+
+  return groupId
+}
+
+async function expandGroupToFit(projectId, groupId, canvasCache = null, opts = {}) {
+  const gid = String(groupId || '').trim()
+  if (!gid) return null
+  const canvas = canvasCache || (await req('GET', '/canvas', { projectId }))
+  const nodes = canvas.nodes || []
+  const groupNode = nodes.find((n) => n.id === gid && n.type === 'group')
+  if (!groupNode) return null
+  const members = nodes.filter((n) => n.type !== 'group' && n.group_id === gid)
+  if (members.length === 0) return null
+
+  const minX = Math.min(...members.map((m) => Number(m.x || 0)))
+  const minY = Math.min(...members.map((m) => Number(m.y || 0)))
+  const maxX = Math.max(...members.map((m) => Number(m.x || 0) + Math.max(80, Number(m.width || 260))))
+  const maxY = Math.max(...members.map((m) => Number(m.y || 0) + Math.max(40, Number(m.height || 140))))
+
+  const reqMinX = Math.round(minX - GROUP_PAD_X)
+  const reqMinY = Math.round(minY - GROUP_PAD_TOP)
+  const reqMaxX = Math.round(maxX + GROUP_PAD_X)
+  const reqMaxY = Math.round(maxY + GROUP_PAD_BOTTOM)
+
+  const curX = Math.round(Number(groupNode.x || 0))
+  const curY = Math.round(Number(groupNode.y || 0))
+  const curW = Math.round(Math.max(GROUP_MIN_W, Number(groupNode.width || GROUP_MIN_W)))
+  const curH = Math.round(Math.max(GROUP_MIN_H, Number(groupNode.height || GROUP_MIN_H)))
+
+  let nextX, nextY, nextW, nextH
+  if (opts.shrinkToFit) {
+    nextX = reqMinX
+    nextY = reqMinY
+    nextW = Math.max(GROUP_MIN_W, reqMaxX - nextX)
+    nextH = Math.max(GROUP_MIN_H, reqMaxY - nextY)
+  } else {
+    nextX = Math.min(curX, reqMinX)
+    nextY = Math.min(curY, reqMinY)
+    const nextRight = Math.max(curX + curW, reqMaxX)
+    const nextBottom = Math.max(curY + curH, reqMaxY)
+    nextW = Math.max(GROUP_MIN_W, nextRight - nextX)
+    nextH = Math.max(GROUP_MIN_H, nextBottom - nextY)
+  }
+
+  if (
+    Math.abs(nextX - curX) <= 1 &&
+    Math.abs(nextY - curY) <= 1 &&
+    Math.abs(nextW - curW) <= 1 &&
+    Math.abs(nextH - curH) <= 1
+  ) {
+    return null
+  }
+
+  groupNode.x = nextX
+  groupNode.y = nextY
+  groupNode.width = nextW
+  groupNode.height = nextH
+
+  await req('PUT', `/nodes/${encodeURIComponent(gid)}`, {
+    projectId,
+    body: { x: nextX, y: nextY, width: nextW, height: nextH },
+  })
+
+  return { x: nextX, y: nextY, width: nextW, height: nextH }
+}
+
 async function calcPosition(
   projectId,
   fromNodeIds,
@@ -306,71 +461,97 @@ async function calcPosition(
 ) {
   const w = Number(flags.width || targetW || 260)
   const h = Number(flags.height || targetH || 150)
-  if (flags.x !== undefined && flags.y !== undefined) {
-    return { x: Number(flags.x), y: Number(flags.y) + batchIndex * (h + 36) }
-  }
-
   const canvas = canvasCache || (await req('GET', '/canvas', { projectId }))
-  const nodes = canvas.nodes || []
+  if (!canvas.nodes) canvas.nodes = []
+  const nodes = canvas.nodes
   const entityNodes = nodes.filter((n) => n.type !== 'group')
 
   const validParents = fromNodeIds
     .map((id) => entityNodes.find((n) => n.id === id) || nodes.find((n) => n.id === id))
     .filter(Boolean)
 
-  // 1. 有上游参考/父节点：锚定在最右侧主参考簇右方 120px，避免多参考跨区取平均把节点扯进真空地带
-  if (validParents.length > 0) {
-    const rightMostX = Math.max(...validParents.map((p) => (p.x || 0) + (p.width || 260)))
-    const rightCluster = validParents.filter((p) => (p.x || 0) + (p.width || 260) >= rightMostX - 240)
-    const anchorY = Math.min(...rightCluster.map((p) => p.y || 0))
-    return findFreeCanvasSlot(nodes, rightMostX + 120, anchorY, w, h)
+  const computeWorkspaceSlot = () => {
+    if (validParents.length > 0) {
+      const rightMostX = Math.max(...validParents.map((p) => (p.x || 0) + (p.width || 260)))
+      const rightCluster = validParents.filter((p) => (p.x || 0) + (p.width || 260) >= rightMostX - 240)
+      const anchorY = Math.min(...rightCluster.map((p) => p.y || 0))
+      return findFreeCanvasSlot(nodes, rightMostX + 120, anchorY, w, h)
+    }
+
+    if (entityNodes.length === 0) {
+      const col = batchIndex % 4
+      const row = Math.floor(batchIndex / 4)
+      return { x: 180 + col * (w + 64), y: 180 + row * (h + 48) }
+    }
+
+    const minX = Math.min(...entityNodes.map((n) => n.x || 0))
+    const maxX = Math.max(...entityNodes.map((n) => (n.x || 0) + (n.width || 260)))
+    const maxY = Math.max(...entityNodes.map((n) => (n.y || 0) + (n.height || 150)))
+    const WORKSPACE_MAX_W = 2200
+
+    if (batchTotal > 1 || maxX - minX > WORKSPACE_MAX_W) {
+      const col = batchIndex % 4
+      const row = Math.floor(batchIndex / 4)
+      const anchorX = minX + col * (w + 64)
+      const anchorY = maxY + 100 + row * (h + 48)
+      return findFreeCanvasSlot(nodes, anchorX, anchorY, w, h)
+    }
+
+    const rightCluster = entityNodes.filter((n) => (n.x || 0) + (n.width || 260) >= maxX - 600)
+    const refNodes = rightCluster.length > 0 ? rightCluster : entityNodes
+    const topY = Math.min(...refNodes.map((n) => n.y || 0))
+    return findFreeCanvasSlot(nodes, maxX + 100, topY, w, h)
   }
 
-  // 2. 指定了所属 Group：优先在组内现存节点旁按列网格排布，不跑出组外
-  const groupId = String(flags.group || '').trim()
-  if (groupId) {
-    const members = entityNodes.filter((n) => n.group_id === groupId)
-    if (members.length > 0) {
-      const gMinX = Math.min(...members.map((m) => m.x || 0))
-      const gMinY = Math.min(...members.map((m) => m.y || 0))
-      const gMaxX = Math.max(...members.map((m) => (m.x || 0) + (m.width || 260)))
-      const gMaxY = Math.max(...members.map((m) => (m.y || 0) + (m.height || 150)))
-      if (gMaxX - gMinX < 1400) {
-        return findFreeCanvasSlot(nodes, gMaxX + 64, gMinY, w, h)
+  const groupRef = String(flags.group || '').trim()
+
+  // 指定了显式坐标
+  if (flags.x !== undefined && flags.y !== undefined) {
+    const pos = { x: Number(flags.x), y: Number(flags.y) + batchIndex * (h + 36) }
+    const groupId = groupRef ? await resolveOrCreateGroup(projectId, groupRef, canvas, pos) : ''
+    return { ...pos, groupId, canvas }
+  }
+
+  // 指定了 --group 时，优先按标题/ID 匹配或新建组，并将节点放入组内空位（即使用 --from 也不跑出组外）
+  if (groupRef) {
+    const existingGroup =
+      nodes.find((n) => n.type === 'group' && n.id === groupRef) ||
+      nodes.find((n) => n.type === 'group' && String(n.title || '').trim() === groupRef)
+
+    if (existingGroup) {
+      const members = entityNodes.filter((n) => n.group_id === existingGroup.id)
+      let pos
+      if (members.length > 0) {
+        const sameGroupParents = validParents.filter((p) => p.group_id === existingGroup.id)
+        if (sameGroupParents.length > 0) {
+          const rightMostX = Math.max(...sameGroupParents.map((p) => (p.x || 0) + (p.width || 260)))
+          const topY = Math.min(...sameGroupParents.map((p) => p.y || 0))
+          pos = findFreeCanvasSlot(nodes, rightMostX + 64, topY, w, h)
+        } else {
+          const gMinX = Math.min(...members.map((m) => m.x || 0))
+          const gMinY = Math.min(...members.map((m) => m.y || 0))
+          const gMaxX = Math.max(...members.map((m) => (m.x || 0) + (m.width || 260)))
+          const gMaxY = Math.max(...members.map((m) => (m.y || 0) + (m.height || 150)))
+          if (gMaxX - gMinX < 1400) {
+            pos = findFreeCanvasSlot(nodes, gMaxX + 64, gMinY, w, h)
+          } else {
+            pos = findFreeCanvasSlot(nodes, gMinX, gMaxY + 64, w, h)
+          }
+        }
+      } else {
+        pos = findFreeCanvasSlot(nodes, (existingGroup.x || 0) + GROUP_PAD_X, (existingGroup.y || 0) + GROUP_PAD_TOP, w, h)
       }
-      return findFreeCanvasSlot(nodes, gMinX, gMaxY + 64, w, h)
+      return { ...pos, groupId: existingGroup.id, canvas }
     }
-    const groupBox = nodes.find((n) => n.id === groupId && n.type === 'group')
-    if (groupBox) {
-      return findFreeCanvasSlot(nodes, (groupBox.x || 0) + 32, (groupBox.y || 0) + 48, w, h)
-    }
+
+    // 组尚不存在：先找自由区锚点并围绕它创建新组
+    const hintPos = computeWorkspaceSlot()
+    const createdGroupId = await resolveOrCreateGroup(projectId, groupRef, canvas, hintPos)
+    return { ...hintPos, groupId: createdGroupId, canvas }
   }
 
-  // 3. 空画布：4 列矩阵起排，避免竖长一串或横向无限延伸
-  if (entityNodes.length === 0) {
-    const col = batchIndex % 4
-    const row = Math.floor(batchIndex / 4)
-    return { x: 180 + col * (w + 64), y: 180 + row * (h + 48) }
-  }
-
-  // 4. 无父节点普通新建/批量新建：在主体工作区边缘紧凑换行，拒绝无限向 maxX 右方飞远
-  const minX = Math.min(...entityNodes.map((n) => n.x || 0))
-  const maxX = Math.max(...entityNodes.map((n) => (n.x || 0) + (n.width || 260)))
-  const maxY = Math.max(...entityNodes.map((n) => (n.y || 0) + (n.height || 150)))
-  const WORKSPACE_MAX_W = 2200
-
-  if (batchTotal > 1 || maxX - minX > WORKSPACE_MAX_W) {
-    const col = batchIndex % 4
-    const row = Math.floor(batchIndex / 4)
-    const anchorX = minX + col * (w + 64)
-    const anchorY = maxY + 100 + row * (h + 48)
-    return findFreeCanvasSlot(nodes, anchorX, anchorY, w, h)
-  }
-
-  const rightCluster = entityNodes.filter((n) => (n.x || 0) + (n.width || 260) >= maxX - 600)
-  const refNodes = rightCluster.length > 0 ? rightCluster : entityNodes
-  const topY = Math.min(...refNodes.map((n) => n.y || 0))
-  return findFreeCanvasSlot(nodes, maxX + 100, topY, w, h)
+  const pos = computeWorkspaceSlot()
+  return { ...pos, groupId: '', canvas }
 }
 
 async function ensureEdges(projectId, sourceIds, targetId, edgeType = 'reference', note = '', existingEdges = []) {
@@ -397,7 +578,9 @@ async function createSingleDoc(projectId, item, canvasCache, batchIndex = 0, bat
   const fromIds = parseCSV(item.from)
   const targetW = Number(item.width || 260)
   const targetH = Number(item.height || 150)
-  const pos = await calcPosition(projectId, fromIds, item, canvasCache, batchIndex, batchTotal, targetW, targetH)
+  const placed = await calcPosition(projectId, fromIds, item, canvasCache, batchIndex, batchTotal, targetW, targetH)
+  const resolvedCanvas = placed.canvas || canvasCache
+  const groupId = placed.groupId || ''
   const nodeId = item.id || `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 
   const summary = item.summary || ''
@@ -412,26 +595,26 @@ async function createSingleDoc(projectId, item, canvasCache, batchIndex = 0, bat
     body: {
       id: nodeId,
       type: 'document',
-      x: pos.x,
-      y: pos.y,
+      x: placed.x,
+      y: placed.y,
       width: targetW,
       height: targetH,
       title,
       data: JSON.stringify(nodeData),
       collapsed: false,
-      group_id: item.group || '',
+      group_id: groupId,
     },
   })
 
-  if (canvasCache?.nodes) {
-    canvasCache.nodes.push({
+  if (resolvedCanvas?.nodes) {
+    resolvedCanvas.nodes.push({
       id: nodeId,
       type: 'document',
-      x: pos.x,
-      y: pos.y,
+      x: placed.x,
+      y: placed.y,
       width: targetW,
       height: targetH,
-      group_id: item.group || '',
+      group_id: groupId,
     })
   }
 
@@ -456,11 +639,15 @@ async function createSingleDoc(projectId, item, canvasCache, batchIndex = 0, bat
       nodeId,
       item['edge-type'] || item.edgeType || 'inherit',
       item['edge-note'] || item.edgeNote || '',
-      canvasCache?.edges || [],
+      resolvedCanvas?.edges || [],
     )
   }
 
-  return { node_id: nodeId, title, x: pos.x, y: pos.y }
+  if (groupId) {
+    await expandGroupToFit(projectId, groupId, resolvedCanvas)
+  }
+
+  return { node_id: nodeId, title, x: placed.x, y: placed.y, group_id: groupId }
 }
 
 async function uploadMediaNode(projectId, filePath, opts = {}, canvasCache = null) {
@@ -484,7 +671,9 @@ async function uploadMediaNode(projectId, filePath, opts = {}, canvasCache = nul
   const fromIds = parseCSV(opts.from)
   const defaultW = kind === 'video' ? 360 : kind === 'audio' ? 280 : 320
   const defaultH = kind === 'video' ? 203 : kind === 'audio' ? 120 : 240
-  const pos = await calcPosition(projectId, fromIds, opts, canvasCache, 0, 1, defaultW, defaultH)
+  const placed = await calcPosition(projectId, fromIds, opts, canvasCache, 0, 1, defaultW, defaultH)
+  const resolvedCanvas = placed.canvas || canvasCache
+  const groupId = placed.groupId || ''
   const nodeId = opts.id || `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   const buf = fs.readFileSync(filePath)
 
@@ -493,8 +682,8 @@ async function uploadMediaNode(projectId, filePath, opts = {}, canvasCache = nul
   form.append('id', nodeId)
   form.append('type', kind)
   form.append('title', title)
-  form.append('x', String(pos.x))
-  form.append('y', String(pos.y))
+  form.append('x', String(placed.x))
+  form.append('y', String(placed.y))
   if (opts.width) form.append('width', String(opts.width))
   if (opts.height) form.append('height', String(opts.height))
 
@@ -505,29 +694,55 @@ async function uploadMediaNode(projectId, filePath, opts = {}, canvasCache = nul
     isForm: true,
   })
 
+  const finalId = created.id || nodeId
+  if (groupId) {
+    await req('PUT', `/nodes/${encodeURIComponent(finalId)}`, {
+      projectId,
+      highlightNodeId: finalId,
+      body: { group_id: groupId },
+    })
+  }
+
+  if (resolvedCanvas?.nodes) {
+    resolvedCanvas.nodes.push({
+      id: finalId,
+      type: created.type || kind,
+      x: created.x ?? placed.x,
+      y: created.y ?? placed.y,
+      width: created.width || defaultW,
+      height: created.height || defaultH,
+      group_id: groupId,
+    })
+  }
+
+  if (groupId) {
+    await expandGroupToFit(projectId, groupId, resolvedCanvas)
+  }
+
   if (fromIds.length > 0) {
     await ensureEdges(
       projectId,
       fromIds,
-      created.id || nodeId,
+      finalId,
       opts['edge-type'] || 'reference',
       opts['edge-note'] || '',
-      canvasCache?.edges || [],
+      resolvedCanvas?.edges || [],
     )
   }
 
   const parsedData = safeJSONParse(created.data, {})
   return {
-    node_id: created.id || nodeId,
+    node_id: finalId,
     type: created.type || kind,
     title: created.title || title,
+    group_id: groupId,
     url: parsedData.url || '',
     asset_id: parsedData.asset_id || '',
     asset_path: assetDiskPath(projectId, parsedData.asset_id || parsedData.url),
     view_path: assetViewPath(assetDiskPath(projectId, parsedData.asset_id || parsedData.url)),
     width: created.width,
     height: created.height,
-    node: created,
+    node: groupId ? { ...created, group_id: groupId } : created,
   }
 }
 
@@ -716,30 +931,58 @@ async function handleGenerateMedia(projectId, mediaMode, flags) {
     ...(guideFrameSeconds.length > 0 ? { guide_frame_seconds: guideFrameSeconds } : {}),
   }
 
+  let targetGroupId = existingNode ? String(existingNode.group_id || '') : ''
   if (!existingNode) {
-    const pos = await calcPosition(projectId, extraLinkNodeIds, flags, canvas, 0, 1, cardDefaultSize.w, cardDefaultSize.h)
+    const placed = await calcPosition(projectId, extraLinkNodeIds, flags, canvas, 0, 1, cardDefaultSize.w, cardDefaultSize.h)
+    targetGroupId = placed.groupId || ''
     await req('POST', '/nodes', {
       projectId,
       highlightNodeId: nodeId,
       body: {
         id: nodeId,
         type: nodeType,
-        x: pos.x,
-        y: pos.y,
+        x: placed.x,
+        y: placed.y,
         width: cardDefaultSize.w,
         height: cardDefaultSize.h,
         title,
         data: JSON.stringify(preNodeData),
         collapsed: false,
-        group_id: flags.group || '',
+        group_id: targetGroupId,
       },
     })
+    canvas.nodes.push({
+      id: nodeId,
+      type: nodeType,
+      x: placed.x,
+      y: placed.y,
+      width: cardDefaultSize.w,
+      height: cardDefaultSize.h,
+      group_id: targetGroupId,
+    })
+    if (targetGroupId) {
+      await expandGroupToFit(projectId, targetGroupId, canvas)
+    }
   } else {
+    if (flags.group) {
+      targetGroupId = await resolveOrCreateGroup(projectId, flags.group, canvas, {
+        x: existingNode.x || 180,
+        y: existingNode.y || 180,
+      })
+      existingNode.group_id = targetGroupId
+    }
     await req('PUT', `/nodes/${encodeURIComponent(nodeId)}`, {
       projectId,
       highlightNodeId: nodeId,
-      body: { title, data: JSON.stringify(preNodeData) },
+      body: {
+        title,
+        data: JSON.stringify(preNodeData),
+        ...(flags.group ? { group_id: targetGroupId } : {}),
+      },
     })
+    if (targetGroupId) {
+      await expandGroupToFit(projectId, targetGroupId, canvas)
+    }
   }
 
   if (extraLinkNodeIds.length > 0) {
@@ -877,6 +1120,10 @@ async function handleGenerateMedia(projectId, mediaMode, flags) {
     })
   }
 
+  if (targetGroupId) {
+    await expandGroupToFit(projectId, targetGroupId)
+  }
+
   console.log(
     JSON.stringify(
       {
@@ -885,6 +1132,7 @@ async function handleGenerateMedia(projectId, mediaMode, flags) {
         project_id: projectId,
         node_id: nodeId,
         node_type: nodeType,
+        group_id: targetGroupId,
         title,
         url: genRes.url,
         asset_id: genRes.asset_id,
@@ -1297,7 +1545,8 @@ async function main() {
     const size = RATIO_SIZES[ratio] || RATIO_SIZES['16:9']
     const fromIds = parseCSV(flags.from)
     const canvas = await req('GET', '/canvas', { projectId })
-    const pos = await calcPosition(projectId, fromIds, flags, canvas, 0, 1, size.w, size.h)
+    const placed = await calcPosition(projectId, fromIds, flags, canvas, 0, 1, size.w, size.h)
+    const groupId = placed.groupId || ''
     const nodeType = mediaMode === 'video' ? 'ai_video' : 'ai_image'
     const nodeId = flags.id || `${nodeType}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const title = flags.title || `${mediaMode === 'video' ? 'AI 视频' : 'AI 配图'}：${prompt.slice(0, 12)}`
@@ -1324,15 +1573,26 @@ async function main() {
       body: {
         id: nodeId,
         type: nodeType,
-        x: pos.x,
-        y: pos.y,
+        x: placed.x,
+        y: placed.y,
         width: size.w,
         height: size.h,
         title,
         data: JSON.stringify(nodeData),
         collapsed: false,
-        group_id: flags.group || '',
+        group_id: groupId,
       },
+    })
+
+    if (!canvas.nodes) canvas.nodes = []
+    canvas.nodes.push({
+      id: nodeId,
+      type: nodeType,
+      x: placed.x,
+      y: placed.y,
+      width: size.w,
+      height: size.h,
+      group_id: groupId,
     })
 
     if (fromIds.length > 0) {
@@ -1346,6 +1606,10 @@ async function main() {
       )
     }
 
+    if (groupId) {
+      await expandGroupToFit(projectId, groupId, canvas)
+    }
+
     if (fromIds.length > 0 && autoGen) {
       await req('PUT', `/nodes/${encodeURIComponent(nodeId)}`, {
         projectId,
@@ -1354,7 +1618,7 @@ async function main() {
       })
     }
 
-    console.log(JSON.stringify({ ok: true, project_id: projectId, node_id: nodeId, node_type: nodeType, auto_gen: autoGen }, null, 2))
+    console.log(JSON.stringify({ ok: true, project_id: projectId, node_id: nodeId, node_type: nodeType, group_id: groupId, auto_gen: autoGen }, null, 2))
     return
   }
 
@@ -1367,7 +1631,10 @@ async function main() {
     if (flags.y !== undefined) body.y = Number(flags.y)
     if (flags.width !== undefined) body.width = Number(flags.width)
     if (flags.height !== undefined) body.height = Number(flags.height)
-    if (flags.group !== undefined) body.group_id = flags.group
+    if (flags.group !== undefined) {
+      const gRef = String(flags.group).trim()
+      body.group_id = gRef ? await resolveOrCreateGroup(projectId, gRef) : ''
+    }
     if (flags.data !== undefined) {
       body.data = typeof flags.data === 'string' ? flags.data : JSON.stringify(flags.data)
     }
@@ -1376,6 +1643,10 @@ async function main() {
       highlightNodeId: nodeId,
       body,
     })
+    if (body.group_id || flags.x !== undefined || flags.y !== undefined || flags.width !== undefined || flags.height !== undefined) {
+      const targetGid = body.group_id !== undefined ? body.group_id : updated?.group_id
+      if (targetGid) await expandGroupToFit(projectId, targetGid)
+    }
     console.log(JSON.stringify({ ok: true, project_id: projectId, node: updated }, null, 2))
     return
   }
@@ -1414,14 +1685,17 @@ async function main() {
     const members = (canvas.nodes || []).filter((n) => nodeIds.includes(n.id) && n.type !== 'group')
     if (members.length === 0) throw new Error('No valid member nodes found')
 
-    const pad = 40
     const minX = Math.min(...members.map((m) => m.x || 0))
     const minY = Math.min(...members.map((m) => m.y || 0))
     const maxX = Math.max(...members.map((m) => (m.x || 0) + (m.width || 260)))
     const maxY = Math.max(...members.map((m) => (m.y || 0) + (m.height || 140)))
+    const gx = Math.round(minX - GROUP_PAD_X)
+    const gy = Math.round(minY - GROUP_PAD_TOP)
+    const gw = Math.max(GROUP_MIN_W, Math.round(maxX - minX + GROUP_PAD_X * 2))
+    const gh = Math.max(GROUP_MIN_H, Math.round(maxY - minY + GROUP_PAD_TOP + GROUP_PAD_BOTTOM))
     const groupId = `group-${Date.now()}`
     const title = flags.title || '新分组'
-    const color = flags.color || '#c89b5e'
+    const color = flags.color || pickDistinctGroupColor(canvas.nodes || [])
 
     await req('POST', '/nodes', {
       projectId,
@@ -1429,10 +1703,10 @@ async function main() {
       body: {
         id: groupId,
         type: 'group',
-        x: minX - pad,
-        y: minY - pad,
-        width: maxX - minX + pad * 2,
-        height: maxY - minY + pad * 2,
+        x: gx,
+        y: gy,
+        width: gw,
+        height: gh,
         title,
         data: JSON.stringify({ color, opacity: 0.12 }),
         collapsed: false,

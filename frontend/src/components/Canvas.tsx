@@ -29,7 +29,7 @@ import { prewarmVideoPosters, toPlayableVideoUrl, releaseVideoElement } from './
 import { resolveNodeAssetUrl } from './nodes/ai-image/upstream'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
-import { getNodeAbsolutePosition, getNodeBounds, buildNodePersistPayload } from '../utils/position'
+import { getNodeAbsolutePosition, getNodeBounds, buildNodePersistPayload, resolveEnclosingGroupId, computeGroupExpansionUpdates, applyGroupRectMap } from '../utils/position'
 import type { NodeUpdatePayload } from '../utils/position'
 
 const edgeStyles: Record<string, React.CSSProperties> = {
@@ -53,7 +53,6 @@ export default function Canvas() {
     mode, setContextMenu, openPanel, closePanel,
     refreshKey, highlightedNodeId, setHighlighted,
     boxSelection, setBoxSelection,
-    groupEditMode, setGroupEditMode,
     pendingSelectNodeIds, setPendingSelectNodeIds,
     refresh,
   } = useStore()
@@ -64,6 +63,9 @@ export default function Canvas() {
   const { setViewport, fitView, getNode, getNodes, getViewport, setCenter, screenToFlowPosition } = useReactFlow()
 
   const groupMembersMapRef = useRef<Record<string, string[]>>({})
+  const lastLoadedAtRef = useRef<number>(0)
+  const pendingExpandGroupIdsRef = useRef<Set<string>>(new Set())
+  const groupExpandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const restoringRef = useRef(false)
   const firstLoadRef = useRef(true)
@@ -360,46 +362,49 @@ export default function Canvas() {
     ai_video: AiImageNode,
   }), [])
 
-  const displayNodes = useMemo(() => {
-    return nodes.map(n => {
-      const memberGroupId = (n.data as any)?.group_id
-      const isInEditGroup = groupEditMode && (
-        n.id === groupEditMode || memberGroupId === groupEditMode
-      )
+  const displayNodes = nodes
 
-      let className = ''
+  const persistNodeUpdatesRef = useRef<((updates: NodeUpdatePayload[]) => Promise<void>) | null>(null)
 
-      if (groupEditMode) {
-        if (isInEditGroup) {
-          if (n.type === 'group') className = 'group-bg-locked'
-        } else {
-          className = 'group-inactive'
-        }
-      } else if (memberGroupId) {
-        className = 'group-member-locked'
+  const scheduleExpandGroups = useCallback((groupIds: string[]) => {
+    groupIds.forEach(gid => { if (gid) pendingExpandGroupIdsRef.current.add(gid) })
+    if (pendingExpandGroupIdsRef.current.size === 0) return
+    if (groupExpandTimerRef.current) clearTimeout(groupExpandTimerRef.current)
+    groupExpandTimerRef.current = setTimeout(async () => {
+      groupExpandTimerRef.current = null
+      const targetIds = Array.from(pendingExpandGroupIdsRef.current)
+      pendingExpandGroupIdsRef.current.clear()
+      if (targetIds.length === 0) return
+
+      const currentNodes = getNodes()
+      const rectMap = computeGroupExpansionUpdates(currentNodes, targetIds, latestPositionsRef.current)
+      const changedIds = Object.keys(rectMap)
+      if (changedIds.length === 0) return
+
+      setNodes(nds => applyGroupRectMap(nds, rectMap))
+      const updates: NodeUpdatePayload[] = changedIds.map(gid => ({
+        id: gid,
+        x: rectMap[gid].x,
+        y: rectMap[gid].y,
+        width: rectMap[gid].width,
+        height: rectMap[gid].height,
+      }))
+      if (persistNodeUpdatesRef.current) {
+        await persistNodeUpdatesRef.current(updates).catch(() => {})
       }
+    }, 160)
+  }, [getNodes, setNodes])
 
-      if (className === (n.className || '')) return n
-      return { ...n, className }
-    })
-  }, [nodes, groupEditMode])
+  useEffect(() => {
+    return () => {
+      if (groupExpandTimerRef.current) clearTimeout(groupExpandTimerRef.current)
+    }
+  }, [])
 
   const wrappedOnNodesChange = useCallback((changes: any[]) => {
-    const gm = useStore.getState().groupEditMode
-
-    if (gm) {
-      changes.forEach(c => {
-        if (c.type === 'position' && c.position) {
-          latestPositionsRef.current[c.id] = { x: c.position.x, y: c.position.y }
-        }
-      })
-      onNodesChange(changes)
-      return
-    }
-
     const finalChanges: any[] = []
     const selectMap = new Map<string, boolean>()
-    let hasGroupSelectOp = false
+    const grewGroupIds: string[] = []
 
     for (const c of changes) {
       if (c.type === 'select') {
@@ -407,11 +412,27 @@ export default function Canvas() {
         continue
       }
 
+      if (c.type === 'dimensions' && c.dimensions) {
+        const node = nodesRef.current.find(n => n.id === c.id)
+        if (node && node.type !== 'group') {
+          const gid = getStoredGroupId(node)
+          if (gid) {
+            const prevSize = getNodeSize(node)
+            const grew = c.dimensions.width > prevSize.width + 2 || c.dimensions.height > prevSize.height + 2
+            if (c.resizing === false || (grew && Date.now() - lastLoadedAtRef.current > 1200)) {
+              grewGroupIds.push(gid)
+            }
+          }
+        }
+        finalChanges.push(c)
+        continue
+      }
+
       if (c.type === 'position' && c.position) {
         const oldPos = latestPositionsRef.current[c.id] || { x: c.position.x, y: c.position.y }
         const dx = c.position.x - oldPos.x
         const dy = c.position.y - oldPos.y
-        
+
         latestPositionsRef.current[c.id] = { x: c.position.x, y: c.position.y }
         finalChanges.push(c)
 
@@ -420,12 +441,12 @@ export default function Canvas() {
           if (dx !== 0 || dy !== 0) {
             if (!groupMembersMapRef.current[node.id]) {
               groupMembersMapRef.current[node.id] = nodesRef.current
-                .filter(n => (n.data as any)?.group_id === node.id)
+                .filter(n => getStoredGroupId(n) === node.id)
                 .map(n => n.id)
             }
             const memberIds = groupMembersMapRef.current[node.id] || []
             const members = nodesRef.current.filter(n => memberIds.includes(n.id))
-            
+
             members.forEach(member => {
               const isNativelyMoving = changes.some(ch => ch.id === member.id && ch.type === 'position')
 
@@ -433,7 +454,7 @@ export default function Canvas() {
                 const mOldPos = latestPositionsRef.current[member.id] || { x: member.position.x, y: member.position.y }
                 const newX = mOldPos.x + dx
                 const newY = mOldPos.y + dy
-                
+
                 latestPositionsRef.current[member.id] = { x: newX, y: newY }
 
                 finalChanges.push({
@@ -452,46 +473,19 @@ export default function Canvas() {
       finalChanges.push(c)
     }
 
-    const groupOps = new Map<string, boolean>()
-    for (const [id, selected] of selectMap) {
-      const node = nodesRef.current.find(n => n.id === id)
-      if (!node) continue
-      let groupId: string | null = null
-      if (node.type === 'group') groupId = node.id
-      else if ((node.data as any)?.group_id) groupId = (node.data as any).group_id
-      if (groupId) {
-        groupOps.set(groupId, selected)
-        hasGroupSelectOp = true
-      }
-    }
-
-    if (hasGroupSelectOp) {
-      const toSelect = new Set<string>()
-      for (const [groupId, selected] of groupOps) {
-        if (selected) {
-          const allIds = nodesRef.current
-            .filter(n => n.id === groupId || (n.data as any)?.group_id === groupId)
-            .map(n => n.id)
-          allIds.forEach(id => toSelect.add(id))
-          setBoxSelection({ rect: { x: 0, y: 0, w: 0, h: 0 }, nodeIds: allIds })
-        } else {
-          setBoxSelection(null)
-        }
-      }
-      for (const n of nodesRef.current) {
-        finalChanges.push({ id: n.id, type: 'select', selected: toSelect.has(n.id) })
-      }
-    } else {
-      if (selectMap.size > 0) {
-        setBoxSelection(null)
-      }
+    if (selectMap.size > 0) {
+      setBoxSelection(null)
       for (const [id, selected] of selectMap) {
         finalChanges.push({ id, type: 'select', selected })
       }
     }
 
     onNodesChange(finalChanges)
-  }, [onNodesChange, setBoxSelection])
+
+    if (grewGroupIds.length > 0) {
+      scheduleExpandGroups(grewGroupIds)
+    }
+  }, [onNodesChange, setBoxSelection, scheduleExpandGroups])
 
   const loadCanvas = useCallback(() => {
     return api.getCanvas().then((data) => {
@@ -559,6 +553,7 @@ export default function Canvas() {
       })
       latestPositionsRef.current = posMap
       groupMembersMapRef.current = {}
+      lastLoadedAtRef.current = Date.now()
 
       const videoUrls = sortedNodes
         .filter((n) => {
@@ -779,6 +774,8 @@ export default function Canvas() {
     }
   }, [])
 
+  persistNodeUpdatesRef.current = persistNodeUpdates
+
   const persistEdgesSequentially = useCallback(async (edgePayloads: Array<{ id: string; source: string; target: string; type: string; note: string }>) => {
     for (const edge of edgePayloads) {
       await retryWrite(() => api.createEdge(edge as any), 4)
@@ -998,11 +995,10 @@ export default function Canvas() {
     rightClickStart.current = null
 
     const bs = useStore.getState().boxSelection
-    const gm = useStore.getState().groupEditMode
-    
-    if (bs && !gm) {
+
+    if (bs) {
       const selectedNodes = nodesRef.current.filter(n => bs.nodeIds.includes(n.id))
-      const hasGroup = selectedNodes.some(n => n.type === 'group' || (n.data as any)?.group_id)
+      const hasGroup = selectedNodes.some(n => n.type === 'group')
 
       if (!hasGroup) {
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
@@ -1016,7 +1012,7 @@ export default function Canvas() {
 
         if (minX !== Infinity) {
           const flowClickPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
-          const pad = 16 
+          const pad = 16
           if (
             flowClickPos.x >= minX - pad && flowClickPos.x <= maxX + pad &&
             flowClickPos.y >= minY - pad && flowClickPos.y <= maxY + pad
@@ -1034,12 +1030,11 @@ export default function Canvas() {
   const onNodeContextMenu = useCallback((e: React.MouseEvent, node: Node) => {
     e.preventDefault()
     e.stopPropagation()
-    const gm = useStore.getState().groupEditMode
     const bs = useStore.getState().boxSelection
 
-    if (bs && bs.nodeIds.includes(node.id) && !gm) {
+    if (bs && bs.nodeIds.includes(node.id)) {
       const selectedNodes = nodesRef.current.filter(n => bs.nodeIds.includes(n.id))
-      const hasGroup = selectedNodes.some(n => n.type === 'group' || (n.data as any)?.group_id)
+      const hasGroup = selectedNodes.some(n => n.type === 'group')
       if (!hasGroup) {
         setContextMenu({ x: e.clientX, y: e.clientY, type: 'boxSelect', boxNodeIds: bs.nodeIds })
         return
@@ -1130,14 +1125,19 @@ export default function Canvas() {
       } else {
         const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
         const newId = `chat-${Date.now()}`
+        const targetGroupId = resolveEnclosingGroupId(
+          { x: flowPos.x, y: flowPos.y, width: 250, height: 100 },
+          nodesRef.current,
+          latestPositionsRef.current,
+        )
         const edgeSpecs = sourceIds.map(srcId => ({
           srcId,
           edgeId: `e-${srcId}-${newId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         }))
-        
+
         const newNode: Node = {
           id: newId, type: 'chat', position: { x: flowPos.x, y: flowPos.y },
-          data: { title: '新对话', collapsed: false, group_id: '' },
+          data: { title: '新对话', collapsed: false, group_id: targetGroupId },
           style: { width: 250, height: 100 }
         }
 
@@ -1148,12 +1148,13 @@ export default function Canvas() {
         }))
 
         setNodes(nds => nds.concat(newNode))
+        if (targetGroupId) scheduleExpandGroups([targetGroupId])
         if (newEdges.length > 0) setEdges(eds => eds.concat(newEdges))
 
         const newNodePayload = {
           id: newId, type: 'chat', x: flowPos.x, y: flowPos.y,
           width: 250, height: 100, title: '新对话', data: '{}',
-          collapsed: false, group_id: '',
+          collapsed: false, group_id: targetGroupId,
         }
         const edgePayloads = edgeSpecs.map(({ edgeId, srcId }) => ({
           id: edgeId, source: srcId, target: newId, type: 'inherit', note: '',
@@ -1263,14 +1264,20 @@ export default function Canvas() {
         const newId = `chat-${Date.now()}`
         const edgeId = `e-${connectingNodeId.current}-${newId}-${Date.now()}`
         const srcId = connectingNodeId.current
+        const targetGroupId = resolveEnclosingGroupId(
+          { x: flowPos.x, y: flowPos.y - 50, width: 250, height: 100 },
+          nodesRef.current,
+          latestPositionsRef.current,
+        )
 
         setNodes(nds => nds.concat({
           id: newId,
           type: 'chat',
           position: { x: flowPos.x, y: flowPos.y - 50 },
-          data: { title: '新对话', collapsed: false, group_id: '' },
+          data: { title: '新对话', collapsed: false, group_id: targetGroupId },
           style: { width: 250, height: 100 },
         }))
+        if (targetGroupId) scheduleExpandGroups([targetGroupId])
 
         setEdges(eds => addEdge({
           id: edgeId,
@@ -1298,7 +1305,7 @@ export default function Canvas() {
               title: '新对话',
               data: '{}',
               collapsed: false,
-              group_id: '',
+              group_id: targetGroupId,
             } as any), 4)
 
             await retryWrite(() => api.createEdge({
@@ -1324,7 +1331,7 @@ export default function Canvas() {
 
     connectingNodeId.current = null
     connectingHandleType.current = null
-  }, [screenToFlowPosition, setNodes, setEdges])
+  }, [screenToFlowPosition, setNodes, setEdges, scheduleExpandGroups])
 
   const handleEdgeDropCreate = async (type: string) => {
     if (!edgeDropMenu) return
@@ -1333,23 +1340,29 @@ export default function Canvas() {
     const edgeId = `e-${newId}-${edgeDropMenu.targetNodeId}-${Date.now()}`
     const title = type === 'document' ? '新文档' : '新对话'
     const targetId = edgeDropMenu.targetNodeId
+    const targetGroupId = resolveEnclosingGroupId(
+      { x: flowPos.x, y: flowPos.y - 50, width: 250, height: 100 },
+      nodesRef.current,
+      latestPositionsRef.current,
+    )
 
     setNodes(nds => nds.concat({
       id: newId, type, position: { x: flowPos.x, y: flowPos.y - 50 },
-      data: { title, collapsed: false, group_id: '' },
+      data: { title, collapsed: false, group_id: targetGroupId },
       style: { width: 250, height: 100 }
     }))
+    if (targetGroupId) scheduleExpandGroups([targetGroupId])
     setEdges(eds => addEdge({
       id: edgeId, source: newId, target: targetId,
       data: { edgeType: 'inherit', note: '' }, style: edgeStyles.inherit,
       markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--edge-inherit)' }
     }, eds))
-    setEdgeDropMenu(null) 
-    
+    setEdgeDropMenu(null)
+
     await retryWrite(() => api.createNode({
       id: newId, type, x: flowPos.x, y: flowPos.y - 50,
       width: 250, height: 100, title, data: '{}',
-      collapsed: false, group_id: '',
+      collapsed: false, group_id: targetGroupId,
     } as any), 4)
     if (type === 'document') {
       await retryWrite(() => api.createDoc({ node_id: newId, title, content: '', html: '' } as any), 4)
@@ -1361,35 +1374,41 @@ export default function Canvas() {
     if (!edgeDropMenu) return
     const file = e.target.files?.[0]
     if (!file) return
-    
+
     const text = await file.text()
     const name = file.name.replace(/\.[^/.]+$/, "")
     const flowPos = screenToFlowPosition({ x: edgeDropMenu.x, y: edgeDropMenu.y })
     const newId = `document-${Date.now()}`
     const edgeId = `e-${newId}-${edgeDropMenu.targetNodeId}-${Date.now()}`
     const targetId = edgeDropMenu.targetNodeId
+    const targetGroupId = resolveEnclosingGroupId(
+      { x: flowPos.x, y: flowPos.y - 50, width: 250, height: 100 },
+      nodesRef.current,
+      latestPositionsRef.current,
+    )
 
     setNodes(nds => nds.concat({
       id: newId, type: 'document', position: { x: flowPos.x, y: flowPos.y - 50 },
-      data: { title: name, collapsed: false, group_id: '' },
+      data: { title: name, collapsed: false, group_id: targetGroupId },
       style: { width: 250, height: 100 }
     }))
+    if (targetGroupId) scheduleExpandGroups([targetGroupId])
     setEdges(eds => addEdge({
       id: edgeId, source: newId, target: targetId,
       data: { edgeType: 'inherit', note: '' }, style: edgeStyles.inherit,
       markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--edge-inherit)' }
     }, eds))
     setEdgeDropMenu(null)
-    
+
     await retryWrite(() => api.createNode({
       id: newId, type: 'document', x: flowPos.x, y: flowPos.y - 50,
       width: 250, height: 100, title: name, data: '{}',
-      collapsed: false, group_id: '',
+      collapsed: false, group_id: targetGroupId,
     } as any), 4)
     await retryWrite(() => api.createDoc({ node_id: newId, title: name, content: text, html: '' } as any), 4)
     await retryWrite(() => api.createEdge({ id: edgeId, source: newId, target: targetId, type: 'inherit', note: '' } as any), 4)
-    
-    e.target.value = '' 
+
+    e.target.value = ''
   }
 
   const onMiniMapClick = useCallback((e: React.MouseEvent, position: { x: number; y: number }) => {
@@ -1433,16 +1452,22 @@ export default function Canvas() {
          historyStack.current.push(preDragState.current)
          if (historyStack.current.length > maxUndoSteps) historyStack.current.shift()
       }
-      preDragState.current = null 
+      preDragState.current = null
     }
 
     const allNodes = getNodes()
     const savedIds = new Set<string>()
     const finalNodesToSave: Node[] = []
+    const draggedGroupIds = new Set<string>()
+    const membershipChanges = new Map<string, string>()
+    const affectedGroupIds = new Set<string>()
 
     const nativeDragged = (draggedNodes && draggedNodes.length > 0) ? draggedNodes : [node]
     nativeDragged.forEach(n => {
       const latest = allNodes.find(item => item.id === n.id) || n
+      if (latest.type === 'group') {
+        draggedGroupIds.add(latest.id)
+      }
       if (!savedIds.has(latest.id)) {
         savedIds.add(latest.id)
         finalNodesToSave.push(latest)
@@ -1456,9 +1481,9 @@ export default function Canvas() {
         const members = allNodes.filter(member =>
           memberIds.includes(member.id) ||
           member.parentNode === latestGroup.id ||
-          (member.data as any)?.group_id === latestGroup.id
+          getStoredGroupId(member) === latestGroup.id
         )
-        
+
         members.forEach(member => {
           if (!savedIds.has(member.id)) {
             savedIds.add(member.id)
@@ -1468,8 +1493,90 @@ export default function Canvas() {
       }
     })
 
+    // 自由分组：非组节点拖拽停止时，按中心点判断归属（拖入进组、拖出解组）并按需自动扩框
+    nativeDragged.forEach(n => {
+      const latest = allNodes.find(item => item.id === n.id) || n
+      if (latest.type === 'group') return
+
+      const prevGroupId = getStoredGroupId(latest)
+      if (prevGroupId && draggedGroupIds.has(prevGroupId)) {
+        return
+      }
+
+      const box = getNodeBounds(latest, allNodes, latestPositionsRef.current)
+      const nextGroupId = resolveEnclosingGroupId(box, allNodes, latestPositionsRef.current)
+
+      if (nextGroupId !== prevGroupId) {
+        membershipChanges.set(latest.id, nextGroupId)
+      }
+      if (nextGroupId) {
+        affectedGroupIds.add(nextGroupId)
+      }
+    })
+
+    let workingNodes = allNodes
+    if (membershipChanges.size > 0) {
+      workingNodes = workingNodes.map(item => {
+        if (!membershipChanges.has(item.id)) return item
+        const nextGroupId = membershipChanges.get(item.id)!
+        return { ...item, data: { ...item.data, group_id: nextGroupId } }
+      })
+      for (let i = 0; i < finalNodesToSave.length; i++) {
+        const fn = finalNodesToSave[i]
+        if (membershipChanges.has(fn.id)) {
+          finalNodesToSave[i] = {
+            ...fn,
+            data: { ...fn.data, group_id: membershipChanges.get(fn.id)! },
+          }
+        }
+      }
+    }
+
+    const expandedRects = affectedGroupIds.size > 0
+      ? computeGroupExpansionUpdates(workingNodes, affectedGroupIds, latestPositionsRef.current)
+      : {}
+    const expandedGroupIds = Object.keys(expandedRects)
+
+    if (expandedGroupIds.length > 0) {
+      workingNodes = applyGroupRectMap(workingNodes, expandedRects)
+      expandedGroupIds.forEach(gid => {
+        latestPositionsRef.current[gid] = {
+          x: expandedRects[gid].x,
+          y: expandedRects[gid].y,
+        }
+        const updatedGroup = workingNodes.find(item => item.id === gid)
+        if (updatedGroup && !savedIds.has(gid)) {
+          savedIds.add(gid)
+          finalNodesToSave.push(updatedGroup)
+        }
+      })
+    }
+
+    if (membershipChanges.size > 0 || expandedGroupIds.length > 0) {
+      setNodes(nds => nds.map(item => {
+        let next = item
+        if (membershipChanges.has(item.id)) {
+          next = {
+            ...next,
+            data: { ...next.data, group_id: membershipChanges.get(item.id)! },
+          }
+        }
+        const rect = expandedRects[item.id]
+        if (rect) {
+          next = {
+            ...next,
+            position: { x: rect.x, y: rect.y },
+            style: { ...next.style, width: rect.width, height: rect.height },
+            width: rect.width,
+            height: rect.height,
+          }
+        }
+        return next
+      }))
+    }
+
     const updates = finalNodesToSave.map(n =>
-      buildNodePersistPayload(n, allNodes, latestPositionsRef.current)
+      buildNodePersistPayload(n, workingNodes, latestPositionsRef.current)
     )
 
     try {
@@ -1479,18 +1586,10 @@ export default function Canvas() {
     } finally {
       groupMembersMapRef.current = {}
     }
-  }, [getNodes, persistNodeUpdates])
+  }, [getNodes, setNodes, persistNodeUpdates])
 
   const onNodeDoubleClick = useCallback((_: any, node: Node) => {
-    const gm = useStore.getState().groupEditMode
-
-    if (gm) {
-      if (node.type === 'document') openPanel('doc', node.id, node.data?.title || '')
-      else if (node.type === 'chat') openPanel('chat', node.id, node.data?.title || '')
-      else if (node.type === 'ai_image') openPanel('ai_image', node.id, node.data?.title || '')
-      else if (node.type === 'ai_video') openPanel('ai_video', node.id, node.data?.title || '')
-      return
-    }
+    if (node.type === 'group') return
 
     if (node.type === 'image' || node.type === 'video') {
       const parsedData = typeof node.data === 'string' ? JSON.parse(node.data || '{}') : node.data
@@ -1507,43 +1606,15 @@ export default function Canvas() {
       return
     }
 
-    if (!(node.data as any)?.group_id && node.type !== 'group') {
-      if (node.type === 'document') openPanel('doc', node.id, node.data?.title || '')
-      else if (node.type === 'chat') openPanel('chat', node.id, node.data?.title || '')
-      else if (node.type === 'ai_image') openPanel('ai_image', node.id, node.data?.title || '')
-    }
+    if (node.type === 'document') openPanel('doc', node.id, node.data?.title || '')
+    else if (node.type === 'chat') openPanel('chat', node.id, node.data?.title || '')
+    else if (node.type === 'ai_image') openPanel('ai_image', node.id, node.data?.title || '')
+    else if (node.type === 'ai_video') openPanel('ai_video', node.id, node.data?.title || '')
   }, [openPanel])
 
-  const onNodeClick = useCallback((_: any, node: Node) => {
+  const onNodeClick = useCallback((_: any, _node: Node) => {
     setContextMenu(null)
-    const gm = useStore.getState().groupEditMode
-    if (gm) return
-
-    let groupId: string | null = null
-    if (node.type === 'group') groupId = node.id
-    else if ((node.data as any)?.group_id) groupId = (node.data as any).group_id
-
-    if (groupId) {
-      const now = Date.now()
-      const last = (window as any).__groupClickTime || 0
-      const lastId = (window as any).__groupClickId || ''
-
-      if (now - last < 400 && lastId === groupId) {
-        setGroupEditMode(groupId)
-        setBoxSelection(null)
-        setNodes(nds => nds.map(n => ({ ...n, selected: false })))
-        ;(window as any).__groupClickTime = 0
-        ;(window as any).__groupClickId = ''
-      } else {
-        const allIds = nodesRef.current
-          .filter(n => n.id === groupId || (n.data as any)?.group_id === groupId)
-          .map(n => n.id)
-        setBoxSelection({ rect: { x: 0, y: 0, w: 0, h: 0 }, nodeIds: allIds })
-        ;(window as any).__groupClickTime = now
-        ;(window as any).__groupClickId = groupId
-      }
-    }
-  }, [setContextMenu, setBoxSelection, setGroupEditMode, setNodes])
+  }, [setContextMenu])
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -1566,10 +1637,8 @@ export default function Canvas() {
       if (target.closest('.toolbar-wrap')) return
       if (target.closest('.box-output-dot')) return
 
-      if (!useStore.getState().groupEditMode) {
-        useStore.getState().closePanel()
-        setBoxSelection(null)
-      }
+      useStore.getState().closePanel()
+      setBoxSelection(null)
     }
     document.addEventListener('pointerdown', handleClick)
     return () => document.removeEventListener('pointerdown', handleClick)
@@ -1587,50 +1656,6 @@ export default function Canvas() {
       note: (edge.data as any)?.note || '',
     })
   }, [isPointCoveredByNode])
-
-  useEffect(() => {
-    let lastTime = 0
-
-    const onDown = (e: PointerEvent) => {
-      const gm = useStore.getState().groupEditMode
-      if (!gm) { lastTime = 0; return }
-      if (e.button !== 0) return
-
-      const target = e.target as HTMLElement
-      if (!target.closest('.canvas-wrap')) return
-      if (target.closest('.side-panel')) return
-      if (target.closest('.context-menu')) return
-      if (target.closest('.toolbar-wrap')) return
-
-      const nodeEl = target.closest('.react-flow__node')
-      if (nodeEl) {
-        const nodeId = nodeEl.getAttribute('data-id') || ''
-        const node = nodesRef.current.find(n => n.id === nodeId)
-        if (node) {
-          const memberGroupId = (node.data as any)?.group_id
-          if (node.id === gm || memberGroupId === gm) {
-            lastTime = 0
-            return
-          }
-        }
-      }
-
-      const now = Date.now()
-      if (now - lastTime < 300) {
-        requestAnimationFrame(() => {
-          setNodes(nds => nds.map(n => ({ ...n, selected: false })))
-          setBoxSelection(null)
-          setGroupEditMode(null)
-        })
-        lastTime = 0
-      } else {
-        lastTime = now
-      }
-    }
-
-    document.addEventListener('pointerdown', onDown)
-    return () => document.removeEventListener('pointerdown', onDown)
-  }, [setGroupEditMode, setBoxSelection, setNodes])
 
   // 📋 节点剪贴板状态（用于快捷键 Ctrl+C / Ctrl+V）
   const clipboardRef = useRef<{
@@ -1885,26 +1910,39 @@ export default function Canvas() {
         const selEdgeIds = edgesRef.current.filter(ed => ed.selected).map(ed => ed.id)
         if (selNodes.length === 0 && selEdgeIds.length === 0) return
 
-        let allNodeIdsToDelete: string[] = []
-        selNodes.forEach(n => {
-          allNodeIdsToDelete.push(n.id)
-          if (n.type === 'group') {
-            const members = nodesRef.current.filter(m => (m.data as any)?.group_id === n.id)
-            members.forEach(m => allNodeIdsToDelete.push(m.id))
-          }
-        })
-        const selNodeIds = Array.from(new Set(allNodeIdsToDelete))
+        const selNodeIds = Array.from(new Set(selNodes.map(n => n.id)))
+        const deletedIdSet = new Set(selNodeIds)
+        const deletedGroupIdSet = new Set(selNodes.filter(n => n.type === 'group').map(n => n.id))
+        const survivingFormerMembers = deletedGroupIdSet.size > 0
+          ? nodesRef.current.filter(n =>
+              n.type !== 'group' &&
+              !deletedIdSet.has(n.id) &&
+              deletedGroupIdSet.has(getStoredGroupId(n))
+            )
+          : []
 
-        // 🛡️ 先异步抓取即将删除节点的完整内容快照，再压入历史栈
+        // 🛡️ 先异步抓取即将删除节点的完整内容快照，再压入历史栈（删除组框时保留未选中的组成员并清空 group_id）
         pushCanvasHistoryWithContent(selNodeIds).then(() => {
-          if (selNodeIds.length > 0) {
-            const s = new Set(selNodeIds)
-            setNodes(prev => prev.filter(n => !s.has(n.id)))
-            setEdges(prev => prev.filter(ed => !s.has(ed.source) && !s.has(ed.target)))
+          if (selNodeIds.length > 0 || survivingFormerMembers.length > 0) {
+            setNodes(prev => prev
+              .filter(n => !deletedIdSet.has(n.id))
+              .map(n => deletedGroupIdSet.has(getStoredGroupId(n))
+                ? { ...n, data: { ...n.data, group_id: '' } }
+                : n
+              )
+            )
+            setEdges(prev => prev.filter(ed => !deletedIdSet.has(ed.source) && !deletedIdSet.has(ed.target)))
           }
           if (selEdgeIds.length > 0) {
             const s = new Set(selEdgeIds)
             setEdges(prev => prev.filter(ed => !s.has(ed.id)))
+          }
+          if (survivingFormerMembers.length > 0) {
+            const ungroupUpdates = survivingFormerMembers.map(m => ({
+              ...buildNodePersistPayload(m, nodesRef.current, latestPositionsRef.current),
+              group_id: '',
+            }))
+            persistNodeUpdates(ungroupUpdates).catch(() => {})
           }
           selNodeIds.forEach((id, i) => { setTimeout(() => { api.deleteNode(id).catch(() => {}) }, i * 20) })
           selEdgeIds.forEach((id, i) => { setTimeout(() => { api.deleteEdge(id).catch(() => {}) }, i * 20) })
@@ -1933,13 +1971,6 @@ export default function Canvas() {
       }
 
       if (e.key === 'Escape') {
-        const gm = useStore.getState().groupEditMode
-        if (gm) {
-          setGroupEditMode(null)
-          setBoxSelection(null)
-          setNodes(nds => nds.map(n => ({ ...n, selected: false })))
-          return
-        }
         setContextMenu(null)
         closePanel()
         setBoxSelection(null)
@@ -1953,7 +1984,7 @@ export default function Canvas() {
 
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [setNodes, setEdges, setContextMenu, closePanel, setBoxSelection, setGroupEditMode, pushCanvasHistory, handleUndo, handleCopyNodes, handlePasteNodes])
+  }, [setNodes, setEdges, setContextMenu, closePanel, setBoxSelection, pushCanvasHistory, handleUndo, handleCopyNodes, handlePasteNodes, persistNodeUpdates])
 
   const boxSelectionScreenRect = useMemo(() => {
     if (!boxSelection) return null
@@ -2119,6 +2150,14 @@ export default function Canvas() {
                 } catch {}
               }
 
+              const boxW = nodeType === 'image' ? targetWidth : 250
+              const boxH = nodeType === 'image' ? targetHeight : 100
+              const targetGroupId = resolveEnclosingGroupId(
+                { x: flowPos.x, y: dropY, width: boxW, height: boxH },
+                nodesRef.current,
+                latestPositionsRef.current,
+              )
+
               // 📦 组装混合载荷
               const formData = new FormData()
               formData.append('file', file)
@@ -2144,14 +2183,18 @@ export default function Canvas() {
                     ...(typeof newNode.data === 'string' ? JSON.parse(newNode.data || '{}') : (newNode.data || {})),
                     title: newNode.title,
                     collapsed: false,
-                    group_id: '',
+                    group_id: targetGroupId,
                   },
-                  style: { 
-                    width: newNode.width || targetWidth, 
-                    height: newNode.height || (nodeType === 'image' ? targetHeight : 100) 
+                  style: {
+                    width: newNode.width || targetWidth,
+                    height: newNode.height || (nodeType === 'image' ? targetHeight : 100)
                   }
                 }
                 setNodes((nds) => nds.concat(rfNode))
+                if (targetGroupId) {
+                  scheduleExpandGroups([targetGroupId])
+                  api.updateNode(newNode.id, { group_id: targetGroupId }).catch(() => {})
+                }
               }
             } catch (err) {
               console.error(`导入 ${file.name} 失败:`, err)

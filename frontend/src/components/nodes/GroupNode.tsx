@@ -1,7 +1,16 @@
 import { memo, useCallback, useRef, useEffect, useState } from 'react'
 import { Handle, Position, NodeProps, useReactFlow, useNodes } from 'reactflow'
-import { Folder, Ungroup, Palette } from 'lucide-react'
+import { Folder, Ungroup, Palette, Minimize2 } from 'lucide-react'
 import { api } from '../../api'
+import { canvasHistoryApi } from '../Canvas'
+import { getStoredGroupId } from '../../utils/parse'
+import { GROUP_MIN_H, GROUP_MIN_W } from '../../utils/placement'
+import {
+  getNodeBounds,
+  resolveEnclosingGroupId,
+  computeGroupExpansionUpdates,
+  applyGroupRectMap,
+} from '../../utils/position'
 
 const PRESET_COLORS = [
   { name: '琥珀金', value: '#c89b5e' },
@@ -34,14 +43,14 @@ function hexToRgba(hex: string, op: number): string {
 }
 
 function GroupNode({ id, data, selected }: NodeProps) {
-  const { setNodes, getNode } = useReactFlow()
+  const { setNodes, getNode, getNodes } = useReactFlow()
   const allNodes = useNodes()
   const saveTimer = useRef<any>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const colorInputRef = useRef<HTMLInputElement>(null)
 
   const [localColor, setLocalColor] = useState(() => normalizeColor(data.color))
-  const [localOpacity, setLocalOpacity] = useState(() => typeof data.opacity === 'number' ? data.opacity : 0.08)
+  const [localOpacity, setLocalOpacity] = useState(() => typeof data.opacity === 'number' ? data.opacity : 0.12)
   const [isEditingTitle, setIsEditingTitle] = useState(false)
   const [titleInput, setTitleInput] = useState(data.title || '新分组')
 
@@ -103,13 +112,14 @@ function GroupNode({ id, data, selected }: NodeProps) {
     }
   }, [id, titleInput, setNodes, getNode])
 
-  // 快捷一键解组
+  // 快捷一键解组（保留成员，支持撤销）
   const handleUngroup = useCallback((e: React.MouseEvent) => {
     e.stopPropagation()
-    const members = allNodes.filter(n => (n.data as any)?.group_id === id)
+    canvasHistoryApi.pushHistory()
+    const members = allNodes.filter(n => getStoredGroupId(n) === id)
 
     setNodes(nds => nds.filter(n => n.id !== id).map(n => {
-      if ((n.data as any)?.group_id === id) {
+      if (getStoredGroupId(n) === id) {
         return { ...n, data: { ...n.data, group_id: '' } }
       }
       return n
@@ -121,7 +131,20 @@ function GroupNode({ id, data, selected }: NodeProps) {
     Promise.all([...memberPromises, api.deleteNode(id).catch(() => {})]).catch(() => {})
   }, [id, allNodes, setNodes])
 
-  // 四角缩放逻辑
+  // 一键贴合收紧边框
+  const handleFitToMembers = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation()
+    const latestNodes = getNodes()
+    const updates = computeGroupExpansionUpdates(latestNodes, [id], undefined, { shrinkToFit: true })
+    const rect = updates[id]
+    if (!rect) return
+
+    canvasHistoryApi.pushHistory()
+    setNodes(nds => applyGroupRectMap(nds, updates))
+    api.updateNode(id, rect).catch(() => {})
+  }, [id, getNodes, setNodes])
+
+  // 四角缩放逻辑（同步包含关系并支持撤销）
   const onResizeStart = useCallback((e: React.PointerEvent, corner: string) => {
     e.stopPropagation()
     e.preventDefault()
@@ -132,6 +155,8 @@ function GroupNode({ id, data, selected }: NodeProps) {
     const startPos = { x: node.position.x, y: node.position.y }
     const startW = Number(node.style?.width) || 400
     const startH = Number(node.style?.height) || 250
+    let lastRect = { x: startPos.x, y: startPos.y, width: startW, height: startH }
+    let historyPushed = false
     const cursors: Record<string, string> = {
       tl: 'nwse-resize', tr: 'nesw-resize',
       bl: 'nesw-resize', br: 'nwse-resize',
@@ -143,11 +168,16 @@ function GroupNode({ id, data, selected }: NodeProps) {
       me.preventDefault()
       const dx = me.clientX - startX
       const dy = me.clientY - startY
+      if (!historyPushed && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
+        historyPushed = true
+        canvasHistoryApi.pushHistory()
+      }
       let newX = startPos.x, newY = startPos.y, newW = startW, newH = startH
-      if (corner.includes('r')) newW = Math.max(200, startW + dx)
-      if (corner.includes('l')) { newW = Math.max(200, startW - dx); newX = startPos.x + (startW - newW) }
-      if (corner.includes('b')) newH = Math.max(150, startH + dy)
-      if (corner.includes('t')) { newH = Math.max(150, startH - dy); newY = startPos.y + (startH - newH) }
+      if (corner.includes('r')) newW = Math.max(GROUP_MIN_W, startW + dx)
+      if (corner.includes('l')) { newW = Math.max(GROUP_MIN_W, startW - dx); newX = startPos.x + (startW - newW) }
+      if (corner.includes('b')) newH = Math.max(GROUP_MIN_H, startH + dy)
+      if (corner.includes('t')) { newH = Math.max(GROUP_MIN_H, startH - dy); newY = startPos.y + (startH - newH) }
+      lastRect = { x: newX, y: newY, width: newW, height: newH }
       setNodes(nds => nds.map(n => n.id === id ? {
         ...n,
         position: { x: newX, y: newY },
@@ -160,21 +190,44 @@ function GroupNode({ id, data, selected }: NodeProps) {
       document.body.style.userSelect = ''
       document.removeEventListener('pointermove', onMove)
       document.removeEventListener('pointerup', onUp)
-      const n = getNode(id)
-      if (n) {
-        api.updateNode(id, {
-          x: n.position.x, y: n.position.y,
-          width: Number(n.style?.width) || 400,
-          height: Number(n.style?.height) || 250,
-        }).catch(() => {})
+      const latestNodes = applyGroupRectMap(getNodes(), { [id]: lastRect })
+      const membershipChanges: Array<{ id: string; x: number; y: number; group_id: string }> = []
+      const syncedNodes = latestNodes.map(item => {
+        if (item.id === id || item.type === 'group') return item
+        const curGid = getStoredGroupId(item)
+        const box = getNodeBounds(item, latestNodes)
+        const enclosingId = resolveEnclosingGroupId(box, latestNodes)
+        if (curGid === id && enclosingId !== id) {
+          membershipChanges.push({ id: item.id, x: box.x, y: box.y, group_id: enclosingId })
+          return { ...item, data: { ...item.data, group_id: enclosingId } }
+        }
+        if (!curGid && enclosingId === id) {
+          membershipChanges.push({ id: item.id, x: box.x, y: box.y, group_id: id })
+          return { ...item, data: { ...item.data, group_id: id } }
+        }
+        return item
+      })
+      if (membershipChanges.length > 0) {
+        setNodes(syncedNodes)
       }
+      Promise.all([
+        api.updateNode(id, {
+          x: lastRect.x,
+          y: lastRect.y,
+          width: lastRect.width,
+          height: lastRect.height,
+        }).catch(() => {}),
+        ...membershipChanges.map(ch =>
+          api.updateNode(ch.id, { group_id: ch.group_id, x: ch.x, y: ch.y }).catch(() => {})
+        ),
+      ]).catch(() => {})
     }
 
     document.addEventListener('pointermove', onMove)
     document.addEventListener('pointerup', onUp)
-  }, [id, setNodes, getNode])
+  }, [id, setNodes, getNode, getNodes])
 
-  const childCount = allNodes.filter(n => (n.data as any)?.group_id === id).length
+  const childCount = allNodes.filter(n => getStoredGroupId(n) === id).length
   const isCustomColor = !PRESET_COLORS.some(c => c.value.toLowerCase() === currColor.toLowerCase())
 
   const dots = [
@@ -200,14 +253,14 @@ function GroupNode({ id, data, selected }: NodeProps) {
       <Handle type="target" position={Position.Left} style={{ opacity: 0, pointerEvents: 'none', display: 'none' }} />
       <Handle type="source" position={Position.Right} style={{ opacity: 0, pointerEvents: 'none', display: 'none' }} />
 
-      {/* ── 顶部左上角常驻标头标签（干净典雅，不遮挡内部卡片） ── */}
+      {/* ── 顶部左上角常驻标头标签（支持按住标题栏拖拽整组，双击重命名） ── */}
       <div
-        className="group-header-tag nodrag"
+        className={isEditingTitle ? 'group-header-tag nodrag' : 'group-header-tag'}
         onDoubleClick={(e) => {
           e.stopPropagation()
           setIsEditingTitle(true)
         }}
-        title="双击修改分组名称"
+        title="按住可拖拽整组，双击修改分组名称"
       >
         <Folder size={13} className="group-header-icon" style={{ color: currColor }} />
         {isEditingTitle ? (
@@ -327,6 +380,20 @@ function GroupNode({ id, data, selected }: NodeProps) {
           </div>
 
           <span className="group-island-sep" />
+
+          {childCount > 0 && (
+            <>
+              <button
+                className="group-island-btn"
+                onClick={handleFitToMembers}
+                title="自动收缩或扩展边框以贴合组内成员"
+              >
+                <Minimize2 size={13} />
+                <span>贴合</span>
+              </button>
+              <span className="group-island-sep" />
+            </>
+          )}
 
           {/* 一键解组 */}
           <button
