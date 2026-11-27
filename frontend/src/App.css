@@ -1358,6 +1358,15 @@ a,
   background: var(--accent-glow) !important;
   border: 1px solid var(--accent-dim) !important;
 }
+.react-flow__edges {
+  z-index: -1 !important;
+}
+.react-flow__edge-labels {
+  z-index: -1 !important;
+}
+.react-flow__node:not(.react-flow__node-group) {
+  z-index: 5;
+}
 .react-flow__edge-path {
   stroke-width: 2;
 }

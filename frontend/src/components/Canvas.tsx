@@ -251,7 +251,17 @@ export default function Canvas() {
 
   }, [setNodes, setEdges]) // persistNodeUpdates removed from dependencies here as it causes scope issues, it's defined below
 
+  const isPointCoveredByNode = useCallback((clientX: number, clientY: number) => {
+    const els = document.elementsFromPoint(clientX, clientY)
+    return els.some((el) => {
+      if (!(el instanceof HTMLElement)) return false
+      if (el.closest('.react-flow__handle')) return false
+      return Boolean(el.closest('.react-flow__node:not(.react-flow__node-group)'))
+    })
+  }, [])
+
   const onEdgeClick = useCallback((event: React.MouseEvent, edge: Edge) => {
+    if (isPointCoveredByNode(event.clientX, event.clientY)) return
     event.stopPropagation();
     event.preventDefault();
     setScissorsPopup({
@@ -259,11 +269,22 @@ export default function Canvas() {
       x: event.clientX,
       y: event.clientY,
     });
-  }, []);
+  }, [isPointCoveredByNode]);
 
   const closeScissors = useCallback(() => {
     if (scissorsPopup) setScissorsPopup(null);
   }, [scissorsPopup]);
+
+  useEffect(() => {
+    if (!scissorsPopup) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.edge-delete-button')) return
+      setScissorsPopup(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => window.removeEventListener('pointerdown', onPointerDown, true)
+  }, [scissorsPopup])
 
   const handleDeleteEdge = useCallback((id: string) => {
     pushCanvasHistory() 
@@ -1555,6 +1576,7 @@ export default function Canvas() {
   }, [setContextMenu, setBoxSelection])
 
   const onEdgeContextMenu = useCallback((e: React.MouseEvent, edge: Edge) => {
+    if (isPointCoveredByNode(e.clientX, e.clientY)) return
     e.preventDefault()
     e.stopPropagation()
     const { openEdgeMenu } = useStore.getState()
@@ -1564,7 +1586,7 @@ export default function Canvas() {
       edgeType: (edge.data as any)?.edgeType || 'inherit',
       note: (edge.data as any)?.note || '',
     })
-  }, [])
+  }, [isPointCoveredByNode])
 
   useEffect(() => {
     let lastTime = 0
@@ -1974,11 +1996,38 @@ export default function Canvas() {
     }
   }, [currentViewport.zoom])
 
+  const selectedNodeKey = useMemo(
+    () => nodes.filter((n) => n.selected).map((n) => n.id).join(','),
+    [nodes],
+  )
+
+  const displayEdges = useMemo(() => {
+    if (!selectedNodeKey) return edges
+    const selectedSet = new Set(selectedNodeKey.split(','))
+    return edges.map((e) => {
+      if (!selectedSet.has(e.source) && !selectedSet.has(e.target)) return e
+      const baseStyle = e.style || {}
+      const markerObj =
+        e.markerEnd && typeof e.markerEnd === 'object'
+          ? { ...e.markerEnd, color: '#ffffff' }
+          : e.markerEnd
+      return {
+        ...e,
+        style: {
+          ...baseStyle,
+          stroke: '#ffffff',
+          strokeWidth: Math.max(Number(baseStyle.strokeWidth || 2), 2.4),
+        },
+        markerEnd: markerObj,
+      }
+    })
+  }, [edges, selectedNodeKey])
+
   return (
     <div className={`canvas-wrap mode-${mode}`} ref={containerRef}>
       <ReactFlow
         nodes={displayNodes}
-        edges={edges}
+        edges={displayEdges}
         connectionRadius={32}
         onNodesChange={wrappedOnNodesChange}
         onEdgesChange={onEdgesChange}

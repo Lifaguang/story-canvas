@@ -253,34 +253,124 @@ function assetViewPath(fullPath) {
   return srcPath
 }
 
-async function calcPosition(projectId, fromNodeIds, flags, canvasCache = null, batchIndex = 0, batchTotal = 1) {
-  if (flags.x !== undefined && flags.y !== undefined) {
-    return { x: Number(flags.x), y: Number(flags.y) + batchIndex * 240 }
+function findFreeCanvasSlot(nodes, anchorX, anchorY, targetW = 260, targetH = 150) {
+  const GAP_X = 64
+  const GAP_Y = 36
+  const MAX_COL_SPAN = 1400
+  const halfGapX = GAP_X / 2
+
+  const boxes = (nodes || [])
+    .filter((n) => n.type !== 'group')
+    .map((n) => ({
+      x: Number(n.x || 0),
+      y: Number(n.y || 0),
+      w: Math.max(80, Number(n.width || 260)),
+      h: Math.max(60, Number(n.height || 150)),
+    }))
+
+  let colX = Math.round(anchorX)
+  const baseY = Math.round(anchorY)
+
+  for (let col = 0; col < 24; col++) {
+    let y = baseY
+    for (let step = 0; step < 64; step++) {
+      const colliders = boxes.filter(
+        (b) =>
+          colX < b.x + b.w + halfGapX &&
+          colX + targetW + halfGapX > b.x &&
+          y < b.y + b.h + GAP_Y &&
+          y + targetH + GAP_Y > b.y,
+      )
+      if (colliders.length === 0) {
+        return { x: colX, y }
+      }
+      const nextY = Math.max(...colliders.map((b) => b.y + b.h)) + GAP_Y
+      y = nextY > y ? Math.round(nextY) : y + targetH + GAP_Y
+      if (y - baseY > MAX_COL_SPAN) break
+    }
+    colX += Math.round(targetW + GAP_X)
   }
+
+  return { x: Math.round(anchorX), y: baseY }
+}
+
+async function calcPosition(
+  projectId,
+  fromNodeIds,
+  flags,
+  canvasCache = null,
+  batchIndex = 0,
+  batchTotal = 1,
+  targetW = 260,
+  targetH = 150,
+) {
+  const w = Number(flags.width || targetW || 260)
+  const h = Number(flags.height || targetH || 150)
+  if (flags.x !== undefined && flags.y !== undefined) {
+    return { x: Number(flags.x), y: Number(flags.y) + batchIndex * (h + 36) }
+  }
+
   const canvas = canvasCache || (await req('GET', '/canvas', { projectId }))
   const nodes = canvas.nodes || []
+  const entityNodes = nodes.filter((n) => n.type !== 'group')
+
   const validParents = fromNodeIds
-    .map((id) => nodes.find((n) => n.id === id))
+    .map((id) => entityNodes.find((n) => n.id === id) || nodes.find((n) => n.id === id))
     .filter(Boolean)
 
+  // 1. 有上游参考/父节点：锚定在最右侧主参考簇右方 120px，避免多参考跨区取平均把节点扯进真空地带
   if (validParents.length > 0) {
     const rightMostX = Math.max(...validParents.map((p) => (p.x || 0) + (p.width || 260)))
-    const avgY = Math.round(validParents.reduce((s, p) => s + (p.y || 0), 0) / validParents.length)
-    const primaryId = validParents[0].id
-    const outEdges = (canvas.edges || []).filter((e) => e.source === primaryId)
-    const siblingOffset = (validParents.length === 1 ? outEdges.length : 0) * 220 + batchIndex * 240
-    return {
-      x: Math.round(rightMostX + 140),
-      y: Math.round(avgY + siblingOffset),
+    const rightCluster = validParents.filter((p) => (p.x || 0) + (p.width || 260) >= rightMostX - 240)
+    const anchorY = Math.min(...rightCluster.map((p) => p.y || 0))
+    return findFreeCanvasSlot(nodes, rightMostX + 120, anchorY, w, h)
+  }
+
+  // 2. 指定了所属 Group：优先在组内现存节点旁按列网格排布，不跑出组外
+  const groupId = String(flags.group || '').trim()
+  if (groupId) {
+    const members = entityNodes.filter((n) => n.group_id === groupId)
+    if (members.length > 0) {
+      const gMinX = Math.min(...members.map((m) => m.x || 0))
+      const gMinY = Math.min(...members.map((m) => m.y || 0))
+      const gMaxX = Math.max(...members.map((m) => (m.x || 0) + (m.width || 260)))
+      const gMaxY = Math.max(...members.map((m) => (m.y || 0) + (m.height || 150)))
+      if (gMaxX - gMinX < 1400) {
+        return findFreeCanvasSlot(nodes, gMaxX + 64, gMinY, w, h)
+      }
+      return findFreeCanvasSlot(nodes, gMinX, gMaxY + 64, w, h)
+    }
+    const groupBox = nodes.find((n) => n.id === groupId && n.type === 'group')
+    if (groupBox) {
+      return findFreeCanvasSlot(nodes, (groupBox.x || 0) + 32, (groupBox.y || 0) + 48, w, h)
     }
   }
-  if (nodes.length === 0) return { x: 180, y: 180 + batchIndex * 240 }
-  const maxX = Math.max(...nodes.map((n) => (n.x || 0) + (n.width || 260)))
-  const rightCluster = nodes.filter((n) => (n.x || 0) + (n.width || 260) >= maxX - 800)
-  const refNodes = rightCluster.length > 0 ? rightCluster : nodes
-  const avgY = Math.round(refNodes.reduce((s, n) => s + (n.y || 0), 0) / refNodes.length)
-  const startY = avgY - Math.floor((batchTotal - 1) * 120)
-  return { x: Math.round(maxX + 140), y: Math.round(startY + batchIndex * 240) }
+
+  // 3. 空画布：4 列矩阵起排，避免竖长一串或横向无限延伸
+  if (entityNodes.length === 0) {
+    const col = batchIndex % 4
+    const row = Math.floor(batchIndex / 4)
+    return { x: 180 + col * (w + 64), y: 180 + row * (h + 48) }
+  }
+
+  // 4. 无父节点普通新建/批量新建：在主体工作区边缘紧凑换行，拒绝无限向 maxX 右方飞远
+  const minX = Math.min(...entityNodes.map((n) => n.x || 0))
+  const maxX = Math.max(...entityNodes.map((n) => (n.x || 0) + (n.width || 260)))
+  const maxY = Math.max(...entityNodes.map((n) => (n.y || 0) + (n.height || 150)))
+  const WORKSPACE_MAX_W = 2200
+
+  if (batchTotal > 1 || maxX - minX > WORKSPACE_MAX_W) {
+    const col = batchIndex % 4
+    const row = Math.floor(batchIndex / 4)
+    const anchorX = minX + col * (w + 64)
+    const anchorY = maxY + 100 + row * (h + 48)
+    return findFreeCanvasSlot(nodes, anchorX, anchorY, w, h)
+  }
+
+  const rightCluster = entityNodes.filter((n) => (n.x || 0) + (n.width || 260) >= maxX - 600)
+  const refNodes = rightCluster.length > 0 ? rightCluster : entityNodes
+  const topY = Math.min(...refNodes.map((n) => n.y || 0))
+  return findFreeCanvasSlot(nodes, maxX + 100, topY, w, h)
 }
 
 async function ensureEdges(projectId, sourceIds, targetId, edgeType = 'reference', note = '', existingEdges = []) {
@@ -305,7 +395,9 @@ async function createSingleDoc(projectId, item, canvasCache, batchIndex = 0, bat
   const title = item.title || '新文档'
   const content = item.content || ''
   const fromIds = parseCSV(item.from)
-  const pos = await calcPosition(projectId, fromIds, item, canvasCache, batchIndex, batchTotal)
+  const targetW = Number(item.width || 260)
+  const targetH = Number(item.height || 150)
+  const pos = await calcPosition(projectId, fromIds, item, canvasCache, batchIndex, batchTotal, targetW, targetH)
   const nodeId = item.id || `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 
   const summary = item.summary || ''
@@ -322,14 +414,26 @@ async function createSingleDoc(projectId, item, canvasCache, batchIndex = 0, bat
       type: 'document',
       x: pos.x,
       y: pos.y,
-      width: Number(item.width || 260),
-      height: Number(item.height || 150),
+      width: targetW,
+      height: targetH,
       title,
       data: JSON.stringify(nodeData),
       collapsed: false,
       group_id: item.group || '',
     },
   })
+
+  if (canvasCache?.nodes) {
+    canvasCache.nodes.push({
+      id: nodeId,
+      type: 'document',
+      x: pos.x,
+      y: pos.y,
+      width: targetW,
+      height: targetH,
+      group_id: item.group || '',
+    })
+  }
 
   await req('POST', '/docs', {
     projectId,
@@ -378,7 +482,9 @@ async function uploadMediaNode(projectId, filePath, opts = {}, canvasCache = nul
   }
 
   const fromIds = parseCSV(opts.from)
-  const pos = await calcPosition(projectId, fromIds, opts, canvasCache)
+  const defaultW = kind === 'video' ? 360 : kind === 'audio' ? 280 : 320
+  const defaultH = kind === 'video' ? 203 : kind === 'audio' ? 120 : 240
+  const pos = await calcPosition(projectId, fromIds, opts, canvasCache, 0, 1, defaultW, defaultH)
   const nodeId = opts.id || `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   const buf = fs.readFileSync(filePath)
 
@@ -611,7 +717,7 @@ async function handleGenerateMedia(projectId, mediaMode, flags) {
   }
 
   if (!existingNode) {
-    const pos = await calcPosition(projectId, extraLinkNodeIds, flags, canvas)
+    const pos = await calcPosition(projectId, extraLinkNodeIds, flags, canvas, 0, 1, cardDefaultSize.w, cardDefaultSize.h)
     await req('POST', '/nodes', {
       projectId,
       highlightNodeId: nodeId,
@@ -1191,7 +1297,7 @@ async function main() {
     const size = RATIO_SIZES[ratio] || RATIO_SIZES['16:9']
     const fromIds = parseCSV(flags.from)
     const canvas = await req('GET', '/canvas', { projectId })
-    const pos = await calcPosition(projectId, fromIds, flags, canvas)
+    const pos = await calcPosition(projectId, fromIds, flags, canvas, 0, 1, size.w, size.h)
     const nodeType = mediaMode === 'video' ? 'ai_video' : 'ai_image'
     const nodeId = flags.id || `${nodeType}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const title = flags.title || `${mediaMode === 'video' ? 'AI 视频' : 'AI 配图'}：${prompt.slice(0, 12)}`

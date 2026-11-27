@@ -11,6 +11,7 @@ import AiImageGenMenuButton from './AiImageGenMenuButton'
 import AiImageEditor from './AiImageEditor'
 import { getStoredRatio, getRatioConfig } from '../utils/imageGen'
 import { readClipboardText, writeClipboardText } from '../utils/clipboard'
+import { findFreeCanvasSlot } from '../utils/placement'
 
 // ═══════════════════════════════════════════
 // 简易 Markdown 渲染
@@ -412,9 +413,11 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
       let parentX = 400
       let parentY = 200
       let parentW = 250
+      let canvasNodes: any[] = []
       try {
         const canvas = await api.getCanvas()
-        const parent = canvas.nodes.find((n: any) => n.id === nodeId)
+        canvasNodes = canvas.nodes || []
+        const parent = canvasNodes.find((n: any) => n.id === nodeId)
         if (parent) {
           parentX = parent.x
           parentY = parent.y
@@ -423,8 +426,13 @@ export function DocEditor({ nodeId }: { nodeId: string }) {
       } catch {}
 
       const newId = 'ai_img-' + Date.now()
-      const newX = parentX + parentW + 120
-      const newY = parentY + Math.random() * 80 - 40
+      const { x: newX, y: newY } = findFreeCanvasSlot(
+        canvasNodes,
+        parentX + parentW + 120,
+        parentY,
+        ratioCfg.nodeWidth,
+        ratioCfg.nodeHeight,
+      )
 
       const snippet = text.slice(0, 6).replace(/\n/g, ' ')
       const nodeTitle = '配图：' + snippet + (text.length > 6 ? '...' : '')
@@ -1303,15 +1311,16 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
     window.getSelection()?.removeAllRanges()
 
     let parentX = 400, parentY = 200, parentW = 250
+    let canvasNodes: any[] = []
     try {
       const canvas = await api.getCanvas()
-      const parent = canvas.nodes.find((n: any) => n.id === nodeId)
+      canvasNodes = canvas.nodes || []
+      const parent = canvasNodes.find((n: any) => n.id === nodeId)
       if (parent) { parentX = parent.x; parentY = parent.y; parentW = parent.width || 250 }
     } catch {}
 
     const newId = 'doc-' + Date.now()
-    const newX = parentX + parentW + 120
-    const newY = parentY + Math.random() * 80 - 40
+    const { x: newX, y: newY } = findFreeCanvasSlot(canvasNodes, parentX + parentW + 120, parentY, 250, 100)
     const snippet = text.slice(0, 5).replace(/\n/g, ' ')
     const nodeTitle = '片段：' + snippet + (text.length > 15 ? '...' : '')
 
@@ -1343,15 +1352,22 @@ export function ChatPanel({ nodeId }: { nodeId: string }) {
       const ratioCfg = getRatioConfig(targetRatio)
 
       let parentX = 400, parentY = 200, parentW = 250
+      let canvasNodes: any[] = []
       try {
         const canvas = await api.getCanvas()
-        const parent = canvas.nodes.find((n: any) => n.id === nodeId)
+        canvasNodes = canvas.nodes || []
+        const parent = canvasNodes.find((n: any) => n.id === nodeId)
         if (parent) { parentX = parent.x; parentY = parent.y; parentW = parent.width || 250 }
       } catch {}
 
       const newId = 'ai_img-' + Date.now()
-      const newX = parentX + parentW + 120
-      const newY = parentY + Math.random() * 80 - 40
+      const { x: newX, y: newY } = findFreeCanvasSlot(
+        canvasNodes,
+        parentX + parentW + 120,
+        parentY,
+        ratioCfg.nodeWidth,
+        ratioCfg.nodeHeight,
+      )
       const snippet = text.slice(0, 6).replace(/\n/g, ' ')
       const nodeTitle = '配图：' + snippet + (text.length > 6 ? '...' : '')
       const nodeDataObj = {
