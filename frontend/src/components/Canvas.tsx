@@ -50,7 +50,7 @@ export const canvasHistoryApi: {
 
 export default function Canvas() {
   const {
-    mode, setContextMenu, openPanel, closePanel,
+    mode, theme, setContextMenu, openPanel, closePanel,
     refreshKey, highlightedNodeId, setHighlighted,
     boxSelection, setBoxSelection,
     pendingSelectNodeIds, setPendingSelectNodeIds,
@@ -2034,25 +2034,26 @@ export default function Canvas() {
 
   const displayEdges = useMemo(() => {
     if (!selectedNodeKey) return edges
+    const activeColor = theme === 'dark' ? '#ffffff' : '#7c65a8'
     const selectedSet = new Set(selectedNodeKey.split(','))
     return edges.map((e) => {
       if (!selectedSet.has(e.source) && !selectedSet.has(e.target)) return e
       const baseStyle = e.style || {}
       const markerObj =
         e.markerEnd && typeof e.markerEnd === 'object'
-          ? { ...e.markerEnd, color: '#ffffff' }
+          ? { ...e.markerEnd, color: activeColor }
           : e.markerEnd
       return {
         ...e,
         style: {
           ...baseStyle,
-          stroke: '#ffffff',
+          stroke: activeColor,
           strokeWidth: Math.max(Number(baseStyle.strokeWidth || 2), 2.4),
         },
         markerEnd: markerObj,
       }
     })
-  }, [edges, selectedNodeKey])
+  }, [edges, selectedNodeKey, theme])
 
   return (
     <div className={`canvas-wrap mode-${mode}`} ref={containerRef}>

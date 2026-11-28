@@ -73,6 +73,7 @@
   --edge-reference: #81c784;
   --edge-conflict: #e5534b;
   --edge-weak: #73757a;
+  --edge-active: #ffffff;
   --group-default: #0b8ce9;
   --danger-light: #f87171;
   --surface-subtle: rgba(255, 255, 255, 0.032);
@@ -148,6 +149,7 @@
   --edge-reference: #16a34a;
   --edge-conflict: #dc2626;
   --edge-weak: #94a3b8;
+  --edge-active: #7c65a8;
   --group-default: #2563eb;
   --danger-light: #dc2626;
   --surface-subtle: rgba(15, 23, 42, 0.026);
@@ -223,6 +225,7 @@
   --edge-reference: #4d8f5d;
   --edge-conflict: #c45c4f;
   --edge-weak: #9c9488;
+  --edge-active: #7c65a8;
   --group-default: #9e4747;
   --danger-light: #c45c4f;
   --surface-subtle: rgba(60, 48, 32, 0.032);
@@ -2281,7 +2284,7 @@ a,
 
 /* ═══════ Group Node ═══════ */
 .react-flow__node-group {
-  z-index: -1 !important;
+  z-index: -10 !important;
 }
 
 .group-wrap {
