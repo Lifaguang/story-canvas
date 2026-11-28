@@ -8,6 +8,7 @@
  *
  * Zero external npm dependencies (pure Node.js built-ins).
  */
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -669,13 +670,55 @@ async function uploadMediaNode(projectId, filePath, opts = {}, canvasCache = nul
   }
 
   const fromIds = parseCSV(opts.from)
+  const buf = fs.readFileSync(filePath)
+
+  if (!opts['no-dedup'] && !opts.id) {
+    const targetHash = crypto.createHash('sha256').update(buf).digest('hex')
+    const dedupCanvas = canvasCache || (await req('GET', '/canvas', { projectId }))
+    for (const n of dedupCanvas?.nodes || []) {
+      if (n.type !== kind) continue
+      const ref = getNodeMediaRef(n)
+      const diskPath = assetDiskPath(projectId, ref?.assetId || ref?.url || '')
+      if (!diskPath || !fs.existsSync(diskPath)) continue
+      if (!n._sha256) {
+        n._sha256 = crypto.createHash('sha256').update(fs.readFileSync(diskPath)).digest('hex')
+      }
+      if (n._sha256 === targetHash) {
+        if (fromIds.length > 0) {
+          await ensureEdges(
+            projectId,
+            fromIds,
+            n.id,
+            opts['edge-type'] || 'reference',
+            opts['edge-note'] || '',
+            dedupCanvas?.edges || [],
+          )
+        }
+        return {
+          node_id: n.id,
+          type: n.type,
+          title: n.title || title,
+          group_id: n.group_id || '',
+          url: ref?.url || '',
+          asset_id: ref?.assetId || '',
+          asset_path: diskPath,
+          view_path: assetViewPath(diskPath),
+          width: n.width,
+          height: n.height,
+          deduplicated: true,
+          node: n,
+        }
+      }
+    }
+    canvasCache = dedupCanvas
+  }
+
   const defaultW = kind === 'video' ? 360 : kind === 'audio' ? 280 : 320
   const defaultH = kind === 'video' ? 203 : kind === 'audio' ? 120 : 240
   const placed = await calcPosition(projectId, fromIds, opts, canvasCache, 0, 1, defaultW, defaultH)
   const resolvedCanvas = placed.canvas || canvasCache
   const groupId = placed.groupId || ''
   const nodeId = opts.id || `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-  const buf = fs.readFileSync(filePath)
 
   const form = new FormData()
   form.append('file', new Blob([buf], { type: detected.mime }), filename)
@@ -1693,33 +1736,51 @@ async function main() {
     const gy = Math.round(minY - GROUP_PAD_TOP)
     const gw = Math.max(GROUP_MIN_W, Math.round(maxX - minX + GROUP_PAD_X * 2))
     const gh = Math.max(GROUP_MIN_H, Math.round(maxY - minY + GROUP_PAD_TOP + GROUP_PAD_BOTTOM))
-    const groupId = `group-${Date.now()}`
     const title = flags.title || '新分组'
-    const color = flags.color || pickDistinctGroupColor(canvas.nodes || [])
+    const replaceRef = String(flags.replace || '').trim()
+    const existingGroup = (canvas.nodes || []).find(
+      (n) =>
+        n.type === 'group' &&
+        (replaceRef ? n.id === replaceRef || String(n.title || '').trim() === replaceRef : String(n.title || '').trim() === title),
+    )
 
-    await req('POST', '/nodes', {
-      projectId,
-      highlightNodeId: groupId,
-      body: {
-        id: groupId,
-        type: 'group',
-        x: gx,
-        y: gy,
-        width: gw,
-        height: gh,
-        title,
-        data: JSON.stringify({ color, opacity: 0.12 }),
-        collapsed: false,
-        group_id: '',
-      },
-    })
+    let groupId
+    if (existingGroup) {
+      groupId = existingGroup.id
+      const putBody = { x: gx, y: gy, width: gw, height: gh, title }
+      if (flags.color) putBody.data = JSON.stringify({ color: flags.color, opacity: 0.12 })
+      await req('PUT', `/nodes/${encodeURIComponent(groupId)}`, {
+        projectId,
+        highlightNodeId: groupId,
+        body: putBody,
+      })
+    } else {
+      groupId = `group-${Date.now()}`
+      const color = flags.color || pickDistinctGroupColor(canvas.nodes || [])
+      await req('POST', '/nodes', {
+        projectId,
+        highlightNodeId: groupId,
+        body: {
+          id: groupId,
+          type: 'group',
+          x: gx,
+          y: gy,
+          width: gw,
+          height: gh,
+          title,
+          data: JSON.stringify({ color, opacity: 0.12 }),
+          collapsed: false,
+          group_id: '',
+        },
+      })
+    }
     for (const m of members) {
       await req('PUT', `/nodes/${encodeURIComponent(m.id)}`, {
         projectId,
         body: { group_id: groupId },
       })
     }
-    console.log(JSON.stringify({ ok: true, project_id: projectId, group_id: groupId, title, member_count: members.length }, null, 2))
+    console.log(JSON.stringify({ ok: true, project_id: projectId, group_id: groupId, title, updated: Boolean(existingGroup), member_count: members.length }, null, 2))
     return
   }
 
