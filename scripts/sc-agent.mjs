@@ -15,7 +15,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const BASE_URL = process.env.SC_BASE_URL || 'http://127.0.0.1:8088/api'
-const DATA_DIR = process.env.SC_DATA_DIR || '/home/guang/story-canvas/data'
+const DATA_DIR = process.env.SC_DATA_DIR || '/home/guang/smart-alliance/data'
 
 const CATEGORY_ORDER = { t2i: 0, edit: 1, multi: 2, universal: 3, video: 4 }
 

@@ -1,16 +1,16 @@
 ---
 name: smart-alliance
-description: Deep integration with the user's local Smart Alliance 2.0 whiteboard and ComfyUI image/video rendering engine (/home/guang/story-canvas on http://127.0.0.1:8088). Use when the user asks to read, create, edit, organize, or connect story documents, character sheets, storyboards, images, videos, or audio on Smart Alliance; import/inspect/preview ComfyUI API workflows; or run end-to-end AI image and AI video generation (including multi-reference video/audio track control and multi-frame AddGuide keyframe videos) directly onto the canvas.
+description: Deep integration with the user's local Smart Alliance 2.0 whiteboard and ComfyUI image/video rendering engine (/home/guang/smart-alliance on http://127.0.0.1:8088). Use when the user asks to read, create, edit, organize, or connect story documents, character sheets, storyboards, images, videos, or audio on Smart Alliance; import/inspect/preview ComfyUI API workflows; or run end-to-end AI image and AI video generation (including multi-reference video/audio track control and multi-frame AddGuide keyframe videos) directly onto the canvas.
 ---
 
 # Smart Alliance 2.0 × ComfyUI Integration Skill
 
-Smart Alliance (`/home/guang/story-canvas`) is a local-first infinite canvas desktop app (Go + Wails + ReactFlow + SQLite) listening on `http://127.0.0.1:8088` and tightly integrated with the user's local ComfyUI server (`http://127.0.0.1:8188`).
+Smart Alliance (`/home/guang/smart-alliance`) is a local-first infinite canvas desktop app (Go + Wails + ReactFlow + SQLite) listening on `http://127.0.0.1:8088` and tightly integrated with the user's local ComfyUI server (`http://127.0.0.1:8188`).
 
 It provides a local loopback agent channel (`X-Local-Agent: antigravity`) with **instant SSE live sync** (`/api/canvas/events`): every document, image, video, audio file, edge, group, or ComfyUI generation result pushed via `scripts/sc-agent.mjs` renders immediately on the user's open Smart Alliance desktop app.
 
 Always use the zero-dependency CLI bridge:
-`node /home/guang/story-canvas/scripts/sc-agent.mjs <command> [options]`
+`node /home/guang/smart-alliance/scripts/sc-agent.mjs <command> [options]`
 
 ---
 
@@ -41,7 +41,7 @@ Always build reusable character/scene/prop reference assets first, then generate
   - Qwen Edit uses `<image1>` / `<image2>`.
   - MiniMax H3 uses `<Picture 1>`, `<Video 1>`, `<Audio 1>` strictly in the connection order wired into `MiniMaxH3ReferenceToVideo`.
   - On `MiniMax_H3_guide`, only image 1 enters `ref_images` (`<Picture 1>`); images 2..N are `AddGuide` timeline anchors only — **never reference unattached `<Picture 2>`** in the prompt unless additional `ref_images` slots are wired.
-  - When writing MiniMax H3 video prompts (`MiniMax_H3_mr`, `MiniMax_H3_guide`, `video_minimax_h3_t2v`), consult the **`h3-prompt-writing`** skill (`/home/guang/story-canvas/skills/h3-prompt/h3-prompt-writing/SKILL.md`): use `references/ref-en.txt` (`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` / `overall_soundscape` / `non_diegetic_music`) for full-reference `MiniMax_H3_mr`, and `references/base-en.txt` (`integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`) for `video_minimax_h3_t2v` / `MiniMax_H3_guide` (respecting the `MiniMax_H3_guide` single-`<Picture 1>` tag guardrail above). For genre-specific video projects (3D shorts, brand promos, product ads, MV subtitles, co-op game intros, hand-drawn live action, paper collage, papercraft stop-motion), consult the corresponding style skill under `/home/guang/story-canvas/skills/h3-prompt/`.
+  - When writing MiniMax H3 video prompts (`MiniMax_H3_mr`, `MiniMax_H3_guide`, `video_minimax_h3_t2v`), consult the **`h3-prompt-writing`** skill (`/home/guang/smart-alliance/skills/h3-prompt/h3-prompt-writing/SKILL.md`): use `references/ref-en.txt` (`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` / `overall_soundscape` / `non_diegetic_music`) for full-reference `MiniMax_H3_mr`, and `references/base-en.txt` (`integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`) for `video_minimax_h3_t2v` / `MiniMax_H3_guide` (respecting the `MiniMax_H3_guide` single-`<Picture 1>` tag guardrail above). For genre-specific video projects (3D shorts, brand promos, product ads, MV subtitles, co-op game intros, hand-drawn live action, paper collage, papercraft stop-motion), consult the corresponding style skill under `/home/guang/smart-alliance/skills/h3-prompt/`.
 - **Visual QA & Pilot Shot First (Never Bloating Context with Heavy Media)**:
   - **Images (Anti-Latency Rule)**: **NEVER call `view_file` on raw `.exr` `asset_path` or multi-MB `*_preview.png` / original `.png` files** — accumulating multi-MB PNGs in context inflates every subsequent LLM call to 60–110+ seconds. `sc-agent.mjs` automatically returns a cached **≤960px JPEG** (~30–250 KB) in **`view_path`**. Always call `view_file` directly on `view_path` for visual QA.
   - **Videos (Anti-Latency Rule)**: **NEVER call `view_file` directly on `.mp4` / `.webm` / `.mov` video files** — each 10s video adds 3–6 MB of multimodal video tokens that must be re-uploaded and re-encoded on every subsequent turn, causing 2–3+ minute delays per tool call. Instead, inspect videos by extracting a single lightweight 4-frame or 6-frame JPEG contact sheet via `ffmpeg` (`-vf "fps=1,scale=360:-1,tile=3x2" -frames:v 1 -q:v 4 /tmp/qa_grid.jpg`, ~100 KB) and calling `view_file` directly on that `.jpg`.
@@ -52,7 +52,7 @@ Always build reusable character/scene/prop reference assets first, then generate
     1. **Lock Layout, Scale & Lighting First**: Generate a storyboard frame containing a **roughly matching placeholder character** (via `t2i` for standalone shots, or via `image_edit` over a locked empty scene) to nail camera framing, character-to-building proportions, pose, shadows, and art style.
     2. **In-Place Character Swap**: Run `image_qwen_image_2_1_image_edit` with `<image1>` = the approved placeholder layout frame (anchoring scale, pose, and lighting) and `<image2>` = the character 3-view sheet (supplying identity, hair/accessories, and outfit), explicitly instructing the model to preserve `<image1>`'s proportions, lighting, and 2D/3D rendering style.
   - **Multi-Shot Scene Consistency**: When multiple shots share the **same environment/architecture**, first generate and lock a canonical **empty scene image** (`场景-*`), then paint the placeholder character onto that anchored scene in step 1 before running the step 2 character swap.
-  - **Mandatory Consistency Gate (`story-canvas-consistency-prep`)**: Whenever a project involves **multiple characters, 3-view character sheet swaps, or multi-angle scene derivation**, read and follow **`story-canvas-consistency-prep`** (`/home/guang/story-canvas/skills/story-canvas-consistency-prep/SKILL.md`) first and run `scripts/asset_prep.py` (`inspect-sheets`, `calibrate-height`, `match-lighting`, `crop-views`) before step-2 character swaps or multi-character `gen-video` calls.
+  - **Mandatory Consistency Gate (`story-canvas-consistency-prep`)**: Whenever a project involves **multiple characters, 3-view character sheet swaps, or multi-angle scene derivation**, read and follow **`story-canvas-consistency-prep`** (`/home/guang/smart-alliance/skills/story-canvas-consistency-prep/SKILL.md`) first and run `scripts/asset_prep.py` (`inspect-sheets`, `calibrate-height`, `match-lighting`, `crop-views`) before step-2 character swaps or multi-character `gen-video` calls.
 - **In-Place Retry by Default**: When refining an unsatisfactory image/video, regenerate in place via `--node <nodeId>` rather than spawning duplicate clutter nodes, unless the user requests side-by-side comparisons.
 - **Global Style Card & Canvas Grouping**: For new projects, maintain a `全局视觉规范` document node (aspect ratio `16:9`/`9:16`, art style, default video duration, acceleration setting), group nodes cleanly (`角色资产`, `场景与道具`, `剧本分镜`, `视频成片`), and use clear title prefixes (e.g. `角色-林默-定妆`, `场景-雨夜巷口`, `S01-推镜对话`).
 
@@ -74,7 +74,7 @@ When asked to turn a story/idea into storyboards, keyframe art, or AI videos on 
    - **Visual QA Loop**: Inspect generated images directly using the returned **`view_path`** (which `sc-agent.mjs` automatically converts to a cached **≤960px JPEG** under `/tmp/sc-qa/`, ~30–250 KB — **never `view_file` raw `.exr` `asset_path` or multi-MB `*_preview.png` / `.png` files**). For generated videos, **never `view_file` the `.mp4` directly** — extract a lightweight `ffmpeg` tile contact-sheet `.jpg` and call `view_file` on that `.jpg`. If an asset needs refinement, re-run `gen-image` / `gen-video --node <nodeId>` in place with an improved prompt, locked `--seed`, or `--overrides` until satisfied.
 4. **Chain into Multimodal or Multi-Frame AI Videos (`gen-video`)**
    - **Before overriding workflow node params** (e.g. video duration, Lightning LoRA toggle, steps, resolution), run `comfy-preview <workflow> --images N --videos ...` to see the exact live node IDs and valid options.
-   - **H3 Structured Video Prompts**: Format video prompts following **`h3-prompt-writing`** (`/home/guang/story-canvas/skills/h3-prompt/h3-prompt-writing/SKILL.md`), specifying shot cuts (`[Shot 1]`, `[Shot 2] At 00:03.500...`), camera motion (`Push In / Pull Out / Pan / Tracking...` + amplitude + speed), dialogue (`<d>...</d>`), `overall_soundscape`, and `non_diegetic_music`.
+   - **H3 Structured Video Prompts**: Format video prompts following **`h3-prompt-writing`** (`/home/guang/smart-alliance/skills/h3-prompt/h3-prompt-writing/SKILL.md`), specifying shot cuts (`[Shot 1]`, `[Shot 2] At 00:03.500...`), camera motion (`Push In / Pull Out / Pan / Tracking...` + amplitude + speed), dialogue (`<d>...</d>`), `overall_soundscape`, and `non_diegetic_music`.
    - **Default Multimodal Reference Video** (`MiniMax_H3_mr`): pass `--workflow "MiniMax_H3_mr"`, `--ref-images`, optional `--ref-videos "vid1:both,vid2:video"` (to keep video 1's picture+sound while using only video 2's motion/color with its audio disconnected), and `--ref-audio`.
    - **Multi-Frame Keyframe Video** (`MiniMax_H3_guide`, only when precision keyframes/start-end/continuation are needed): pass 2–9 ordered `--ref-images` and `--guide-seconds "1.5,3.0,4.5"`. Smart Alliance automatically clones `LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide` modules and wires them cleanly into `BasicGuider`.
    - **Zero-Token Async Waiting**: `gen-image` and `gen-video` submit `async: true` with `node_id` to Smart Alliance's Go backend, which detaches ComfyUI execution from HTTP request cancellation, streams live step progress via SSE to the desktop card, automatically saves assets and updates `canvas_nodes` on completion even if clients disconnect, and lets `sc-agent.mjs` poll `/api/comfy/progress/:taskId` locally at zero LLM token cost (printing `[comfy]` lines to `stderr`). Let slow `gen-video` runs finish in the background instead of manually polling in agent turns; optionally pass `--no-wait` for fire-and-forget batch queuing.
@@ -91,51 +91,51 @@ Note: `--project` accepts **either the project name (e.g. `--project "AI生图�
 ### 1. Projects, Canvas & Search
 ```bash
 # List all projects
-node /home/guang/story-canvas/scripts/sc-agent.mjs projects
+node /home/guang/smart-alliance/scripts/sc-agent.mjs projects
 
 # Create a new project
-node /home/guang/story-canvas/scripts/sc-agent.mjs create-project "赛博短片项目"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs create-project "赛博短片项目"
 
 # Compact canvas summary (recommended before editing/linking)
-node /home/guang/story-canvas/scripts/sc-agent.mjs canvas --project "<projectNameOrId>" --summary
+node /home/guang/smart-alliance/scripts/sc-agent.mjs canvas --project "<projectNameOrId>" --summary
 
 # Full-text search across titles, docs, and AI chats
-node /home/guang/story-canvas/scripts/sc-agent.mjs search "关键词" --project "<projectNameOrId>"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs search "关键词" --project "<projectNameOrId>"
 
 # Read a document's markdown text
-node /home/guang/story-canvas/scripts/sc-agent.mjs get-doc <nodeId> --project "<projectNameOrId>"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs get-doc <nodeId> --project "<projectNameOrId>"
 
 # Preview assembled 4-tier upstream context XML
-node /home/guang/story-canvas/scripts/sc-agent.mjs context <nodeId> --mode static --project "<projectNameOrId>"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs context <nodeId> --mode static --project "<projectNameOrId>"
 ```
 
 ### 2. ComfyUI Status, Active Tasks, Workflows & Dynamic Node Preview
 ```bash
 # Check ComfyUI health, GPU, VRAM, and workflow count
-node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-status
+node /home/guang/smart-alliance/scripts/sc-agent.mjs comfy-status
 
 # Check active background ComfyUI tasks or a specific task's progress/result
-node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-tasks [--project "<projectNameOrId>"]
-node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-progress <taskId>
+node /home/guang/smart-alliance/scripts/sc-agent.mjs comfy-tasks [--project "<projectNameOrId>"]
+node /home/guang/smart-alliance/scripts/sc-agent.mjs comfy-progress <taskId>
 
 # List installed workflows (sorted: t2i -> edit -> multi -> universal -> video)
-node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-workflows [--category video|t2i|edit|multi]
+node /home/guang/smart-alliance/scripts/sc-agent.mjs comfy-workflows [--category video|t2i|edit|multi]
 
 # Import a ComfyUI Export (API) JSON directly into Smart Alliance (auto-maps & classifies)
-node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-import \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs comfy-import \
   --file /path/to/workflow_api.json \
   --name "MiniMax_H3_guide" \
   --category auto
 
 # Inspect static workflow nodes + live /object_info options
-node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-inspect "MiniMax_H3_mr"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs comfy-inspect "MiniMax_H3_mr"
 
 # Preview the exact dynamically expanded/pruned ComfyUI graph before generation
-node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-preview "MiniMax_H3_guide" \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs comfy-preview "MiniMax_H3_guide" \
   --images 4 \
   --guide-seconds "1.5,3.0,4.5"
 
-node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-preview "MiniMax_H3_mr" \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs comfy-preview "MiniMax_H3_mr" \
   --images 2 \
   --videos "both,video" \
   --audios 1
@@ -144,7 +144,7 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-preview "MiniMax_H3_mr"
 ### 3. End-to-End AI Image Generation (`gen-image`)
 ```bash
 # Text-to-image (primary default: image_qwen_image_2_1_t2i-cc; fallback: minimax_h3_image_t2i)
-node /home/guang/story-canvas/scripts/sc-agent.mjs gen-image \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs gen-image \
   --project "<projectNameOrId>" \
   --workflow "image_qwen_image_2_1_t2i-cc" \
   --title "场景-雨夜天台" \
@@ -153,7 +153,7 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs gen-image \
   --ratio 16:9
 
 # Reference / multi-image edit (specify --ref-images with canvas node IDs, asset URLs, or local files)
-node /home/guang/story-canvas/scripts/sc-agent.mjs gen-image \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs gen-image \
   --project "<projectNameOrId>" \
   --workflow "image_qwen_image_2_1_image_edit" \
   --title "角色换装定妆照" \
@@ -162,7 +162,7 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs gen-image \
   --overrides '{"13":{"aspect_ratio":"9:16 (Portrait Widescreen)"}}'
 
 # Re-generate in place on an existing ai_image node (e.g. after visual QA)
-node /home/guang/story-canvas/scripts/sc-agent.mjs gen-image \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs gen-image \
   --project "<projectNameOrId>" \
   --node <existingAiImageNodeId> \
   --prompt "Refined prompt..." \
@@ -173,7 +173,7 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs gen-image \
 ```bash
 # A. Multimodal Reference Video (e.g. MiniMax_H3_mr: image + 2 videos with track control + audio)
 #    --ref-videos supports per-clip track suffixes: :both (default), :video (mute audio), :audio (audio only)
-node /home/guang/story-canvas/scripts/sc-agent.mjs gen-video \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs gen-video \
   --project "<projectNameOrId>" \
   --workflow "MiniMax_H3_mr" \
   --title "多参融合视频：色彩+运镜" \
@@ -184,7 +184,7 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs gen-video \
   --overrides '{"132":{"value":5},"146":{"value":true}}'
 
 # B. Multi-Frame Keyframe Video (e.g. MiniMax_H3_guide: 2~9 ordered images + timestamps in seconds)
-node /home/guang/story-canvas/scripts/sc-agent.mjs gen-video \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs gen-video \
   --project "<projectNameOrId>" \
   --workflow "MiniMax_H3_guide" \
   --title "四关键帧连贯长镜头" \
@@ -194,7 +194,7 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs gen-video \
   --overrides '{"132":{"value":5}}'
 
 # C. Re-generate an existing ai_video node (reuses its connected upstream refs unless overridden)
-node /home/guang/story-canvas/scripts/sc-agent.mjs gen-video \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs gen-video \
   --project "<projectNameOrId>" \
   --node <existingAiVideoNodeId> \
   --prompt "Updated camera motion and pacing..."
@@ -203,7 +203,7 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs gen-video \
 ### 5. Documents, Media Uploads & Canvas Organization
 ```bash
 # Create single or batch document nodes
-node /home/guang/story-canvas/scripts/sc-agent.mjs add-doc \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs add-doc \
   --project "<projectNameOrId>" \
   --title "第一场：雨夜审讯" \
   --summary "林默在旧警署审讯室发现怀表线索。" \
@@ -212,26 +212,26 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs add-doc \
   --edge-type inherit \
   --content "# 第一场：雨夜审讯\n\n窗外暴雨如注..."
 
-node /home/guang/story-canvas/scripts/sc-agent.mjs batch-add-doc \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs batch-add-doc \
   --project "<projectNameOrId>" \
   --json '[{"title":"分镜01","summary":"建立镜头","content":"..."},{"title":"分镜02","summary":"特写动作","content":"..."}]'
 
-node /home/guang/story-canvas/scripts/sc-agent.mjs update-doc <nodeId> \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs update-doc <nodeId> \
   --project "<projectNameOrId>" --title "..." --summary "..." --content "..."
 
 # Upload local image / video / audio / text (auto-detects node type; aliases: add-image, add-video, add-audio)
-node /home/guang/story-canvas/scripts/sc-agent.mjs add-media \
+node /home/guang/smart-alliance/scripts/sc-agent.mjs add-media \
   --project "<projectNameOrId>" \
   --file /absolute/path/to/clip.mp4 \
   --title "运镜参考片段" \
   --from "<sceneDocNodeId>"
 
 # Connect edges (types: inherit | reference | conflict | weak), group nodes, focus viewport, delete/update node
-node /home/guang/story-canvas/scripts/sc-agent.mjs link <sourceId> <targetId> --project "<projectNameOrId>" --type reference --note "角色定妆"
-node /home/guang/story-canvas/scripts/sc-agent.mjs group --project "<projectNameOrId>" --title "第一幕分镜" --nodes "id1,id2,id3"
-node /home/guang/story-canvas/scripts/sc-agent.mjs focus <nodeId> --project "<projectNameOrId>"
-node /home/guang/story-canvas/scripts/sc-agent.mjs delete-node <nodeId> --project "<projectNameOrId>"
-node /home/guang/story-canvas/scripts/sc-agent.mjs assets-gc --project "<projectNameOrId>"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs link <sourceId> <targetId> --project "<projectNameOrId>" --type reference --note "角色定妆"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs group --project "<projectNameOrId>" --title "第一幕分镜" --nodes "id1,id2,id3"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs focus <nodeId> --project "<projectNameOrId>"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs delete-node <nodeId> --project "<projectNameOrId>"
+node /home/guang/smart-alliance/scripts/sc-agent.mjs assets-gc --project "<projectNameOrId>"
 ```
 
 ## Direct HTTP API Reference (`http://127.0.0.1:8088/api`)
