@@ -17,3 +17,5 @@ dist/
 *.log
 /build/
 /DEPLOY.md
+/story-canvas
+/smart-alliance
