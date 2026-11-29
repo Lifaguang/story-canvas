@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"story-canvas/internal/comfy"
-	"story-canvas/internal/database"
-	"story-canvas/internal/storage"
+	"smart-alliance/internal/comfy"
+	"smart-alliance/internal/database"
+	"smart-alliance/internal/storage"
 )
 
 var canvasEventClients sync.Map

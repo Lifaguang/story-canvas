@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"story-canvas/internal/database"
-	"story-canvas/internal/storage"
+	"smart-alliance/internal/database"
+	"smart-alliance/internal/storage"
 )
 
 func setupTestEnv(t *testing.T) (*RouterHandler, string) {

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"story-canvas/internal/database"
-	"story-canvas/internal/models"
+	"smart-alliance/internal/database"
+	"smart-alliance/internal/models"
 
 	"github.com/google/uuid"
 )

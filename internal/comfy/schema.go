@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"story-canvas/internal/models"
+	"smart-alliance/internal/models"
 )
 
 type objectInfoFieldSchema struct {

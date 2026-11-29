@@ -7,10 +7,10 @@
 # ]
 # ///
 """
-Story Canvas Consistency Prep CLI (`asset_prep.py`)
+Smart Alliance Consistency Prep CLI (`asset_prep.py`)
 
 Deterministic local image-prep utilities for multi-character and multi-shot
-Story Canvas / ComfyUI pipelines:
+Smart Alliance / ComfyUI pipelines:
   - inspect-sheets   : Measure blank-ground pixel heights, feet baselines, and RGB exposure gaps vs. target scene.
   - calibrate-height : Scale a character turnaround sheet proportionally (e.g. 1.58m vs 1.65m) with aligned feet baseline.
   - match-lighting   : Match reference sheet RGB luminance & warmth to a target courtyard/scene image.
@@ -330,7 +330,7 @@ def cmd_crop_views(args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Story Canvas visual consistency preprocessing CLI (height calibration, lighting match, view cropping)."
+        description="Smart Alliance visual consistency preprocessing CLI (height calibration, lighting match, view cropping)."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "正在启动 Story Canvas 开发环境..."
+echo "正在启动 Smart Alliance 开发环境..."
 
 # 仅有 WebKitGTK 4.1（如 Ubuntu 24.04+）时自动启用对应构建标签
 WAILS_TAGS=""

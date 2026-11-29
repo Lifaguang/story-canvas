@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"story-canvas/internal/database"
+	"smart-alliance/internal/database"
 )
 
 func setupTestProjectDB(t *testing.T) *sql.DB {

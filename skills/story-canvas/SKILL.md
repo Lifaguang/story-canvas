@@ -1,13 +1,13 @@
 ---
-name: story-canvas
-description: Deep integration with the user's local Story Canvas 2.0 whiteboard and ComfyUI image/video rendering engine (/home/guang/story-canvas on http://127.0.0.1:8088). Use when the user asks to read, create, edit, organize, or connect story documents, character sheets, storyboards, images, videos, or audio on Story Canvas; import/inspect/preview ComfyUI API workflows; or run end-to-end AI image and AI video generation (including multi-reference video/audio track control and multi-frame AddGuide keyframe videos) directly onto the canvas.
+name: smart-alliance
+description: Deep integration with the user's local Smart Alliance 2.0 whiteboard and ComfyUI image/video rendering engine (/home/guang/story-canvas on http://127.0.0.1:8088). Use when the user asks to read, create, edit, organize, or connect story documents, character sheets, storyboards, images, videos, or audio on Smart Alliance; import/inspect/preview ComfyUI API workflows; or run end-to-end AI image and AI video generation (including multi-reference video/audio track control and multi-frame AddGuide keyframe videos) directly onto the canvas.
 ---
 
-# Story Canvas 2.0 × ComfyUI Integration Skill
+# Smart Alliance 2.0 × ComfyUI Integration Skill
 
-Story Canvas (`/home/guang/story-canvas`) is a local-first infinite canvas desktop app (Go + Wails + ReactFlow + SQLite) listening on `http://127.0.0.1:8088` and tightly integrated with the user's local ComfyUI server (`http://127.0.0.1:8188`).
+Smart Alliance (`/home/guang/story-canvas`) is a local-first infinite canvas desktop app (Go + Wails + ReactFlow + SQLite) listening on `http://127.0.0.1:8088` and tightly integrated with the user's local ComfyUI server (`http://127.0.0.1:8188`).
 
-It provides a local loopback agent channel (`X-Local-Agent: antigravity`) with **instant SSE live sync** (`/api/canvas/events`): every document, image, video, audio file, edge, group, or ComfyUI generation result pushed via `scripts/sc-agent.mjs` renders immediately on the user's open Story Canvas desktop app.
+It provides a local loopback agent channel (`X-Local-Agent: antigravity`) with **instant SSE live sync** (`/api/canvas/events`): every document, image, video, audio file, edge, group, or ComfyUI generation result pushed via `scripts/sc-agent.mjs` renders immediately on the user's open Smart Alliance desktop app.
 
 Always use the zero-dependency CLI bridge:
 `node /home/guang/story-canvas/scripts/sc-agent.mjs <command> [options]`
@@ -58,9 +58,9 @@ Always build reusable character/scene/prop reference assets first, then generate
 
 ---
 
-## Core Orchestration Playbook (Antigravity × Story Canvas × ComfyUI)
+## Core Orchestration Playbook (Antigravity × Smart Alliance × ComfyUI)
 
-When asked to turn a story/idea into storyboards, keyframe art, or AI videos on Story Canvas, follow this closed-loop workflow:
+When asked to turn a story/idea into storyboards, keyframe art, or AI videos on Smart Alliance, follow this closed-loop workflow:
 
 1. **Discover ComfyUI Capabilities First**
    - Run `comfy-status` to verify ComfyUI is online and check available GPU/VRAM.
@@ -76,8 +76,8 @@ When asked to turn a story/idea into storyboards, keyframe art, or AI videos on 
    - **Before overriding workflow node params** (e.g. video duration, Lightning LoRA toggle, steps, resolution), run `comfy-preview <workflow> --images N --videos ...` to see the exact live node IDs and valid options.
    - **H3 Structured Video Prompts**: Format video prompts following **`h3-prompt-writing`** (`/home/guang/story-canvas/skills/h3-prompt/h3-prompt-writing/SKILL.md`), specifying shot cuts (`[Shot 1]`, `[Shot 2] At 00:03.500...`), camera motion (`Push In / Pull Out / Pan / Tracking...` + amplitude + speed), dialogue (`<d>...</d>`), `overall_soundscape`, and `non_diegetic_music`.
    - **Default Multimodal Reference Video** (`MiniMax_H3_mr`): pass `--workflow "MiniMax_H3_mr"`, `--ref-images`, optional `--ref-videos "vid1:both,vid2:video"` (to keep video 1's picture+sound while using only video 2's motion/color with its audio disconnected), and `--ref-audio`.
-   - **Multi-Frame Keyframe Video** (`MiniMax_H3_guide`, only when precision keyframes/start-end/continuation are needed): pass 2–9 ordered `--ref-images` and `--guide-seconds "1.5,3.0,4.5"`. Story Canvas automatically clones `LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide` modules and wires them cleanly into `BasicGuider`.
-   - **Zero-Token Async Waiting**: `gen-image` and `gen-video` submit `async: true` with `node_id` to Story Canvas's Go backend, which detaches ComfyUI execution from HTTP request cancellation, streams live step progress via SSE to the desktop card, automatically saves assets and updates `canvas_nodes` on completion even if clients disconnect, and lets `sc-agent.mjs` poll `/api/comfy/progress/:taskId` locally at zero LLM token cost (printing `[comfy]` lines to `stderr`). Let slow `gen-video` runs finish in the background instead of manually polling in agent turns; optionally pass `--no-wait` for fire-and-forget batch queuing.
+   - **Multi-Frame Keyframe Video** (`MiniMax_H3_guide`, only when precision keyframes/start-end/continuation are needed): pass 2–9 ordered `--ref-images` and `--guide-seconds "1.5,3.0,4.5"`. Smart Alliance automatically clones `LoadImage + Frame Index (Second) + Math Expression + MiniMaxH3AddGuide` modules and wires them cleanly into `BasicGuider`.
+   - **Zero-Token Async Waiting**: `gen-image` and `gen-video` submit `async: true` with `node_id` to Smart Alliance's Go backend, which detaches ComfyUI execution from HTTP request cancellation, streams live step progress via SSE to the desktop card, automatically saves assets and updates `canvas_nodes` on completion even if clients disconnect, and lets `sc-agent.mjs` poll `/api/comfy/progress/:taskId` locally at zero LLM token cost (printing `[comfy]` lines to `stderr`). Let slow `gen-video` runs finish in the background instead of manually polling in agent turns; optionally pass `--no-wait` for fire-and-forget batch queuing.
 5. **Keep the Canvas Clean & Navigable**
    - Use `group --title "<scene>" --nodes "id1,id2,..."` to frame asset and shot sequences neatly.
    - Use `focus <nodeId>` when you want the user's open desktop window to pan directly to the final output.
@@ -121,7 +121,7 @@ node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-progress <taskId>
 # List installed workflows (sorted: t2i -> edit -> multi -> universal -> video)
 node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-workflows [--category video|t2i|edit|multi]
 
-# Import a ComfyUI Export (API) JSON directly into Story Canvas (auto-maps & classifies)
+# Import a ComfyUI Export (API) JSON directly into Smart Alliance (auto-maps & classifies)
 node /home/guang/story-canvas/scripts/sc-agent.mjs comfy-import \
   --file /path/to/workflow_api.json \
   --name "MiniMax_H3_guide" \

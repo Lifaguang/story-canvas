@@ -94,7 +94,7 @@ func (a *App) SaveImageToFile(assetURL string, base64Data string, suggestedTitle
 
 	safeTitle := sanitizeFilename(suggestedTitle)
 	if safeTitle == "" {
-		safeTitle = "story-canvas-image"
+		safeTitle = "smart-alliance-image"
 	}
 	if !strings.HasSuffix(strings.ToLower(safeTitle), strings.ToLower(ext)) {
 		safeTitle += ext

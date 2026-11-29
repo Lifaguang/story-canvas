@@ -1,6 +1,6 @@
 # Go
 bin/
-/story-canvas
+/smart-alliance
 *.exe
 *.exe~
 *.dll

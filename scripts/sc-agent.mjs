@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Story Canvas 2.0 — Antigravity × ComfyUI Local Agent Bridge CLI
+ * Smart Alliance 2.0 — Antigravity × ComfyUI Local Agent Bridge CLI
  *
- * Communicates directly with Story Canvas (http://127.0.0.1:8088/api) via the
+ * Communicates directly with Smart Alliance (http://127.0.0.1:8088/api) via the
  * loopback channel `X-Local-Agent: antigravity`, triggering instant SSE canvas
  * synchronization on every mutation.
  *
@@ -107,7 +107,7 @@ async function resolveProjectId(explicitId) {
   }
   const projects = await req('GET', '/projects')
   if (!Array.isArray(projects) || projects.length === 0) {
-    throw new Error('No projects found in Story Canvas')
+    throw new Error('No projects found in Smart Alliance')
   }
   if (explicitId) {
     const q = String(explicitId).trim().toLowerCase()
@@ -1200,7 +1200,7 @@ async function handleGenerateMedia(projectId, mediaMode, flags) {
 }
 
 function printUsage() {
-  console.log(`Story Canvas 2.0 — Antigravity × ComfyUI CLI Bridge
+  console.log(`Smart Alliance 2.0 — Antigravity × ComfyUI CLI Bridge
 
 Projects & Canvas:
   projects
@@ -1233,7 +1233,7 @@ ComfyUI Engine & Workflows:
   comfy-preview <workflowNameOrId> [--images <n>] [--videos "both,video"] [--audios <n>] [--guide-seconds "1.5,3.0"]
   rewrite-prompt --text "<scene>" [--ref-count <n>] [--project <p>]
 
-AI Image & AI Video Generation (Async ComfyUI → Story Canvas):
+AI Image & AI Video Generation (Async ComfyUI → Smart Alliance):
   gen-image --prompt "<prompt>" [--project <p>] [--node <existingId>] [--workflow <nameOrId|auto>]
             [--from "id1,id2"] [--ref-images "idOrPath1,idOrPath2"]
             [--ratio 16:9|9:16|1:1|4:3|3:4|workflow] [--size 1k|2k] [--seed <n>] [--steps <n>] [--cfg <n>]

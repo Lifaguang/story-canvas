@@ -2,7 +2,7 @@
 set -e
 
 echo "========================================"
-echo "  Story Canvas 2.0 — 一键构建脚本"
+echo "  Smart Alliance 2.0 — 一键构建脚本"
 echo "========================================"
 
 # 仅有 WebKitGTK 4.1（如 Ubuntu 24.04+）时自动启用对应构建标签
@@ -22,8 +22,8 @@ cd ..
 
 echo "[2/2] 编译桌面可执行文件..."
 mkdir -p bin
-go build $GO_TAGS -ldflags="-s -w" -o "bin/story-canvas" .
+go build $GO_TAGS -ldflags="-s -w" -o "bin/smart-alliance" .
 
 echo "========================================"
-echo "  构建成功: bin/story-canvas"
+echo "  构建成功: bin/smart-alliance"
 echo "========================================"

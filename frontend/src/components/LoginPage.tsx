@@ -88,7 +88,7 @@ export default function LoginPage() {
         <div style={{ textAlign: 'center', marginBottom: '28px' }}>
           <BookOpen size={40} color="var(--accent)" style={{ marginBottom: '12px' }} />
           <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 700, color: 'var(--text)' }}>
-            Story Canvas
+            Smart Alliance
           </h1>
         </div>
 

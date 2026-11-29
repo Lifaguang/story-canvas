@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"story-canvas/internal/models"
+	"smart-alliance/internal/models"
 )
 
 // ParsedWorkflowSummary 导入或解析 ComfyUI API JSON 后的结构化摘要与自动映射建议

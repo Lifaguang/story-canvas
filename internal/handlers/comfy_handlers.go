@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"story-canvas/internal/comfy"
-	"story-canvas/internal/database"
-	"story-canvas/internal/models"
-	"story-canvas/internal/storage"
+	"smart-alliance/internal/comfy"
+	"smart-alliance/internal/database"
+	"smart-alliance/internal/models"
+	"smart-alliance/internal/storage"
 
 	"github.com/google/uuid"
 )

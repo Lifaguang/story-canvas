@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	"story-canvas/internal/auth"
-	"story-canvas/internal/database"
-	"story-canvas/internal/models"
+	"smart-alliance/internal/auth"
+	"smart-alliance/internal/database"
+	"smart-alliance/internal/models"
 
 	"github.com/google/uuid"
 )

@@ -829,7 +829,7 @@ export default function ProjectList() {
             <BookOpen size={18} />
           </div>
           <div className="brand-title-area">
-            <span className="brand-text">Story Canvas</span>
+            <span className="brand-text">Smart Alliance</span>
             <span className="brand-subtext">故事与文字创作空间</span>
           </div>
         </div>

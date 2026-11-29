@@ -4,15 +4,15 @@ description: >-
   Enforce multi-character height calibration, ambient scene lighting/RGB matching,
   single-view/framing-matched turnaround cropping, and canonical scene anchoring
   before two-step keyframe compositing and multi-shot video generation on Story
-  Canvas. Use whenever a Story Canvas project involves multiple characters,
+  Canvas. Use whenever a Smart Alliance project involves multiple characters,
   3-view character sheet swaps, or multi-angle scene derivation.
 ---
 
-# Story Canvas Visual Consistency Prep
+# Smart Alliance Visual Consistency Prep
 
 ## Overview
 
-Prevents the four most common multi-shot visual consistency failures in Story Canvas + ComfyUI (`image_qwen_image_2_1_image_edit` / `MiniMax_H3_mr`) pipelines:
+Prevents the four most common multi-shot visual consistency failures in Smart Alliance + ComfyUI (`image_qwen_image_2_1_image_edit` / `MiniMax_H3_mr`) pipelines:
 
 1. **Blank-canvas character height distortion** (e.g., shorter characters accidentally occupying more vertical pixels than taller characters in turnaround sheets).
 2. **Studio-bright character sticker glare** (bright studio turnaround sheets pasted into darker, warm-toned scenes or overly bright upward sky shots).
@@ -21,7 +21,7 @@ Prevents the four most common multi-shot visual consistency failures in Story Ca
 
 ## Dependencies
 
-- **`story-canvas`** (`/home/guang/story-canvas/skills/story-canvas/SKILL.md`): Provides `sc-agent.mjs` canvas operations, two-step keyframe compositing, and ComfyUI `gen-image` / `gen-video`.
+- **`smart-alliance`** (`/home/guang/story-canvas/skills/story-canvas/SKILL.md`): Provides `sc-agent.mjs` canvas operations, two-step keyframe compositing, and ComfyUI `gen-image` / `gen-video`.
 - **`h3-prompt-writing`** (`/home/guang/story-canvas/skills/h3-prompt/h3-prompt-writing/SKILL.md`): Provides 6-section `Ref2VA` prompt formatting for `MiniMax_H3_mr`.
 - **`uv`**: Required to run `scripts/asset_prep.py` via `uv run`.
 
@@ -93,7 +93,7 @@ uv run /home/guang/story-canvas/skills/story-canvas-consistency-prep/scripts/ass
 ## Mandatory Workflow Gate
 
 1. **Canonical Scene & Botanical Lock**: Generate and QA one canonical empty master scene (`场景00`) first. Derive all other angles (`S01` upward, `S02` downward, `S05` low-angle sky) from `场景00` via `image_qwen_image_2_1_image_edit`, locking a single plant species and negative-prompting competing species.
-2. **Height Calibration on Blank Sheets**: Run `inspect-sheets` on all character 3-view sheets. If height ratios on the blank canvas disagree with character specs, run `calibrate-height` and upload the calibrated sheet back to Story Canvas (`add-image` / replace) **before** keyframe swaps or `MiniMax_H3_mr` video calls.
+2. **Height Calibration on Blank Sheets**: Run `inspect-sheets` on all character 3-view sheets. If height ratios on the blank canvas disagree with character specs, run `calibrate-height` and upload the calibrated sheet back to Smart Alliance (`add-image` / replace) **before** keyframe swaps or `MiniMax_H3_mr` video calls.
 3. **Two-Step Keyframe Compositing with Lighting & View Matching**:
    - **Step 1**: Generate placeholder layout frames on the locked empty scene to nail architectural scale, relative height, and pose.
    - **Step 2**: Before swapping character identities onto Step 1 frames, run `match-lighting` against the target scene (whenever `needs_lighting_match: true`) and `crop-views` matching the exact shot framing (`thirds` for profile/back, `upper` for waist-up, `distant` for wide landscape). Never feed an untoned full 3-view sheet into a shaded or tight/distant edit.

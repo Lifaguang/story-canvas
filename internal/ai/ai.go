@@ -26,9 +26,9 @@ import (
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
 
-	"story-canvas/internal/database"
-	"story-canvas/internal/models"
-	"story-canvas/internal/paths"
+	"smart-alliance/internal/database"
+	"smart-alliance/internal/models"
+	"smart-alliance/internal/paths"
 )
 
 var MaxUpstreamNodes = 30

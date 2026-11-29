@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"os"
 
-	"story-canvas/internal/ai"
-	"story-canvas/internal/auth"
-	"story-canvas/internal/database"
-	"story-canvas/internal/handlers"
-	"story-canvas/internal/paths"
-	"story-canvas/internal/storage"
+	"smart-alliance/internal/ai"
+	"smart-alliance/internal/auth"
+	"smart-alliance/internal/database"
+	"smart-alliance/internal/handlers"
+	"smart-alliance/internal/paths"
+	"smart-alliance/internal/storage"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -60,7 +60,7 @@ func main() {
 
 	// 5. 启动 Wails 桌面窗口
 	err = wails.Run(&options.App{
-		Title:            "Story Canvas — 故事创作白板",
+		Title:            "Smart Alliance — 故事创作白板",
 		Width:            1600,
 		Height:           960,
 		MinWidth:         680,

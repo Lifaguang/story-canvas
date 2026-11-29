@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"story-canvas/internal/models"
+	"smart-alliance/internal/models"
 )
 
 // StorageManager 管理项目本地资产文件的读写与流式分发

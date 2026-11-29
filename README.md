@@ -1,4 +1,4 @@
-# Story Canvas — 故事与文字创作白板
+# Smart Alliance — 故事与文字创作白板
 
 > **Local-First · High Performance · AI Native**  
 > 面向小说家、故事架构师、散文与长文作者、以及创意写作者的本地优先、图谱驱动 AI 辅助创作桌面工作台。
@@ -30,7 +30,7 @@
 ## 二、 目录结构一览
 
 ```
-story-canvas/
+smart-alliance/
 ├── main.go                           # Wails 桌面入口 + 禁用 GStreamer CUDA 硬解 + 127.0.0.1:8088 HTTP 服务
 ├── app.go                            # Wails App 跨语言生命周期外壳
 ├── embed.go                          # Go embed 前端静态资源分发
@@ -68,7 +68,7 @@ story-canvas/
 │
 ├── scripts/sc-agent.mjs              # 零依赖 Node.js Agent CLI 桥接脚本 (返回 asset_path 与 view_path)
 ├── skills/
-│   ├── story-canvas/SKILL.md         # Story Canvas × ComfyUI 核心编排 Skill 定义
+│   ├── story-canvas/SKILL.md         # Smart Alliance × ComfyUI 核心编排 Skill 定义
 │   └── h3-prompt/                    # MiniMax H3 结构化提示词 (h3-prompt-writing) 与 8 个风格视频生成 Skill
 │
 └── frontend/                         # Vite + React 18 + TypeScript + ReactFlow 11 + Zustand
@@ -96,12 +96,12 @@ story-canvas/
 
 ## 三、 ComfyUI 工作流接入与多模态生图指南
 
-Story Canvas 通过 Go 后端直接驱动 **ComfyUI**（默认地址 `http://127.0.0.1:8188`），支持任意自定义工作流（Flux、Qwen-Image、SDXL、SD3.5、ControlNet、IPAdapter 等）。
+Smart Alliance 通过 Go 后端直接驱动 **ComfyUI**（默认地址 `http://127.0.0.1:8188`），支持任意自定义工作流（Flux、Qwen-Image、SDXL、SD3.5、ControlNet、IPAdapter 等）。
 
 ### 1. 如何导出 ComfyUI API 格式 JSON
 1. 在 ComfyUI 网页端点击右上角设置齿轮 ⚙️，勾选 **「Enable Dev mode Options（启用开发模式选项）」**；
 2. 点击菜单中的 **「Save (API Format)」** 或 **「Workflow -> Export (API)」** 导出 `.json` 文件；
-3. 打开 Story Canvas 右上角 **「⚙️ 设置」** → **「ComfyUI 生图与工作流引擎」** → 点击 **「导入 API JSON」**。
+3. 打开 Smart Alliance 右上角 **「⚙️ 设置」** → **「ComfyUI 生图与工作流引擎」** → 点击 **「导入 API JSON」**。
 
 > 若不慎导入了普通 UI 格式的 JSON（含 `nodes`/`links` 数组），系统会自动拦截并给出清晰的导出指引。
 
@@ -144,10 +144,10 @@ go run -tags desktop .
 
 ### 3. 一键编译与桌面端打包
 ```bash
-# 方式 A：构建前端 + Go 二进制 (输出 bin/story-canvas)
+# 方式 A：构建前端 + Go 二进制 (输出 bin/smart-alliance)
 ./build.sh
 
-# 方式 B：Wails 原生桌面打包 (输出 build/bin/Story Canvas)
+# 方式 B：Wails 原生桌面打包 (输出 build/bin/Smart Alliance)
 wails build
 ```
 
@@ -166,7 +166,7 @@ cd frontend && npm run build
 
 ## 五、 AI Agent (Antigravity) × ComfyUI 本地深度联动与部署
 
-Story Canvas 内置了面向本地 AI 助手的环回直连通道（`127.0.0.1` + `X-Local-Agent: antigravity`）与 SSE 实时画布同步机制，通过 [`scripts/sc-agent.mjs`](./scripts/sc-agent.mjs) 可直接打通 **Antigravity → Story Canvas → ComfyUI** 完整创作闭环（剧本分镜 → 资产出图 → 视觉质检迭代 → 多参/多帧 AI 生视频 → 实时落盘推送画布）。
+Smart Alliance 内置了面向本地 AI 助手的环回直连通道（`127.0.0.1` + `X-Local-Agent: antigravity`）与 SSE 实时画布同步机制，通过 [`scripts/sc-agent.mjs`](./scripts/sc-agent.mjs) 可直接打通 **Antigravity → Smart Alliance → ComfyUI** 完整创作闭环（剧本分镜 → 资产出图 → 视觉质检迭代 → 多参/多帧 AI 生视频 → 实时落盘推送画布）。
 
 ### 1. AI 协作工作流分工与防误用规范（两层约定）
 

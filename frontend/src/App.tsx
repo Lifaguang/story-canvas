@@ -26,7 +26,7 @@ class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: any) {
-    console.error('[Story Canvas ErrorBoundary]', error, info)
+    console.error('[Smart Alliance ErrorBoundary]', error, info)
   }
 
   render() {

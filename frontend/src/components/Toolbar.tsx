@@ -146,7 +146,7 @@ export default function Toolbar() {
       const a = document.createElement('a')
       a.href = url
       const dateStr = new Date().toISOString().slice(0, 10)
-      a.download = `story-canvas-${dateStr}.json`
+      a.download = `smart-alliance-${dateStr}.json`
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)

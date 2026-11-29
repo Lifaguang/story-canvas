@@ -1,13 +1,13 @@
 {
   "$schema": "https://wails.io/schemas/config.v2.json",
-  "name": "story-canvas",
-  "outputfilename": "Story Canvas",
+  "name": "smart-alliance",
+  "outputfilename": "Smart Alliance",
   "frontend:install": "bun install",
   "frontend:build": "bun run build",
   "frontend:dev:watcher": "bun run dev",
   "frontend:dev:serverUrl": "http://localhost:5173",
   "author": {
-    "name": "StoryCanvas Team",
+    "name": "Smart Alliance Team",
     "email": "dev@storycanvas.app"
   }
 }

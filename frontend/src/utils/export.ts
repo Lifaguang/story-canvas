@@ -106,7 +106,7 @@ export function downloadExportJSON(data: ExportNodeData[]) {
   const a = document.createElement('a')
   a.href = url
   const dateStr = new Date().toISOString().slice(0, 10)
-  a.download = `story-canvas-selection-${dateStr}.json`
+  a.download = `smart-alliance-selection-${dateStr}.json`
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)

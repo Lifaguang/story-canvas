@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"story-canvas/internal/models"
+	"smart-alliance/internal/models"
 )
 
 const sampleAPIT2IWorkflow = `{

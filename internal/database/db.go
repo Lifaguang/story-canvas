@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"story-canvas/internal/models"
+	"smart-alliance/internal/models"
 
 	_ "modernc.org/sqlite"
 )

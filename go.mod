@@ -1,4 +1,4 @@
-module story-canvas
+module smart-alliance
 
 go 1.26.0
 

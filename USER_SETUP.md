@@ -1,4 +1,4 @@
-# Story Canvas 2.0 — Linux 源码部署指南
+# Smart Alliance 2.0 — Linux 源码部署指南
 
 适用场景：**Linux 桌面环境，从 GitHub 拉取源码直接编译运行**。
 
@@ -26,10 +26,10 @@ sudo apt install -y git build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.
 ## 二、拉取源码并编译运行
 
 ```bash
-git clone <你的GitHub仓库地址> story-canvas
-cd story-canvas
+git clone <你的GitHub仓库地址> smart-alliance
+cd smart-alliance
 ./build.sh              # 自动安装前端依赖、识别 WebKitGTK 版本并编译
-./bin/story-canvas
+./bin/smart-alliance
 ```
 
 ---
@@ -47,7 +47,7 @@ cd story-canvas
 
 - **数据保存位置**：默认在项目目录的 `data/` 下；如需存到其他硬盘，启动时指定：
   ```bash
-  SC_DATA_DIR="/你的路径/story-canvas-data" ./bin/story-canvas
+  SC_DATA_DIR="/你的路径/smart-alliance-data" ./bin/smart-alliance
   ```
 - **端口占用报错**：程序默认使用本地端口 `127.0.0.1:8088`，同时间只能运行一个主窗口实例。
 - **更新代码**：
