@@ -36,9 +36,9 @@
 ### 安装与编译
 
 #### 1. 环境准备
-- **Go**（1.22+）、**Node.js**（18+）、**Wails CLI**（桌面端开发/打包）
+- **Go**（`1.26.0+`，见 [go.mod](./go.mod)）、**Bun**（前端依赖与构建，见 [dev.sh](./dev.sh) / [build.sh](./build.sh)）、**Wails CLI**（桌面端开发/打包）
 - **ComfyUI**（推荐运行在 `http://127.0.0.1:8188`）
-- **ffmpeg**（可选，用于视频首帧海报与预览流转封装）
+- **Node.js**（仅在启用 `scripts/sc-agent.mjs` AI 联动时需要）、**ffmpeg**（可选，用于视频首帧海报与预览流转封装）
 
 #### 2. 启动桌面端
 ```bash
