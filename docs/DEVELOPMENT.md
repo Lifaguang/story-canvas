@@ -159,7 +159,7 @@ wails build
 go test -v -count=1 ./...
 
 # 前端 TypeScript 类型检查与生产构建
-cd frontend && npm run build
+cd frontend && bun run build
 ```
 
 ---
