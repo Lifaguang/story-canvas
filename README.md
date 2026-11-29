@@ -19,12 +19,28 @@
 
 ## 快速开始
 
-### 1. 环境准备
+### 快速启动（手动创作）
+1. 导入 ComfyUI 工作流（右上角 **⚙️ 设置 → ComfyUI 生图与工作流引擎 → 导入 API JSON**）
+2. 启动你的 ComfyUI（默认 `http://127.0.0.1:8188`）
+3. enjoy!!!
+
+### AI 联动（Agent 自动编排）
+1. 导入 ComfyUI 工作流
+2. 启动你的 ComfyUI
+3. 任意启动 **Antigravity / GPT / Claude / OpenClaw** 等任意一个 AI 助手，向它询问：
+   > `怎么和 <你的本地路径>/smart-alliance 联动`
+4. enjoy!!!
+
+---
+
+### 安装与编译
+
+#### 1. 环境准备
 - **Go**（1.22+）、**Node.js**（18+）、**Wails CLI**（桌面端开发/打包）
 - **ComfyUI**（推荐运行在 `http://127.0.0.1:8188`）
 - **ffmpeg**（可选，用于视频首帧海报与预览流转封装）
 
-### 2. 启动桌面端
+#### 2. 启动桌面端
 ```bash
 git clone https://github.com/SIAlliance/smart-alliance.git
 cd smart-alliance
