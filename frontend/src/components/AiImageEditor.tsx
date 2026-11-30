@@ -715,7 +715,6 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
                   preload="metadata"
                   controls
                   muted
-                  loop
                   playsInline
                   onEnded={(e) => restartVideoFromStart(e.currentTarget)}
                   style={{ width: '100%', height: '100%', objectFit: 'contain' }}

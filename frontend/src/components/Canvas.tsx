@@ -2452,7 +2452,6 @@ export default function Canvas() {
               height={1344}
               preload="metadata"
               controls
-              loop
               autoPlay
               playsInline
               onMouseDown={(e) => e.stopPropagation()}

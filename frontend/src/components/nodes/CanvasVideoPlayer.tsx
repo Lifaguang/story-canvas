@@ -61,27 +61,14 @@ function resolveInitialPoster(src: string): string {
 }
 
 function captureVideoPoster(src: string, video: HTMLVideoElement): string | null {
-  if (!src || video.videoWidth <= 0 || video.videoHeight <= 0) return null
+  if (!src) return null
+  // 仅记录时长。不要在 WebKitGTK 里对 <video> 做 canvas.drawImage 抓帧：
+  // 2.52.x 实测会在 drawImage 时直接令 WebProcess 崩溃（视频播放中/暂停都会），
+  // 而封面已经由后端 ffmpeg 缩略图（?type=thumb）兜底，不再需要客户端抓帧。
   if (Number.isFinite(video.duration) && video.duration > 0) {
     videoDurationCache.set(src, video.duration)
   }
-  try {
-    const maxW = 480
-    const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1
-    const w = Math.max(1, Math.round(video.videoWidth * scale))
-    const h = Math.max(1, Math.round(video.videoHeight * scale))
-    const cvs = document.createElement('canvas')
-    cvs.width = w
-    cvs.height = h
-    const ctx = cvs.getContext('2d')
-    if (!ctx) return null
-    ctx.drawImage(video, 0, 0, w, h)
-    const dataUrl = cvs.toDataURL('image/jpeg', 0.84)
-    setCachedFrame(src, dataUrl)
-    return dataUrl
-  } catch {
-    return null
-  }
+  return null
 }
 
 function preloadImageUrl(url: string): Promise<boolean> {
@@ -121,8 +108,9 @@ export function releaseVideoElement(video: HTMLVideoElement | null) {
 
 /**
  * 让网络流视频从头重新播放。
- * WebKitGTK 在 GStreamer 管道到达 EOS 后偶发无法原地重启（currentTime=0 + play() 会被拒绝），
- * 因此 play() 失败时自动重载 src 并在 loadeddata 后重试一次。
+ * 注意：WebKitGTK 2.52 对这类 ComfyUI 产出的 MP4 开启原生 loop 属性后，会在 0 秒处
+ * 反复 seeking→playing→seeked 形成死循环；因此统一禁用原生 loop，改在 ended 后手动从头播放。
+ * 若 play() 失败（GStreamer 管道 EOS 后偶发），自动重载 src 并在 loadeddata 后重试一次。
  */
 export function restartVideoFromStart(video: HTMLVideoElement) {
   if (!video) return
@@ -496,10 +484,8 @@ export default function CanvasVideoPlayer({
             scheduleFrameReady()
           }}
           onPause={() => setPlaying(false)}
-          loop={loop}
           onEnded={(e) => {
-            // 正常情况下 <video loop> 由 WebKit/GStreamer 原生循环，不会触发 ended；
-            // 这里保留兜底，兼容 loop 未生效时的网络流 EOS 重启。
+            // 禁用原生 loop（WebKitGTK 会卡在 0 秒无限 seek），统一在结束后手动重启。
             if (!loop) {
               setPlaying(false)
               return
