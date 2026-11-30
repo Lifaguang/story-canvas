@@ -56,6 +56,19 @@ function viewportShowsAnyNode(vp: Viewport, nodes: Node[], width: number, height
   })
 }
 
+function readSavedViewport(pid?: string | null): Viewport | null {
+  if (!pid) return null
+  try {
+    const raw = localStorage.getItem(`sc-viewport:${pid}`)
+    if (!raw) return null
+    const vp = JSON.parse(raw)
+    if (vp && Number.isFinite(vp.x) && Number.isFinite(vp.y) && Number.isFinite(vp.zoom) && vp.zoom > 0) {
+      return { x: vp.x, y: vp.y, zoom: vp.zoom }
+    }
+  } catch {}
+  return null
+}
+
 // 🛡️ 模块级共享历史 API：向 ContextMenu 等外部组件暴露
 export const canvasHistoryApi: {
   pushHistory: () => void
@@ -122,8 +135,20 @@ export default function Canvas() {
   const didConnectRef = useRef(false)
   const [edgeDropMenu, setEdgeDropMenu] = useState<{ x: number; y: number; targetNodeId: string } | null>(null)
   const edgeDropFileRef = useRef<HTMLInputElement>(null)
-  const [currentViewport, setCurrentViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
-  const lastBgZoomRef = useRef<number>(1)
+  const savedInitialViewport = useMemo(
+    () => readSavedViewport(useStore.getState().currentProjectId),
+    [],
+  )
+  const [currentViewport, setCurrentViewport] = useState<Viewport>(() => savedInitialViewport ?? { x: 0, y: 0, zoom: 1 })
+  const lastBgZoomRef = useRef<number>(savedInitialViewport?.zoom ?? 1)
+  // 有上次视口时首帧就已正确，不需要遮；没有时先隐藏，等 fitView 完成再淡入，避免默认视口→适配的闪跳
+  const [viewportSettled, setViewportSettled] = useState<boolean>(() => Boolean(savedInitialViewport))
+
+  useEffect(() => {
+    if (viewportSettled) return
+    const t = setTimeout(() => setViewportSettled(true), 1500)
+    return () => clearTimeout(t)
+  }, [viewportSettled])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -685,23 +710,13 @@ export default function Canvas() {
         setTimeout(() => {
           if ((useStore.getState().currentProjectId || '') !== pid) return
           let restored = false
-          if (isProjectSwitch) {
-            try {
-              const raw = localStorage.getItem(`sc-viewport:${pid}`)
-              if (raw) {
-                const vp = JSON.parse(raw) as Viewport
-                const rect = containerRef.current?.getBoundingClientRect()
-                if (rect && viewportShowsAnyNode(vp, loadedNodes, rect.width, rect.height)) {
-                  restoringRef.current = true
-                  setViewport(vp)
-                  lastBgZoomRef.current = vp.zoom || 1
-                  setCurrentViewport(vp)
-                  restored = true
-                  setTimeout(() => { restoringRef.current = false }, 200)
-                }
-              }
-            } catch {
-              restoringRef.current = false
+          if (isProjectSwitch && savedInitialViewport) {
+            const rect = containerRef.current?.getBoundingClientRect()
+            if (rect && viewportShowsAnyNode(savedInitialViewport, loadedNodes, rect.width, rect.height)) {
+              // 已在 <ReactFlow defaultViewport> 首帧应用，无需再 setViewport（避免闪跳）
+              restored = true
+              lastBgZoomRef.current = savedInitialViewport.zoom || 1
+              setCurrentViewport(savedInitialViewport)
             }
           }
           if (!restored) {
@@ -723,11 +738,12 @@ export default function Canvas() {
               }, 350)
             }
           }
+          setTimeout(() => setViewportSettled(true), 60)
         }, 80)
       }
       start(0)
     })
-  }, [loadCanvas, refreshKey, setViewport, fitView, getViewport])
+  }, [loadCanvas, refreshKey, setViewport, fitView, getViewport, savedInitialViewport])
 
   useEffect(() => {
     const es = new EventSource('http://127.0.0.1:8088/api/canvas/events')
@@ -2172,6 +2188,8 @@ export default function Canvas() {
     <div className={`canvas-wrap mode-${mode}`} ref={containerRef}>
       <ReactFlow
         onInit={(inst) => { rfInstanceRef.current = inst }}
+        defaultViewport={savedInitialViewport ?? { x: 0, y: 0, zoom: 1 }}
+        style={{ opacity: viewportSettled ? 1 : 0, transition: 'opacity 140ms ease' }}
         nodes={displayNodes}
         edges={displayEdges}
         connectionRadius={32}
