@@ -68,7 +68,7 @@ smart-alliance/
 │
 ├── scripts/sc-agent.mjs              # 零依赖 Node.js Agent CLI 桥接脚本 (返回 asset_path 与 view_path)
 ├── skills/
-│   ├── story-canvas/SKILL.md         # Smart Alliance × ComfyUI 核心编排 Skill 定义
+│   ├── smart-alliance/SKILL.md       # Smart Alliance × ComfyUI 核心编排 Skill 定义
 │   └── h3-prompt/                    # MiniMax H3 结构化提示词 (h3-prompt-writing) 与 8 个风格视频生成 Skill
 │
 └── frontend/                         # Vite + React 18 + TypeScript + ReactFlow 11 + Zustand
@@ -260,10 +260,10 @@ node ./scripts/sc-agent.mjs gen-video \
 
 ### 3. 迁移到其他电脑部署
 1. **克隆仓库与迁移数据**：克隆本仓库，若需保留历史画布与媒体资产，拷贝 `./data/` 目录即可；也可在客户端使用「导出整板」导出包含资产的 JSON 包，再在新环境「导入整板」（Linux 源码环境部署步骤详见 [`USER_SETUP.md`](../USER_SETUP.md)）。
-2. **一键挂载全部 Skill 技能文件**（含 `story-canvas`、`story-canvas-consistency-prep` 与 `h3-prompt` 下全部 9 个子技能；`asset_prep.py` 依赖 [`uv`](https://docs.astral.sh/uv/)）：
+2. **一键挂载全部 Skill 技能文件**（含 `smart-alliance`、`story-canvas-consistency-prep` 与 `h3-prompt` 下全部 9 个子技能；`asset_prep.py` 依赖 [`uv`](https://docs.astral.sh/uv/)）：
    ```bash
    mkdir -p ~/.gemini/config/skills ~/.agents/skills
-   for name in story-canvas story-canvas-consistency-prep; do
+   for name in smart-alliance story-canvas-consistency-prep; do
      ln -sfn "$(pwd)/skills/$name" "$HOME/.gemini/config/skills/$name"
      ln -sfn "$(pwd)/skills/$name" "$HOME/.agents/skills/$name"
    done

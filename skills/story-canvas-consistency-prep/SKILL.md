@@ -3,8 +3,8 @@ name: story-canvas-consistency-prep
 description: >-
   Enforce multi-character height calibration, ambient scene lighting/RGB matching,
   single-view/framing-matched turnaround cropping, and canonical scene anchoring
-  before two-step keyframe compositing and multi-shot video generation on Story
-  Canvas. Use whenever a Smart Alliance project involves multiple characters,
+  before two-step keyframe compositing and multi-shot video generation on Smart
+  Alliance. Use whenever a Smart Alliance project involves multiple characters,
   3-view character sheet swaps, or multi-angle scene derivation.
 ---
 
@@ -21,7 +21,7 @@ Prevents the four most common multi-shot visual consistency failures in Smart Al
 
 ## Dependencies
 
-- **`smart-alliance`** (`/home/guang/smart-alliance/skills/story-canvas/SKILL.md`): Provides `sc-agent.mjs` canvas operations, two-step keyframe compositing, and ComfyUI `gen-image` / `gen-video`.
+- **`smart-alliance`** (`/home/guang/smart-alliance/skills/smart-alliance/SKILL.md`): Provides `sc-agent.mjs` canvas operations, two-step keyframe compositing, and ComfyUI `gen-image` / `gen-video`.
 - **`h3-prompt-writing`** (`/home/guang/smart-alliance/skills/h3-prompt/h3-prompt-writing/SKILL.md`): Provides 6-section `Ref2VA` prompt formatting for `MiniMax_H3_mr`.
 - **`uv`**: Required to run `scripts/asset_prep.py` via `uv run`.
 
