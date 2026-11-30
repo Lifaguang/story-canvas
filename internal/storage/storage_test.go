@@ -192,8 +192,8 @@ func TestVideoPreviewThumbnailServeAndDelete(t *testing.T) {
 	if recVid.Code != 200 || recVid.Body.Len() == 0 {
 		t.Fatalf("expected web playable MP4 bytes, code=%d", recVid.Code)
 	}
-	if cc := recVid.Header().Get("Cache-Control"); cc != "" {
-		t.Fatalf("expected empty Cache-Control on video stream, got %q", cc)
+	if cc := recVid.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Fatalf("expected no-store Cache-Control on video stream, got %q", cc)
 	}
 	if _, err := os.Stat(previewPath); err != nil {
 		t.Fatalf("expected preview sidecar %s created: %v", previewPath, err)

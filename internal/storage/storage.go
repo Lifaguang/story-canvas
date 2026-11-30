@@ -207,8 +207,12 @@ func (s *StorageManager) ServeAsset(w http.ResponseWriter, r *http.Request, proj
 	}
 
 	// 静态图片与缩略图按哈希命名，可安全开启持久缓存；
-	// 音视频流不设置 Cache-Control（避免 Linux WebKitGTK SoupCache 在 Range/二次播放时截断或卡死）
-	if !(IsVideoExtension(assetPath) || IsAudioExtension(assetPath)) || r.URL.Query().Get("type") == "thumb" {
+	// 音视频流必须显式禁用缓存：WebKitGTK SoupCache 会缓存 Range 分片，二次播放命中被截断/过期的分片时就会卡死或只播一次。
+	if (IsVideoExtension(assetPath) || IsAudioExtension(assetPath)) && r.URL.Query().Get("type") == "thumb" {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else if IsVideoExtension(assetPath) || IsAudioExtension(assetPath) {
+		w.Header().Set("Cache-Control", "no-store, no-transform")
+	} else {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")

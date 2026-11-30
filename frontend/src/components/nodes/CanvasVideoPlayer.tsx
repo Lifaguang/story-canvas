@@ -119,6 +119,38 @@ export function releaseVideoElement(video: HTMLVideoElement | null) {
   }
 }
 
+/**
+ * 让网络流视频从头重新播放。
+ * WebKitGTK 在 GStreamer 管道到达 EOS 后偶发无法原地重启（currentTime=0 + play() 会被拒绝），
+ * 因此 play() 失败时自动重载 src 并在 loadeddata 后重试一次。
+ */
+export function restartVideoFromStart(video: HTMLVideoElement) {
+  if (!video) return
+  try {
+    video.currentTime = 0
+  } catch {
+    // ignore
+  }
+  const reloadAndPlay = () => {
+    try {
+      const onReady = () => {
+        video.removeEventListener('loadeddata', onReady)
+        video.play().catch(() => {})
+      }
+      video.addEventListener('loadeddata', onReady)
+      video.load()
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    const p = video.play()
+    if (p && typeof p.catch === 'function') p.catch(reloadAndPlay)
+  } catch {
+    reloadAndPlay()
+  }
+}
+
 const releaseTempVideo = releaseVideoElement
 
 // 全局单活跃解码器池：画布上同时只保留 1 个挂载的 <video> 解码管道，彻底杜绝 GStreamer 管道与显存/内存累积
@@ -140,6 +172,16 @@ function releaseActiveVideoPlayerClaim(token: symbol) {
   if (currentActivePlayerToken === token) {
     currentActivePlayerToken = null
   }
+}
+
+/** 供全屏预览等外部播放器调用：释放画布上唯一的活跃解码器，避免双解码器抢资源 */
+export function deactivateActiveCanvasVideo() {
+  const token = currentActivePlayerToken
+  if (!token) return
+  const prevDeactivate = activePlayerDeactivators.get(token)
+  activePlayerDeactivators.delete(token)
+  currentActivePlayerToken = null
+  prevDeactivate?.()
 }
 
 function captureOffscreenPoster(src: string): Promise<void> {
@@ -376,9 +418,19 @@ export default function CanvasVideoPlayer({
     }
     if (v.paused) {
       claimActiveVideoPlayer(playerTokenRef.current, deactivateAndRelease)
+      if (v.ended) {
+        restartVideoFromStart(v)
+        return
+      }
       if (v.readyState >= 3) {
         pendingPlayRef.current = false
-        v.play().catch(() => {})
+        v.play().catch(() => {
+          // GStreamer 管道 EOS 后无法原地重启：重载后再播
+          try {
+            v.load()
+          } catch {}
+          pendingPlayRef.current = true
+        })
       } else {
         pendingPlayRef.current = true
       }
@@ -444,14 +496,15 @@ export default function CanvasVideoPlayer({
             scheduleFrameReady()
           }}
           onPause={() => setPlaying(false)}
+          loop={loop}
           onEnded={(e) => {
-            if (loop) {
-              const v = e.currentTarget
-              v.currentTime = 0
-              v.play().catch(() => setPlaying(false))
-            } else {
+            // 正常情况下 <video loop> 由 WebKit/GStreamer 原生循环，不会触发 ended；
+            // 这里保留兜底，兼容 loop 未生效时的网络流 EOS 重启。
+            if (!loop) {
               setPlaying(false)
+              return
             }
+            restartVideoFromStart(e.currentTarget)
           }}
           onSeeked={() => {
             if (hasInteracted) scheduleFrameReady()

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useReactFlow, useEdges, useNodes } from 'reactflow'
-import { toPlayableVideoUrl, releaseVideoElement } from './nodes/CanvasVideoPlayer'
+import { toPlayableVideoUrl, releaseVideoElement, restartVideoFromStart } from './nodes/CanvasVideoPlayer'
 import {
   Sparkles,
   Wand2,
@@ -79,6 +79,15 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
 
   const lastNodeIdRef = useRef<string>(nodeId)
   const promptSaveTimerRef = useRef<number | null>(null)
+
+  // 稳定的 ref 回调：内联箭头函数会在每次重渲染时触发 ref 卸载→releaseVideoElement，导致预览视频黑屏/只播一次
+  const setEditorPreviewVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    const prev = (window as any).__scEditorPreviewVideo as HTMLVideoElement | undefined
+    if (prev && prev !== el) {
+      releaseVideoElement(prev)
+    }
+    ;(window as any).__scEditorPreviewVideo = el || undefined
+  }, [])
 
   // 切换编辑节点时，重新从新节点 data 初始化表单状态
   useEffect(() => {
@@ -699,25 +708,16 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
               isVideoOutput ? (
                 <video
                   key={fullUrl}
-                  ref={(el) => {
-                    const prev = (window as any).__scEditorPreviewVideo as HTMLVideoElement | undefined
-                    if (prev && prev !== el) {
-                      releaseVideoElement(prev)
-                    }
-                    ;(window as any).__scEditorPreviewVideo = el || undefined
-                  }}
+                  ref={setEditorPreviewVideoRef}
                   src={toPlayableVideoUrl(fullUrl)}
                   width={768}
                   height={1344}
                   preload="metadata"
                   controls
                   muted
+                  loop
                   playsInline
-                  onEnded={(e) => {
-                    const v = e.currentTarget
-                    v.currentTime = 0
-                    v.play().catch(() => {})
-                  }}
+                  onEnded={(e) => restartVideoFromStart(e.currentTarget)}
                   style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                 />
               ) : (

@@ -25,7 +25,7 @@ import ImageNode from './nodes/ImageNode'
 import VideoNode from './nodes/VideoNode'
 import AudioNode from './nodes/AudioNode'
 import AiImageNode from './nodes/AiImageNode'
-import { prewarmVideoPosters, toPlayableVideoUrl, releaseVideoElement } from './nodes/CanvasVideoPlayer'
+import { prewarmVideoPosters, toPlayableVideoUrl, releaseVideoElement, restartVideoFromStart, deactivateActiveCanvasVideo } from './nodes/CanvasVideoPlayer'
 import { resolveNodeAssetUrl } from './nodes/ai-image/upstream'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
@@ -312,6 +312,18 @@ export default function Canvas() {
   const currentViewX = useRef(0);
   const currentViewY = useRef(0);
 
+  const previewIsVideo = Boolean(previewImg && /\.(mp4|webm|mov|mkv)(\?|$)/i.test(previewImg.src))
+
+  // 稳定的 ref 回调：内联箭头函数会导致 React 每次重渲染都先卸下并重新挂载 ref，
+  // 而卸下时的 releaseVideoElement 会移除 src，使预览视频播放一次后直接变黑。
+  const setModalPreviewVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    const prev = (window as any).__scModalPreviewVideo as HTMLVideoElement | undefined
+    if (prev && prev !== el) {
+      releaseVideoElement(prev)
+    }
+    ;(window as any).__scModalPreviewVideo = el || undefined
+  }, [])
+
   const rightClickStart = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
@@ -322,6 +334,10 @@ export default function Canvas() {
     const onOpenPreview = (e: Event) => {
       const detail = (e as CustomEvent<{ src?: string; title?: string }>).detail
       if (detail?.src) {
+        if (/\.(mp4|webm|mov|mkv)(\?|$)/i.test(detail.src)) {
+          // 全屏预览前先释放画布上唯一的节点解码器，避免两个 GStreamer 管道抢显存/互相卡死
+          deactivateActiveCanvasVideo()
+        }
         setPreviewImg({
           src: detail.src,
           title: detail.title || '图片预览',
@@ -2338,7 +2354,7 @@ export default function Canvas() {
             if (!didDragPreview.current) setPreviewImg(null);
             didDragPreview.current = false;
           }}
-          style={{ position: 'fixed', inset: 0, zIndex: 20000, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', cursor: 'grab' }}
+          style={{ position: 'fixed', inset: 0, zIndex: 20000, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', cursor: previewIsVideo ? 'default' : 'grab' }}
           
           onMouseDown={(e) => {
             if (e.button === 2) {
@@ -2346,6 +2362,9 @@ export default function Canvas() {
               e.stopPropagation();
               return;
             }
+
+            // 视频预览交给原生 controls 处理，禁止遮罩层劫持 mousedown/preventDefault，否则播放条会点不动
+            if (previewIsVideo) return
             
             if (e.button === 0) {
               e.preventDefault(); 
@@ -2424,28 +2443,20 @@ export default function Canvas() {
           >
             ×
           </button>
-          {/\.(mp4|webm|mov|mkv)(\?|$)/i.test(previewImg.src) ? (
+          {previewIsVideo ? (
             <video
               key={previewImg.src}
-              ref={(el) => {
-                const prev = (window as any).__scModalPreviewVideo as HTMLVideoElement | undefined
-                if (prev && prev !== el) {
-                  releaseVideoElement(prev)
-                }
-                ;(window as any).__scModalPreviewVideo = el || undefined
-              }}
+              ref={setModalPreviewVideoRef}
               src={toPlayableVideoUrl(previewImg.src)}
               width={768}
               height={1344}
               preload="metadata"
               controls
+              loop
               autoPlay
               playsInline
-              onEnded={(e) => {
-                const v = e.currentTarget
-                v.currentTime = 0
-                v.play().catch(() => {})
-              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              onEnded={(e) => restartVideoFromStart(e.currentTarget)}
               onClick={(e) => e.stopPropagation()}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -2458,6 +2469,8 @@ export default function Canvas() {
                 boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
                 borderRadius: '6px',
                 pointerEvents: 'auto',
+                transform: `translate(${previewImg.offsetX}px, ${previewImg.offsetY}px) scale(${previewImg.scale})`,
+                transition: 'transform 0.05s linear',
               }}
             />
           ) : (
