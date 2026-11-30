@@ -39,6 +39,22 @@ const edgeStyles: Record<string, React.CSSProperties> = {
   weak:      { stroke: 'var(--edge-weak)',    strokeWidth: 1, strokeDasharray: '6 4' },
 }
 
+// 判断保存的视口是否仍能看到至少一个节点；看不到（例如来自其他项目/窗口尺寸变化）则改用 fitView，避免打开项目一片空白
+function viewportShowsAnyNode(vp: Viewport, nodes: Node[], width: number, height: number): boolean {
+  if (!nodes.length) return true
+  if (!Number.isFinite(vp.zoom) || vp.zoom <= 0) return false
+  const pad = 24
+  return nodes.some((n) => {
+    const nw = toNum(n.style?.width, 250)
+    const nh = toNum(n.style?.height, 100)
+    const x = n.position.x * vp.zoom + vp.x
+    const y = n.position.y * vp.zoom + vp.y
+    const w = nw * vp.zoom
+    const h = nh * vp.zoom
+    return x + w > pad && x < width - pad && y + h > pad && y < height - pad
+  })
+}
+
 // 🛡️ 模块级共享历史 API：向 ContextMenu 等外部组件暴露
 export const canvasHistoryApi: {
   pushHistory: () => void
@@ -68,7 +84,7 @@ export default function Canvas() {
   const groupExpandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const restoringRef = useRef(false)
-  const firstLoadRef = useRef(true)
+  const loadedProjectRef = useRef<string | null>(null)
   const nodesRef = useRef<Node[]>([])
   const edgesRef = useRef<Edge[]>([])
 
@@ -594,51 +610,75 @@ export default function Canvas() {
         .map((n) => resolveNodeAssetUrl(n.data.url))
         .filter(Boolean)
       prewarmVideoPosters(videoUrls)
+      return sortedNodes
 
     }).catch(err => {
       console.error('[Canvas] load error:', err)
+      return [] as Node[]
     })
   }, [setNodes, setEdges])
 
   useEffect(() => {
-    loadCanvas().then(() => {
-      const curPid = useStore.getState().currentProjectId
-      if (curPid) {
-        comfyApi.getActiveTasks(curPid).then((tasks) => {
-          if (!Array.isArray(tasks)) return
-          const st = useStore.getState()
-          for (const t of tasks) {
-            if (!t.canvas_node_id) continue
-            const progressText =
-              t.max_steps > 0 && t.step > 0
-                ? `ComfyUI 采样中 ${t.step} / ${t.max_steps} 步...`
-                : t.message || 'ComfyUI 处理中...'
-            st.setAiGenTask(t.canvas_node_id, {
-              running: true,
-              progress: progressText,
-              error: '',
-            })
-          }
-        }).catch(() => {})
-      }
-      setTimeout(() => {
-        const saved = localStorage.getItem('sc-viewport')
-        if (saved) {
-          try {
-            restoringRef.current = true
-            const vp = JSON.parse(saved)
-            setViewport(vp)
-            lastBgZoomRef.current = vp.zoom || 1
-            setCurrentViewport(vp)
-            setTimeout(() => { restoringRef.current = false }, 200)
-          } catch {
-            restoringRef.current = false
-          }
-        } else if (firstLoadRef.current) {
-          firstLoadRef.current = false
-          try { fitView({ padding: 0.1, duration: 0 }) } catch {}
+    const pid = useStore.getState().currentProjectId || ''
+    loadCanvas().then((loadedNodes) => {
+      // 加载期间已切到其他项目：丢弃这次结果，避免用旧项目节点覆盖新项目
+      if (!pid || (useStore.getState().currentProjectId || '') !== pid) return
+      comfyApi.getActiveTasks(pid).then((tasks) => {
+        if (!Array.isArray(tasks)) return
+        const st = useStore.getState()
+        for (const t of tasks) {
+          if (!t.canvas_node_id) continue
+          const progressText =
+            t.max_steps > 0 && t.step > 0
+              ? `ComfyUI 采样中 ${t.step} / ${t.max_steps} 步...`
+              : t.message || 'ComfyUI 处理中...'
+          st.setAiGenTask(t.canvas_node_id, {
+            running: true,
+            progress: progressText,
+            error: '',
+          })
         }
-      }, 50)
+      }).catch(() => {})
+
+      const isProjectSwitch = loadedProjectRef.current !== pid
+      loadedProjectRef.current = pid
+      // 只有切换项目/首次打开才重置视口；同项目的 SSE 刷新保持用户当前视角
+      if (!isProjectSwitch) return
+
+      setTimeout(() => {
+        if ((useStore.getState().currentProjectId || '') !== pid) return
+        let restored = false
+        try {
+          const raw = localStorage.getItem(`sc-viewport:${pid}`)
+          if (raw) {
+            const vp = JSON.parse(raw) as Viewport
+            const rect = containerRef.current?.getBoundingClientRect()
+            if (rect && viewportShowsAnyNode(vp, loadedNodes, rect.width, rect.height)) {
+              restoringRef.current = true
+              setViewport(vp)
+              lastBgZoomRef.current = vp.zoom || 1
+              setCurrentViewport(vp)
+              restored = true
+              setTimeout(() => { restoringRef.current = false }, 200)
+            }
+          }
+        } catch {
+          restoringRef.current = false
+        }
+        if (!restored) {
+          try { fitView({ padding: 0.15, duration: 0 }) } catch {}
+          // 首次 fitView 可能早于 ReactFlow 完成节点测量；若仍看不到任何节点，稍后重试一次
+          setTimeout(() => {
+            if ((useStore.getState().currentProjectId || '') !== pid) return
+            const rect = containerRef.current?.getBoundingClientRect()
+            if (!rect) return
+            const vp = getViewport()
+            if (!viewportShowsAnyNode(vp, loadedNodes, rect.width, rect.height)) {
+              try { fitView({ padding: 0.15, duration: 0 }) } catch {}
+            }
+          }, 350)
+        }
+      }, 80)
     })
   }, [loadCanvas, refreshKey, setViewport, fitView])
 
@@ -2104,7 +2144,8 @@ export default function Canvas() {
           disablePerfMode()
           if (!restoringRef.current && vp) {
             try {
-              localStorage.setItem('sc-viewport', JSON.stringify(vp))
+              const pid = useStore.getState().currentProjectId
+              if (pid) localStorage.setItem(`sc-viewport:${pid}`, JSON.stringify(vp))
             } catch {}
           }
           if (vp) {
