@@ -76,7 +76,7 @@ smart-alliance/
         ├── api.ts                    # HTTP 客户端 (8088 业务 API + /api/comfy/* 工作流生图 API)
         ├── store.ts                  # Zustand 全局状态管理
         ├── types.ts                  # TypeScript 类型定义
-        ├── utils/                    # imageGen (1K/2K)、comfyWorkflow、export、clipboard、position 等工具
+        ├── utils/                    # imageGen (1K/2K)、comfyWorkflow、export、clipboard、position、reactFlowInstance 等工具
         └── components/
             ├── Canvas.tsx / Toolbar.tsx / SidePanel.tsx / NodeModal.tsx
             ├── ContextMenu.tsx / EdgeContextMenu.tsx / ImportDialog.tsx / SearchPanel.tsx
@@ -274,3 +274,64 @@ node ./scripts/sc-agent.mjs gen-video \
    done
    ```
    > 如需在新工作区长对话中进一步防止遗忘，可将一致性门禁规则写入工作区 `.agents/rules/story-canvas-consistency.md`（`trigger: always_on`）或全局 `~/.gemini/config/rules/story-canvas-consistency.md`（`trigger: model_decision`）。
+
+---
+
+## 六、 画布快捷键
+
+节点创建快捷键与画布右键菜单的六个按钮共用同一套动作，未复制创建逻辑：`Canvas.tsx` 只派发事件，`ContextMenu.tsx` 复用同一套 `createNode` / `uploadSingleFile`。
+
+| 快捷键 | 动作 | 行为 |
+| :--- | :--- | :--- |
+| `Q` | AI 图片 | 在鼠标位置创建 `ai_image` 节点（不自动打开面板） |
+| `W` | AI 视频 | 在鼠标位置创建 `ai_video` 节点 |
+| `E` | 上传文件 | 打开统一上传入口，自动识别文档/图片/视频/音频并创建节点 |
+| `A` | 新建文档 | 创建 `document`，后端自动创建 Doc |
+| `S` | 新建对话 | 创建 `chat`，后端自动创建 Conversation |
+| `D` | 新建分组 | 创建空 `group`，自动分配分组色 |
+
+其他画布快捷键：
+
+| 快捷键 | 动作 |
+| :--- | :--- |
+| `Delete` / `Backspace` | 删除选中节点或连线 |
+| `Ctrl/Cmd + C` / `V` | 复制 / 粘贴节点 |
+| `Ctrl/Cmd + Z` | 撤销 |
+| `Ctrl/Cmd + K` | 全局搜索 |
+| `Space`（按住） | 临时平移画布 |
+| `Esc` | 关闭菜单 / 面板 / 预览 |
+
+触发规则：
+
+- 仅在画布上下文生效；输入框、文档正文、弹窗、右键菜单、视频播放器、ReactFlow 控件内不响应。
+- 不带 `Ctrl/Meta/Alt/Shift`；忽略输入法组合态（`isComposing`）和长按 repeat。
+- 使用 `event.code`（`KeyQ` / `KeyW` / …）匹配，避免键盘布局与输入法差异。
+- 节点落点为最后一次鼠标位置，无鼠标位置时使用窗口中心；`E` 在打开文件选择器前捕获位置。
+
+## 七、 平台差异与已知坑位
+
+> 以下均为本项目实际踩过并在 WebKitGTK 2.52.x / ReactFlow 11 上验证过的行为，改动相关代码前先读。
+
+### 1. ReactFlow 视口 API
+
+- 当前 React 18 + zustand 4.5 + reactflow 11 组合下，`useReactFlow()` 返回的视口方法可能是 `viewportInitialized=false` 的 noop：
+  - `fitView()` 恒返回 `false`
+  - `setViewport()` 不生效
+  - `getViewport()` 恒为 `{x:0,y:0,zoom:1}`
+  - `screenToFlowPosition()` 原样返回屏幕坐标
+- 画布内统一使用 `<ReactFlow onInit>` 拿到的真实实例（`Canvas.tsx` 的 `rfInstanceRef`）。
+- 画布外组件（右键菜单等）通过 `frontend/src/utils/reactFlowInstance.ts` 的 `setReactFlowInstance` / `toFlowPosition` 共享同一实例。
+- 项目视口按 `sc-viewport:<projectId>` 存储，并通过 `<ReactFlow defaultViewport>` 在首帧应用；不要挂载后再 `setViewport`，否则会先按默认视口画一帧再跳，出现闪动。
+
+### 2. WebKitGTK 视频播放
+
+- **不要使用原生 `<video loop>`**：当前 WebKitGTK 对这类 MP4 开启 `loop` 后会在 0 秒处无限 `seeking → playing → seeked`。
+- 循环改用结尾前预 seek：`startPreEndLoop()` 在 `duration - clamp(8%, 0.12s, 0.35s)` 处把 `currentTime` 设回 0，全程不调用 `play()`，避免带音轨视频被自动播放策略以 `NotAllowedError` 拒绝。
+- **不要对 `<video>` 执行 `canvas.drawImage()` 抓封面**：WebKitGTK 2.52.x 会直接令 WebProcess 崩溃（播放中/暂停都会）。封面统一走后端 `?type=thumb` 缩略图。
+- 音视频流响应必须显式 `Cache-Control: no-store, no-transform`，避免 SoupCache 缓存 Range 分片导致二次播放截断或卡死。
+- 放大预览不要写死宽高（如 768×1344），使用 `width/height: auto` + `max-width/max-height` 跟随视频真实比例。
+- 画布同时只保留一个活跃 `<video>` 解码管道；切换/关闭时调用 `releaseVideoElement`。
+
+### 3. 大跨度画布
+
+- 老项目节点坐标跨度可能达到 12000×19000，`minZoom` 保持 `0.02`；否则 `fitView` 会被最小缩放截断，部分节点仍落在视窗外。
