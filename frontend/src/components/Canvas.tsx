@@ -25,7 +25,7 @@ import ImageNode from './nodes/ImageNode'
 import VideoNode from './nodes/VideoNode'
 import AudioNode from './nodes/AudioNode'
 import AiImageNode from './nodes/AiImageNode'
-import { prewarmVideoPosters, toPlayableVideoUrl, releaseVideoElement, restartVideoFromStart, deactivateActiveCanvasVideo } from './nodes/CanvasVideoPlayer'
+import { prewarmVideoPosters, toPlayableVideoUrl, releaseVideoElement, restartVideoFromStart, deactivateActiveCanvasVideo, startPreEndLoop } from './nodes/CanvasVideoPlayer'
 import { resolveNodeAssetUrl } from './nodes/ai-image/upstream'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
@@ -313,16 +313,26 @@ export default function Canvas() {
   const currentViewY = useRef(0);
 
   const previewIsVideo = Boolean(previewImg && /\.(mp4|webm|mov|mkv)(\?|$)/i.test(previewImg.src))
+  const modalVideoRef = useRef<HTMLVideoElement | null>(null)
 
   // 稳定的 ref 回调：内联箭头函数会导致 React 每次重渲染都先卸下并重新挂载 ref，
   // 而卸下时的 releaseVideoElement 会移除 src，使预览视频播放一次后直接变黑。
   const setModalPreviewVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    modalVideoRef.current = el
     const prev = (window as any).__scModalPreviewVideo as HTMLVideoElement | undefined
     if (prev && prev !== el) {
       releaseVideoElement(prev)
     }
     ;(window as any).__scModalPreviewVideo = el || undefined
   }, [])
+
+  // 与节点播放器一致：结尾前提前 seek 回 0，避免带音轨的自动 play() 被 WebKit 拒绝
+  useEffect(() => {
+    if (!previewIsVideo) return
+    const v = modalVideoRef.current
+    if (!v) return
+    return startPreEndLoop(v)
+  }, [previewIsVideo, previewImg?.src])
 
   const rightClickStart = useRef<{ x: number; y: number } | null>(null)
 
@@ -2448,8 +2458,6 @@ export default function Canvas() {
               key={previewImg.src}
               ref={setModalPreviewVideoRef}
               src={toPlayableVideoUrl(previewImg.src)}
-              width={768}
-              height={1344}
               preload="metadata"
               controls
               autoPlay
@@ -2462,8 +2470,11 @@ export default function Canvas() {
                 e.stopPropagation();
               }}
               style={{
-                maxWidth: '90%',
-                maxHeight: '90%',
+                display: 'block',
+                width: 'auto',
+                height: 'auto',
+                maxWidth: '90vw',
+                maxHeight: '86vh',
                 objectFit: 'contain',
                 boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
                 borderRadius: '6px',

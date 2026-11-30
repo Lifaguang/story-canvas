@@ -710,8 +710,6 @@ export default function AiImageEditor({ nodeId, mediaMode: propMediaMode }: AiIm
                   key={fullUrl}
                   ref={setEditorPreviewVideoRef}
                   src={toPlayableVideoUrl(fullUrl)}
-                  width={768}
-                  height={1344}
                   preload="metadata"
                   controls
                   muted

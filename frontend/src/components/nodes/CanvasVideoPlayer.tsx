@@ -107,6 +107,41 @@ export function releaseVideoElement(video: HTMLVideoElement | null) {
 }
 
 /**
+ * 在视频结尾前提前 seek 回 0 实现循环。
+ * 不调用 play()，因此不受 WebKit “带音轨播放需要用户手势” 的自动播放策略影响；
+ * 这是节点视频（未静音）能稳定循环的关键。返回清理函数。
+ */
+export function startPreEndLoop(video: HTMLVideoElement): () => void {
+  let rafId = 0
+  let seeking = false
+  const onSeeked = () => { seeking = false }
+  const maybeWrap = () => {
+    if (video.paused || seeking || !Number.isFinite(video.duration) || video.duration <= 0) return
+    const margin = Math.min(0.35, Math.max(0.12, video.duration * 0.08))
+    if (video.currentTime >= video.duration - margin) {
+      seeking = true
+      try {
+        video.currentTime = 0
+      } catch {
+        seeking = false
+      }
+    }
+  }
+  const tick = () => {
+    maybeWrap()
+    rafId = requestAnimationFrame(tick)
+  }
+  video.addEventListener('seeked', onSeeked)
+  video.addEventListener('timeupdate', maybeWrap)
+  rafId = requestAnimationFrame(tick)
+  return () => {
+    cancelAnimationFrame(rafId)
+    video.removeEventListener('seeked', onSeeked)
+    video.removeEventListener('timeupdate', maybeWrap)
+  }
+}
+
+/**
  * 让网络流视频从头重新播放。
  * 注意：WebKitGTK 2.52 对这类 ComfyUI 产出的 MP4 开启原生 loop 属性后，会在 0 秒处
  * 反复 seeking→playing→seeked 形成死循环；因此统一禁用原生 loop，改在 ended 后手动从头播放。
@@ -380,6 +415,13 @@ export default function CanvasVideoPlayer({
     if (!v) return
     v.muted = muted
   }, [muted, shouldMountVideo])
+
+  useEffect(() => {
+    if (!shouldMountVideo || !loop) return
+    const v = videoRef.current
+    if (!v) return
+    return startPreEndLoop(v)
+  }, [shouldMountVideo, loop])
 
   const triggerPlayIfPending = () => {
     if (!pendingPlayRef.current) return
