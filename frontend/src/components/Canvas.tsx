@@ -13,6 +13,7 @@ import ReactFlow, {
   useReactFlow,
   MarkerType,
   Viewport,
+  ReactFlowInstance,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
 import { FileText, Upload, MessageSquare } from 'lucide-react'
@@ -76,7 +77,27 @@ export default function Canvas() {
   const [scissorsPopup, setScissorsPopup] = useState<{ id: string, x: number, y: number } | null>(null)
   const [nodes, setNodes, onNodesChange] = useNodesState([])
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
-  const { setViewport, fitView, getNode, getNodes, getViewport, setCenter, screenToFlowPosition } = useReactFlow()
+  const { getNode, getNodes } = useReactFlow()
+
+  // 注意：reactflow 11 在当前 React/zustand 组合下，useReactFlow() 返回的视口方法可能是
+  // viewportInitialized=false 的 noop（fitView 直接返回 false，setViewport 不生效）。
+  // 因此所有视口操作改用 onInit 拿到的真实实例，否则打开项目/高亮聚焦/适配视口全部会失效。
+  const rfInstanceRef = useRef<ReactFlowInstance | null>(null)
+  const fitView = useCallback((options?: any) => {
+    rfInstanceRef.current?.fitView(options)
+  }, [])
+  const setViewport = useCallback((vp: Viewport) => {
+    rfInstanceRef.current?.setViewport(vp)
+  }, [])
+  const getViewport = useCallback((): Viewport => {
+    return rfInstanceRef.current?.getViewport() ?? { x: 0, y: 0, zoom: 1 }
+  }, [])
+  const setCenter = useCallback((x: number, y: number, options?: any) => {
+    rfInstanceRef.current?.setCenter(x, y, options)
+  }, [])
+  const screenToFlowPosition = useCallback((position: { x: number; y: number }) => {
+    return rfInstanceRef.current?.screenToFlowPosition(position) ?? position
+  }, [])
 
   const groupMembersMapRef = useRef<Record<string, string[]>>({})
   const lastLoadedAtRef = useRef<number>(0)
@@ -85,6 +106,7 @@ export default function Canvas() {
 
   const restoringRef = useRef(false)
   const loadedProjectRef = useRef<string | null>(null)
+  const pendingFitRef = useRef(false)
   const nodesRef = useRef<Node[]>([])
   const edgesRef = useRef<Edge[]>([])
 
@@ -643,44 +665,69 @@ export default function Canvas() {
       const isProjectSwitch = loadedProjectRef.current !== pid
       loadedProjectRef.current = pid
       // 只有切换项目/首次打开才重置视口；同项目的 SSE 刷新保持用户当前视角
-      if (!isProjectSwitch) return
+      if (!isProjectSwitch) {
+        // 安全网：同项目刷新时若当前视口已看不到任何节点（例如旧的默认视口），也补一次 fit
+        const rect = containerRef.current?.getBoundingClientRect()
+        if (rect && !viewportShowsAnyNode(getViewport(), loadedNodes, rect.width, rect.height)) {
+          pendingFitRef.current = true
+        } else {
+          return
+        }
+      }
 
-      setTimeout(() => {
+      // ReactFlow 初始化可能晚于接口返回，等 onInit 拿到实例后再应用视口
+      const start = (attempt: number) => {
         if ((useStore.getState().currentProjectId || '') !== pid) return
-        let restored = false
-        try {
-          const raw = localStorage.getItem(`sc-viewport:${pid}`)
-          if (raw) {
-            const vp = JSON.parse(raw) as Viewport
-            const rect = containerRef.current?.getBoundingClientRect()
-            if (rect && viewportShowsAnyNode(vp, loadedNodes, rect.width, rect.height)) {
-              restoringRef.current = true
-              setViewport(vp)
-              lastBgZoomRef.current = vp.zoom || 1
-              setCurrentViewport(vp)
-              restored = true
-              setTimeout(() => { restoringRef.current = false }, 200)
+        if (!rfInstanceRef.current) {
+          if (attempt < 50) setTimeout(() => start(attempt + 1), 100)
+          return
+        }
+        setTimeout(() => {
+          if ((useStore.getState().currentProjectId || '') !== pid) return
+          let restored = false
+          if (isProjectSwitch) {
+            try {
+              const raw = localStorage.getItem(`sc-viewport:${pid}`)
+              if (raw) {
+                const vp = JSON.parse(raw) as Viewport
+                const rect = containerRef.current?.getBoundingClientRect()
+                if (rect && viewportShowsAnyNode(vp, loadedNodes, rect.width, rect.height)) {
+                  restoringRef.current = true
+                  setViewport(vp)
+                  lastBgZoomRef.current = vp.zoom || 1
+                  setCurrentViewport(vp)
+                  restored = true
+                  setTimeout(() => { restoringRef.current = false }, 200)
+                }
+              }
+            } catch {
+              restoringRef.current = false
             }
           }
-        } catch {
-          restoringRef.current = false
-        }
-        if (!restored) {
-          try { fitView({ padding: 0.15, duration: 0 }) } catch {}
-          // 首次 fitView 可能早于 ReactFlow 完成节点测量；若仍看不到任何节点，稍后重试一次
-          setTimeout(() => {
-            if ((useStore.getState().currentProjectId || '') !== pid) return
+          if (!restored) {
             const rect = containerRef.current?.getBoundingClientRect()
-            if (!rect) return
             const vp = getViewport()
-            if (!viewportShowsAnyNode(vp, loadedNodes, rect.width, rect.height)) {
+            const needFit = isProjectSwitch || pendingFitRef.current || !rect || !viewportShowsAnyNode(vp, loadedNodes, rect.width, rect.height)
+            pendingFitRef.current = false
+            if (needFit) {
               try { fitView({ padding: 0.15, duration: 0 }) } catch {}
+              // 首次 fitView 可能早于 ReactFlow 完成节点测量；若仍看不到任何节点，稍后重试一次
+              setTimeout(() => {
+                if ((useStore.getState().currentProjectId || '') !== pid) return
+                const r = containerRef.current?.getBoundingClientRect()
+                if (!r) return
+                const v = getViewport()
+                if (!viewportShowsAnyNode(v, loadedNodes, r.width, r.height)) {
+                  try { fitView({ padding: 0.15, duration: 0 }) } catch {}
+                }
+              }, 350)
             }
-          }, 350)
-        }
-      }, 80)
+          }
+        }, 80)
+      }
+      start(0)
     })
-  }, [loadCanvas, refreshKey, setViewport, fitView])
+  }, [loadCanvas, refreshKey, setViewport, fitView, getViewport])
 
   useEffect(() => {
     const es = new EventSource('http://127.0.0.1:8088/api/canvas/events')
@@ -2124,6 +2171,7 @@ export default function Canvas() {
   return (
     <div className={`canvas-wrap mode-${mode}`} ref={containerRef}>
       <ReactFlow
+        onInit={(inst) => { rfInstanceRef.current = inst }}
         nodes={displayNodes}
         edges={displayEdges}
         connectionRadius={32}
@@ -2168,7 +2216,7 @@ export default function Canvas() {
         panOnDrag={mode === 'pan' ? [0, 1] : [1]} 
         deleteKeyCode={null}
         zoomOnDoubleClick={false} 
-        minZoom={0.05} 
+        minZoom={0.02} 
         maxZoom={5}    
         proOptions={{ hideAttribution: true }}
         onlyRenderVisibleElements={true}
