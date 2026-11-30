@@ -12,10 +12,13 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 
 const BASE_URL = process.env.SC_BASE_URL || 'http://127.0.0.1:8088/api'
-const DATA_DIR = process.env.SC_DATA_DIR || '/home/guang/smart-alliance/data'
+// 项目根目录由脚本自身位置推导（<project>/scripts/sc-agent.mjs），不绑定任何绝对路径
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const DATA_DIR = process.env.SC_DATA_DIR || path.join(PROJECT_ROOT, 'data')
 
 const CATEGORY_ORDER = { t2i: 0, edit: 1, multi: 2, universal: 3, video: 4 }
 
