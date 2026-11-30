@@ -31,6 +31,7 @@ import { resolveNodeAssetUrl } from './nodes/ai-image/upstream'
 import { sleep, isBusyLikeError, retryWrite } from '../utils/retry'
 import { toNum, toBool, parseNodeData, getStoredGroupId, getNodeSize, sortGroupsFirst } from '../utils/parse'
 import { getNodeAbsolutePosition, getNodeBounds, buildNodePersistPayload, resolveEnclosingGroupId, computeGroupExpansionUpdates, applyGroupRectMap } from '../utils/position'
+import { setReactFlowInstance } from '../utils/reactFlowInstance'
 import type { NodeUpdatePayload } from '../utils/position'
 
 const edgeStyles: Record<string, React.CSSProperties> = {
@@ -38,6 +39,16 @@ const edgeStyles: Record<string, React.CSSProperties> = {
   reference: { stroke: 'var(--edge-reference)', strokeWidth: 2 },
   conflict:  { stroke: 'var(--edge-conflict)', strokeWidth: 2 },
   weak:      { stroke: 'var(--edge-weak)',    strokeWidth: 1, strokeDasharray: '6 4' },
+}
+
+// 节点快捷创建：与右键菜单六个按钮完全一致（Q/W/E 上排，A/S/D 下排）
+const NODE_SHORTCUTS: Record<string, string> = {
+  KeyQ: 'ai_image',
+  KeyW: 'ai_video',
+  KeyE: 'upload',
+  KeyA: 'document',
+  KeyS: 'chat',
+  KeyD: 'group',
 }
 
 // 判断保存的视口是否仍能看到至少一个节点；看不到（例如来自其他项目/窗口尺寸变化）则改用 fitView，避免打开项目一片空白
@@ -120,6 +131,7 @@ export default function Canvas() {
   const restoringRef = useRef(false)
   const loadedProjectRef = useRef<string | null>(null)
   const pendingFitRef = useRef(false)
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
   const nodesRef = useRef<Node[]>([])
   const edgesRef = useRef<Edge[]>([])
 
@@ -2028,9 +2040,38 @@ export default function Canvas() {
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
         target.isContentEditable ||
-        Boolean(target.closest('input, textarea, select, [contenteditable="true"], .side-panel, .node-modal, .doc-body, .doc-editor, .modal-content-wrapper'))
+        Boolean(target.closest('input, textarea, select, [contenteditable="true"], .side-panel, .node-modal, .doc-body, .doc-editor, .modal-content-wrapper, .modal-backdrop, .context-menu, .canvas-video-player, .react-flow__controls, .react-flow__minimap'))
       ) {
         return
+      }
+
+      // 节点快捷创建：Q/W/E + A/S/D，只在画布上下文生效；对应右键菜单六个按钮
+      if (
+        !e.repeat &&
+        !e.isComposing &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !spacePressed.current &&
+        !useStore.getState().contextMenu
+      ) {
+        const nodeAction = NODE_SHORTCUTS[e.code]
+        if (nodeAction) {
+          e.preventDefault()
+          const pointer = lastPointerRef.current || {
+            x: window.innerWidth / 2,
+            y: window.innerHeight / 2,
+          }
+          if (nodeAction === 'upload') {
+            window.dispatchEvent(new CustomEvent('canvas:request-upload', { detail: pointer }))
+          } else {
+            window.dispatchEvent(new CustomEvent('canvas:create-node', {
+              detail: { type: nodeAction, x: pointer.x, y: pointer.y },
+            }))
+          }
+          return
+        }
       }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -2185,9 +2226,14 @@ export default function Canvas() {
   }, [edges, selectedNodeKey, theme])
 
   return (
-    <div className={`canvas-wrap mode-${mode}`} ref={containerRef}>
+    <div
+      className={`canvas-wrap mode-${mode}`}
+      ref={containerRef}
+      onPointerMove={(e) => { lastPointerRef.current = { x: e.clientX, y: e.clientY } }}
+      onPointerDown={(e) => { lastPointerRef.current = { x: e.clientX, y: e.clientY } }}
+    >
       <ReactFlow
-        onInit={(inst) => { rfInstanceRef.current = inst }}
+        onInit={(inst) => { rfInstanceRef.current = inst; setReactFlowInstance(inst) }}
         defaultViewport={savedInitialViewport ?? { x: 0, y: 0, zoom: 1 }}
         style={{ opacity: viewportSettled ? 1 : 0, transition: 'opacity 140ms ease' }}
         nodes={displayNodes}

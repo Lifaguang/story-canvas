@@ -8,6 +8,7 @@ import { collectExportData, downloadExportJSON } from '../utils/export'
 import { getStoredGroupId, sortGroupsFirst } from '../utils/parse'
 import { GROUP_PAD_X, GROUP_PAD_TOP, GROUP_PAD_BOTTOM, GROUP_MIN_W, GROUP_MIN_H, pickDistinctGroupColor } from '../utils/placement'
 import { getNodeBounds, resolveEnclosingGroupId, computeGroupExpansionUpdates, applyGroupRectMap } from '../utils/position'
+import { toFlowPosition } from '../utils/reactFlowInstance'
 import type { CanvasNodeData } from '../types'
 
 function classifyUploadedFile(file: File): 'image' | 'video' | 'audio' | 'document' | 'unsupported' {
@@ -22,7 +23,7 @@ function classifyUploadedFile(file: File): 'image' | 'video' | 'audio' | 'docume
 
 export default function ContextMenu() {
   const { contextMenu, setContextMenu, openPanel, setBoxSelection, setPendingSelectNodeIds, setRenamingNodeId } = useStore()
-  const { screenToFlowPosition, getNodes, setNodes, setEdges } = useReactFlow()
+  const { getNodes, setNodes, setEdges } = useReactFlow()
   const ref = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const uploadPosRef = useRef<{ x: number; y: number } | null>(null)
@@ -112,10 +113,12 @@ export default function ContextMenu() {
   }, [getNodes, setNodes])
 
   // 🌟 新建节点：0ms UI先行闪现（落入分组内时自动归组并按需自动撑开组框）
-  const createNode = useCallback((type: string) => {
-    if (!contextMenu) return
-    const pos = screenToFlowPosition({ x: contextMenu.x, y: contextMenu.y })
-    const id = `${type}-${Date.now()}`
+  //    at 用于快捷键：直接传屏幕坐标，不依赖右键菜单是否打开
+  const createNode = useCallback((type: string, at?: { x: number; y: number }) => {
+    const screen = at ?? (contextMenu ? { x: contextMenu.x, y: contextMenu.y } : null)
+    if (!screen) return
+    const pos = toFlowPosition(screen)
+    const id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 
     const titles: Record<string, string> = {
       document: '新文档', chat: '新对话', group: '新分组', image: '新图片', video: '新视频', audio: '新音频', ai_image: 'AI 生图', ai_video: 'AI 视频'
@@ -173,7 +176,7 @@ export default function ContextMenu() {
       width, height, title: titles[type], data: dataStr,
       collapsed: false, group_id: targetGroupId,
     }).catch(() => {})
-  }, [contextMenu, screenToFlowPosition, setContextMenu, setNodes, getNodes, expandGroupAfterInsert])
+  }, [contextMenu, setContextMenu, setNodes, getNodes, expandGroupAfterInsert])
 
   // 🌟 删除节点（如果是分组，则连带组框及组内所有成员节点一块删除）
   const deleteNode = useCallback(() => {
@@ -205,15 +208,42 @@ export default function ContextMenu() {
   }, [contextMenu, getNodes, setContextMenu, setNodes, setEdges])
 
 
-  const startUpload = useCallback(() => {
-    if (!contextMenu) return
-    uploadPosRef.current = { x: contextMenu.x, y: contextMenu.y }
-    setContextMenu(null)
+  const openUploadAt = useCallback((x: number, y: number) => {
+    uploadPosRef.current = { x, y }
     if (fileRef.current) {
       fileRef.current.value = ''
       fileRef.current.click()
     }
-  }, [contextMenu, setContextMenu])
+  }, [])
+
+  const startUpload = useCallback(() => {
+    if (!contextMenu) return
+    const { x, y } = contextMenu
+    setContextMenu(null)
+    openUploadAt(x, y)
+  }, [contextMenu, setContextMenu, openUploadAt])
+
+  // 快捷键入口：复用右键菜单同一套创建/上传逻辑
+  useEffect(() => {
+    const onCreate = (e: Event) => {
+      const d = (e as CustomEvent<{ type?: string; x?: number; y?: number }>).detail
+      if (!d?.type || typeof d.x !== 'number' || typeof d.y !== 'number') return
+      createNode(d.type, { x: d.x, y: d.y })
+    }
+    const onUpload = (e: Event) => {
+      const d = (e as CustomEvent<{ x?: number; y?: number }>).detail
+      openUploadAt(
+        typeof d?.x === 'number' ? d.x : window.innerWidth / 2,
+        typeof d?.y === 'number' ? d.y : window.innerHeight / 2,
+      )
+    }
+    window.addEventListener('canvas:create-node', onCreate)
+    window.addEventListener('canvas:request-upload', onUpload)
+    return () => {
+      window.removeEventListener('canvas:create-node', onCreate)
+      window.removeEventListener('canvas:request-upload', onUpload)
+    }
+  }, [createNode, openUploadAt])
 
   const uploadSingleFile = async (file: File, pos: { x: number; y: number }) => {
     const kind = classifyUploadedFile(file)
@@ -361,7 +391,7 @@ export default function ContextMenu() {
 
     const clickPos = uploadPosRef.current || { x: window.innerWidth / 2, y: window.innerHeight / 2 }
     uploadPosRef.current = null
-    const basePos = screenToFlowPosition({ x: clickPos.x, y: clickPos.y })
+    const basePos = toFlowPosition({ x: clickPos.x, y: clickPos.y })
 
     for (let i = 0; i < files.length; i++) {
       await uploadSingleFile(files[i], {
