@@ -13,6 +13,8 @@ data/projects/*.db*
 # Node / Frontend
 node_modules/
 dist/
+# Wails 生成的依赖安装缓存标记（package.json 的 MD5）
+frontend/package.json.md5
 .DS_Store
 *.log
 /build/
