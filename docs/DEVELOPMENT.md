@@ -307,12 +307,15 @@ node ./scripts/sc-agent.mjs gen-video \
 - 不带 `Ctrl/Meta/Alt/Shift`；忽略输入法组合态（`isComposing`）和长按 repeat。
 - 使用 `event.code`（`KeyQ` / `KeyW` / …）匹配，避免键盘布局与输入法差异。
 - 节点落点为最后一次鼠标位置，无鼠标位置时使用窗口中心；`E` 在打开文件选择器前捕获位置。
+- 空白处新建非分组节点默认以鼠标为中心放置，若会覆盖相邻节点或落点在已有节点上则垂直向下 / 水平向右顺延避让；分组内部屏蔽快捷键新建分组（`D`），避免组套组。
+- 框选（框选模式左键 / 平移模式 `Shift + 左键`，右键在两种模式下均仅弹出菜单）：普通节点相交即选中，**分组节点仅在被框选区域完全框住时才选中**。
+- **上传与分类素材包导出**：上传支持文档（`.txt/.md/.json/.csv`）、图片（含 `.exr` 自动探测宽高并生成 sRGB PNG 预览）、视频与音频；顶部「导出分类素材包」以及框选 / 分组右键「导出选中」可将文件直接按 `01_文档/`、`02_图片/`、`03_视频/`、`04_音频/` 与轻量 `<项目名>.json`（不含 Base64）流式导出到自选目录。
 
 ## 七、 平台差异与已知坑位
 
 > 以下均为本项目实际踩过并在 WebKitGTK 2.52.x / ReactFlow 11 上验证过的行为，改动相关代码前先读。
 
-### 1. ReactFlow 视口 API
+### 1. ReactFlow 视口 API与状态更新
 
 - 当前 React 18 + zustand 4.5 + reactflow 11 组合下，`useReactFlow()` 返回的视口方法可能是 `viewportInitialized=false` 的 noop：
   - `fitView()` 恒返回 `false`
@@ -322,6 +325,7 @@ node ./scripts/sc-agent.mjs gen-video \
 - 画布内统一使用 `<ReactFlow onInit>` 拿到的真实实例（`Canvas.tsx` 的 `rfInstanceRef`）。
 - 画布外组件（右键菜单等）通过 `frontend/src/utils/reactFlowInstance.ts` 的 `setReactFlowInstance` / `toFlowPosition` 共享同一实例。
 - 项目视口按 `sc-viewport:<projectId>` 存储，并通过 `<ReactFlow defaultViewport>` 在首帧应用；不要挂载后再 `setViewport`，否则会先按默认视口画一帧再跳，出现闪动。
+- 受控模式下连续同步调用两次 `useReactFlow().setNodes(updater)` 时，第二次会读到尚未刷新的旧 `store` 快照从而覆盖前一次修改；组内插入节点并同步撑大组框等复合操作必须合并为单次 `setNodes`（见 `ContextMenu.tsx` 的 `insertNodeWithGroupExpansion`）。
 
 ### 2. WebKitGTK 视频播放
 
@@ -335,3 +339,9 @@ node ./scripts/sc-agent.mjs gen-video \
 ### 3. 大跨度画布
 
 - 老项目节点坐标跨度可能达到 12000×19000，`minZoom` 保持 `0.02`；否则 `fitView` 会被最小缩放截断，部分节点仍落在视窗外。
+
+### 4. Wails 桌面端文件对话框、导出与开发期监听
+
+- **文件选择器过滤**：Linux WebKitGTK 在 `<input type="file" accept="...">` 混用 `image/*` 等通配符与 `.md`/`.txt` 扩展名时会隐藏文档；桌面端上传统一走 `app.go` 的 `SelectUploadFiles()`（`runtime.OpenMultipleFilesDialog` 通配符过滤），纯浏览器访问自动降级回 `<input>`。
+- **JSON / 大项目导出**：Wails WebKitGTK 默认不处理 `<a download href="blob:...">` 下载；桌面端单文件 JSON 导出走 `SaveTextFile` / `ExportProjectToFile`（先弹窗再由 Go 直接流式写入磁盘，避免大资产 Base64 经过 JS 编解码与 IPC 拷贝）。
+- **开发期 `wails dev` 闪屏**：`wails dev` 默认监听仓库目录文件变化，首次上传新素材在 `data/` 下新建文件会触发桌面端重载闪屏（打包版无此问题）；`dev.sh` 已使用 `wails dev -noreload` 禁用资源重载（仍保留 Go 自动重编与 Vite HMR）。
