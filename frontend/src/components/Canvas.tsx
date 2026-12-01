@@ -139,6 +139,7 @@ export default function Canvas() {
   const containerRef = useRef<HTMLDivElement>(null)
   const rightDragOccurred = useRef(false)
   const spacePressed = useRef(false)
+  const [shiftHeld, setShiftHeld] = useState(false)
   const [previewLines, setPreviewLines] = useState<{ x1: number; y1: number }[]>([])
   const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null)
   const outputDragging = useRef(false)
@@ -165,20 +166,33 @@ export default function Canvas() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement
-      if (e.code === 'Space' && target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA' && !target.isContentEditable) {
+      const isEditing = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
+      if (e.code === 'Space' && !isEditing) {
         spacePressed.current = true
+      }
+      if ((e.key === 'Shift' || e.shiftKey) && !isEditing) {
+        setShiftHeld(true)
       }
     }
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         spacePressed.current = false
       }
+      if (e.key === 'Shift' || !e.shiftKey) {
+        setShiftHeld(false)
+      }
+    }
+    const onBlur = () => {
+      spacePressed.current = false
+      setShiftHeld(false)
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
     }
   }, [])
 
@@ -619,7 +633,7 @@ export default function Canvas() {
             collapsed,
             group_id: groupId,
           },
-          style: { width, height },
+          style: n.type === 'document' ? { width } : { width, height },
           zIndex: n.type === 'group' ? -10 : undefined,
         }
       })
@@ -939,15 +953,13 @@ export default function Canvas() {
       if (e.button === 2) {
         rightClickStart.current = { x: e.clientX, y: e.clientY }
         rightDragOccurred.current = false
-        // 🌟 平移模式下，彻底禁用右键框选，避免与右键菜单冲突
-        if (currentMode === 'pan') {
-          dragState.isPaneDrag = false
-          return
-        }
+        // 🌟 禁用右键框选（平移和框选模式下右键均仅用于弹出菜单）
+        dragState.isPaneDrag = false
+        return
       }
 
-      // 仅处理鼠标左键 (0) 与鼠标右键 (2)
-      if (e.button !== 0 && e.button !== 2) return
+      // 仅处理鼠标左键 (0) 框选
+      if (e.button !== 0) return
 
       const target = e.target as HTMLElement
       if (!target.closest('.canvas-wrap')) return
@@ -969,37 +981,10 @@ export default function Canvas() {
         return
       }
 
-      // 平移模式或按住空格键时，左键用于画布平移，不触发框选
-      if (e.button === 0 && (currentMode === 'pan' || spacePressed.current)) {
+      // 按住空格键时用于画布平移；平移模式下仅按住 Shift + 左键时触发框选
+      if (spacePressed.current || (currentMode === 'pan' && !e.shiftKey)) {
         dragState.isPaneDrag = false
         return
-      }
-
-      // 如果右键点击已有的框选区域内部，保留给框选右键菜单处理，不重新开始框选
-      if (e.button === 2) {
-        const bs = useStore.getState().boxSelection
-        if (bs && bs.nodeIds.length > 0) {
-          const selectedNodes = nodesRef.current.filter(n => bs.nodeIds.includes(n.id))
-          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-          selectedNodes.forEach(n => {
-            const b = getNodeBounds(n, nodesRef.current, latestPositionsRef.current)
-            minX = Math.min(minX, b.x)
-            minY = Math.min(minY, b.y)
-            maxX = Math.max(maxX, b.x + b.width)
-            maxY = Math.max(maxY, b.y + b.height)
-          })
-          if (minX !== Infinity) {
-            const flowClickPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
-            const pad = 16
-            if (
-              flowClickPos.x >= minX - pad && flowClickPos.x <= maxX + pad &&
-              flowClickPos.y >= minY - pad && flowClickPos.y <= maxY + pad
-            ) {
-              dragState.isPaneDrag = false
-              return
-            }
-          }
-        }
       }
 
       dragState.startX = e.clientX
@@ -1072,7 +1057,13 @@ export default function Canvas() {
           const selectedIds: string[] = []
           nodesRef.current.forEach(n => {
             const b = getNodeBounds(n, nodesRef.current, latestPositionsRef.current)
-            if (b.x + b.width > flowStart.x && b.x < flowEnd.x &&
+            if (n.type === 'group') {
+              // 组节点仅在框选区域完全框住整个组框时才选中
+              if (b.x >= flowStart.x && b.x + b.width <= flowEnd.x &&
+                  b.y >= flowStart.y && b.y + b.height <= flowEnd.y) {
+                selectedIds.push(n.id)
+              }
+            } else if (b.x + b.width > flowStart.x && b.x < flowEnd.x &&
                 b.y + b.height > flowStart.y && b.y < flowEnd.y) {
               selectedIds.push(n.id)
             }
@@ -2276,8 +2267,9 @@ export default function Canvas() {
         onNodeContextMenu={onNodeContextMenu}
         onEdgeContextMenu={onEdgeContextMenu}
         nodeTypes={nodeTypes}
-        selectionOnDrag={false} 
-        panOnDrag={mode === 'pan' ? [0, 1] : [1]} 
+        selectionOnDrag={false}
+        selectionKeyCode={null}
+        panOnDrag={mode === 'pan' && !shiftHeld ? [0, 1] : [1]}
         deleteKeyCode={null}
         zoomOnDoubleClick={false} 
         minZoom={0.02} 

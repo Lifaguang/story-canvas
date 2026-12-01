@@ -145,6 +145,58 @@ func (a *App) SaveImageToFile(assetURL string, base64Data string, suggestedTitle
 	return destPath, nil
 }
 
+// SelectUploadFiles 唤起系统原生多文件选择框，按扩展名过滤文档/图片/视频/音频
+func (a *App) SelectUploadFiles() ([]string, error) {
+	if a.ctx == nil {
+		return nil, fmt.Errorf("desktop context not initialized")
+	}
+	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择上传文件",
+		Filters: []runtime.FileFilter{
+			{
+				DisplayName: "支持的文件 (文档 / 图片 / 视频 / 音频)",
+				Pattern:     "*.txt;*.md;*.text;*.markdown;*.json;*.csv;*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.svg;*.exr;*.mp4;*.webm;*.mov;*.mkv;*.avi;*.m4v;*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.aac;*.opus",
+			},
+			{
+				DisplayName: "文档 (*.txt, *.md, *.json, *.csv)",
+				Pattern:     "*.txt;*.md;*.text;*.markdown;*.json;*.csv",
+			},
+			{
+				DisplayName: "图片 (*.png, *.jpg, *.webp, *.exr, ...)",
+				Pattern:     "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.svg;*.exr",
+			},
+			{
+				DisplayName: "视频 (*.mp4, *.webm, *.mov, *.mkv, ...)",
+				Pattern:     "*.mp4;*.webm;*.mov;*.mkv;*.avi;*.m4v",
+			},
+			{
+				DisplayName: "音频 (*.mp3, *.wav, *.flac, *.ogg, ...)",
+				Pattern:     "*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.aac;*.opus",
+			},
+		},
+	})
+}
+
+// ReadLocalFileBase64 读取用户通过原生对话框选中的本地文件并返回 Base64
+func (a *App) ReadLocalFileBase64(filePath string) (string, error) {
+	clean := filepath.Clean(strings.TrimSpace(filePath))
+	if clean == "" {
+		return "", fmt.Errorf("empty file path")
+	}
+	fi, err := os.Stat(clean)
+	if err != nil {
+		return "", err
+	}
+	if fi.IsDir() {
+		return "", fmt.Errorf("cannot read directory")
+	}
+	data, err := os.ReadFile(clean)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
 func sanitizeFilename(name string) string {
 	name = strings.TrimSpace(name)
 	replacer := strings.NewReplacer(

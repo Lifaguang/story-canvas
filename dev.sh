@@ -13,4 +13,4 @@ if [ ! -d frontend/node_modules ]; then
   (cd frontend && bun install)
 fi
 
-wails dev $WAILS_TAGS
+wails dev -reloaddirs internal $WAILS_TAGS

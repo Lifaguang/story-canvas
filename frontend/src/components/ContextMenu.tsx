@@ -6,7 +6,7 @@ import { api } from '../api'
 import { canvasHistoryApi } from './Canvas'
 import { collectExportData, downloadExportJSON } from '../utils/export'
 import { getStoredGroupId, sortGroupsFirst } from '../utils/parse'
-import { GROUP_PAD_X, GROUP_PAD_TOP, GROUP_PAD_BOTTOM, GROUP_MIN_W, GROUP_MIN_H, pickDistinctGroupColor } from '../utils/placement'
+import { GROUP_PAD_X, GROUP_PAD_TOP, GROUP_PAD_BOTTOM, GROUP_MIN_W, GROUP_MIN_H, pickDistinctGroupColor, findFreeCanvasSlot } from '../utils/placement'
 import { getNodeBounds, resolveEnclosingGroupId, computeGroupExpansionUpdates, applyGroupRectMap } from '../utils/position'
 import { toFlowPosition } from '../utils/reactFlowInstance'
 import type { CanvasNodeData } from '../types'
@@ -102,14 +102,23 @@ export default function ContextMenu() {
     setCoords(computed)
   }, [contextMenu])
 
-  const expandGroupAfterInsert = useCallback((groupId: string, insertedNode: any) => {
-    if (!groupId || !insertedNode) return
+  const insertNodeWithGroupExpansion = useCallback((insertedNode: any, groupId: string, sortGroups = false) => {
+    if (!insertedNode) return
     const allWithNew = getNodes().filter(n => n.id !== insertedNode.id).concat(insertedNode)
-    const rectMap = computeGroupExpansionUpdates(allWithNew, [groupId])
-    if (Object.keys(rectMap).length === 0) return
-    setNodes(nds => applyGroupRectMap(nds, rectMap))
-    const rect = rectMap[groupId]
-    if (rect) api.updateNode(groupId, rect).catch(() => {})
+    const rectMap = groupId ? computeGroupExpansionUpdates(allWithNew, [groupId]) : {}
+    const hasRect = Object.keys(rectMap).length > 0
+
+    // ReactFlow 11 的 useReactFlow().setNodes 每次从当前 store 快照读取 nodes；
+    // 必须合并为单次 setNodes，避免连续两次调用导致后一次覆盖前一次的新增节点
+    setNodes(nds => {
+      const next = nds.filter(n => n.id !== insertedNode.id).concat(insertedNode)
+      const ordered = sortGroups ? sortGroupsFirst(next) : next
+      return hasRect ? applyGroupRectMap(ordered, rectMap) : ordered
+    })
+
+    if (groupId && rectMap[groupId]) {
+      api.updateNode(groupId, rectMap[groupId]).catch(() => {})
+    }
   }, [getNodes, setNodes])
 
   // 🌟 新建节点：0ms UI先行闪现（落入分组内时自动归组并按需自动撑开组框）
@@ -117,14 +126,25 @@ export default function ContextMenu() {
   const createNode = useCallback((type: string, at?: { x: number; y: number }) => {
     const screen = at ?? (contextMenu ? { x: contextMenu.x, y: contextMenu.y } : null)
     if (!screen) return
-    const pos = toFlowPosition(screen)
+    const rawPos = toFlowPosition(screen)
+    const existingNodes = getNodes()
+
+    // 组内禁止快捷键/触发新建分组，防止组套组
+    const pointerGroupId = resolveEnclosingGroupId(
+      { x: rawPos.x - 40, y: rawPos.y - 20, width: 80, height: 40 },
+      existingNodes,
+    )
+    if (type === 'group' && pointerGroupId) {
+      setContextMenu(null)
+      return
+    }
+
     const id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 
     const titles: Record<string, string> = {
       document: '新文档', chat: '新对话', group: '新分组', image: '新图片', video: '新视频', audio: '新音频', ai_image: 'AI 生图', ai_video: 'AI 视频'
     }
 
-    const existingNodes = getNodes()
     const groupColor = type === 'group' ? pickDistinctGroupColor(existingNodes) : ''
 
     const dataStr = type === 'group'
@@ -141,9 +161,42 @@ export default function ContextMenu() {
 
     const width = type === 'group' ? 400 : type === 'image' ? 320 : type === 'video' ? 360 : type === 'audio' ? 300 : 250
     const height = type === 'group' ? 250 : type === 'image' ? 180 : type === 'video' ? 235 : type === 'audio' ? 118 : 100
+
+    const existingBoxes = existingNodes
+      .filter(n => n.type !== 'group')
+      .map(n => {
+        const b = getNodeBounds(n, existingNodes)
+        return { id: n.id, type: n.type, x: b.x, y: b.y, width: b.width, height: b.height }
+      })
+
+    const hitNode = existingBoxes.find(
+      b => rawPos.x >= b.x && rawPos.x <= b.x + b.width && rawPos.y >= b.y && rawPos.y <= b.y + b.height
+    )
+
+    const centeredX = Math.round(rawPos.x - width / 2)
+    const centeredY = Math.round(rawPos.y - height / 2)
+
+    let pos: { x: number; y: number }
+    if (type === 'group') {
+      pos = { x: centeredX, y: centeredY }
+    } else if (hitNode) {
+      pos = findFreeCanvasSlot(existingBoxes, hitNode.x, hitNode.y, width, height)
+    } else {
+      const hasOverlap = existingBoxes.some(
+        b =>
+          centeredX < b.x + b.width &&
+          centeredX + width > b.x &&
+          centeredY < b.y + b.height &&
+          centeredY + height > b.y,
+      )
+      pos = hasOverlap
+        ? findFreeCanvasSlot(existingBoxes, centeredX, centeredY, width, height)
+        : { x: centeredX, y: centeredY }
+    }
+
     const targetGroupId = type === 'group'
       ? ''
-      : resolveEnclosingGroupId({ x: pos.x, y: pos.y, width, height }, existingNodes)
+      : (pointerGroupId || resolveEnclosingGroupId({ x: pos.x, y: pos.y, width, height }, existingNodes))
 
     const newNode = {
       id,
@@ -162,21 +215,15 @@ export default function ContextMenu() {
       zIndex: type === 'group' ? -10 : undefined,
     }
 
-    setNodes(nds => {
-      const next = nds.concat(newNode)
-      return type === 'group' ? sortGroupsFirst(next) : next
-    })
+    insertNodeWithGroupExpansion(newNode, targetGroupId, type === 'group')
     setContextMenu(null)
-    if (targetGroupId) {
-      expandGroupAfterInsert(targetGroupId, newNode)
-    }
 
     api.createNode({
       id, type: type as CanvasNodeData['type'], x: pos.x, y: pos.y,
       width, height, title: titles[type], data: dataStr,
       collapsed: false, group_id: targetGroupId,
     }).catch(() => {})
-  }, [contextMenu, setContextMenu, setNodes, getNodes, expandGroupAfterInsert])
+  }, [contextMenu, setContextMenu, insertNodeWithGroupExpansion, getNodes])
 
   // 🌟 删除节点（如果是分组，则连带组框及组内所有成员节点一块删除）
   const deleteNode = useCallback(() => {
@@ -208,8 +255,30 @@ export default function ContextMenu() {
   }, [contextMenu, getNodes, setContextMenu, setNodes, setEdges])
 
 
-  const openUploadAt = useCallback((x: number, y: number) => {
+  const uploadFilesAtRef = useRef<(files: File[], clickPos: { x: number; y: number }) => Promise<void>>(async () => {})
+
+  const openUploadAt = useCallback(async (x: number, y: number) => {
     uploadPosRef.current = { x, y }
+    const appBridge = (window as any)?.go?.main?.App
+    if (appBridge?.SelectUploadFiles && appBridge?.ReadLocalFileBase64) {
+      try {
+        const paths: string[] = await appBridge.SelectUploadFiles()
+        if (!paths || paths.length === 0) return
+        const files: File[] = []
+        for (const p of paths) {
+          const b64: string = await appBridge.ReadLocalFileBase64(p)
+          const bin = atob(b64)
+          const bytes = new Uint8Array(bin.length)
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+          const fileName = p.split(/[\\/]/).pop() || 'upload'
+          files.push(new File([bytes], fileName))
+        }
+        await uploadFilesAtRef.current(files, { x, y })
+      } catch (err) {
+        console.error('[ContextMenu] 原生文件选择上传失败:', err)
+      }
+      return
+    }
     if (fileRef.current) {
       fileRef.current.value = ''
       fileRef.current.click()
@@ -263,8 +332,7 @@ export default function ContextMenu() {
         data: { title: defaultTitle, collapsed: false, group_id: targetGroupId },
         style: { width: 250, height: 100 }
       }
-      setNodes(nds => nds.concat(docNode))
-      if (targetGroupId) expandGroupAfterInsert(targetGroupId, docNode)
+      insertNodeWithGroupExpansion(docNode, targetGroupId)
       api.createNode({
         id, type: 'document', x: pos.x, y: pos.y,
         width: 250, height: 100, title: defaultTitle, data: '{}',
@@ -336,9 +404,30 @@ export default function ContextMenu() {
           data: { ...parsedData, title: createdNode.title || defaultTitle, collapsed: false, group_id: targetGroupId },
           style: { width: w, height: h },
         }
-        setNodes(nds => nds.concat(mediaNode))
+        // 新素材首次上传时先预热并解码 ?type=thumb 到 WebKit 缓存，避免节点挂载后空白闪一帧再出图
+        if ((kind === 'image' || kind === 'video') && typeof parsedData.url === 'string' && parsedData.url) {
+          const rawUrl = parsedData.url
+          const baseUrl = rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+            ? rawUrl
+            : `http://127.0.0.1:8088${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`
+          const thumbUrl = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}type=thumb`
+          await new Promise<void>((resolve) => {
+            const preImg = new Image()
+            const timer = setTimeout(resolve, 1500)
+            const done = () => { clearTimeout(timer); resolve() }
+            preImg.onload = () => {
+              if (typeof preImg.decode === 'function') {
+                preImg.decode().then(done).catch(done)
+              } else {
+                done()
+              }
+            }
+            preImg.onerror = done
+            preImg.src = thumbUrl
+          })
+        }
+        insertNodeWithGroupExpansion(mediaNode, targetGroupId)
         if (targetGroupId) {
-          expandGroupAfterInsert(targetGroupId, mediaNode)
           api.updateNode(finalId, { group_id: targetGroupId }).catch(() => {})
         }
         return
@@ -362,8 +451,7 @@ export default function ContextMenu() {
         data: { base64: b64, title: defaultTitle, collapsed: false, group_id: targetGroupId },
         style: { width: w, height: h },
       }
-      setNodes((nds) => nds.concat(fallbackNode))
-      if (targetGroupId) expandGroupAfterInsert(targetGroupId, fallbackNode)
+      insertNodeWithGroupExpansion(fallbackNode, targetGroupId)
       await api.createNode({
         id,
         type: 'image',
@@ -381,6 +469,18 @@ export default function ContextMenu() {
   }
 
   // 🌟 统一上传文件（自动识别文档 / 图片 / 视频 / 音频并生成对应节点，支持多选）
+  const uploadFilesAt = async (files: File[], clickPos: { x: number; y: number }) => {
+    if (files.length === 0) return
+    const basePos = toFlowPosition({ x: clickPos.x, y: clickPos.y })
+    for (let i = 0; i < files.length; i++) {
+      await uploadSingleFile(files[i], {
+        x: basePos.x + i * 36,
+        y: basePos.y + i * 36,
+      })
+    }
+  }
+  uploadFilesAtRef.current = uploadFilesAt
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
     setContextMenu(null)
@@ -391,14 +491,7 @@ export default function ContextMenu() {
 
     const clickPos = uploadPosRef.current || { x: window.innerWidth / 2, y: window.innerHeight / 2 }
     uploadPosRef.current = null
-    const basePos = toFlowPosition({ x: clickPos.x, y: clickPos.y })
-
-    for (let i = 0; i < files.length; i++) {
-      await uploadSingleFile(files[i], {
-        x: basePos.x + i * 36,
-        y: basePos.y + i * 36,
-      })
-    }
+    await uploadFilesAt(files, clickPos)
 
     e.target.value = ''
   }
@@ -514,7 +607,7 @@ export default function ContextMenu() {
         ref={fileRef}
         type="file"
         multiple
-        accept=".txt,.md,.text,.markdown,image/*,video/*,audio/*,.mp4,.webm,.mov,.mkv,.mp3,.wav,.flac,.ogg,.m4a,.aac"
+        accept="text/plain,text/markdown,text/csv,application/json,image/*,video/*,audio/*,.txt,.md,.text,.markdown,.json,.csv,.mp4,.webm,.mov,.mkv,.mp3,.wav,.flac,.ogg,.m4a,.aac"
         style={{ display: 'none' }}
         onChange={handleFileUpload}
       />
