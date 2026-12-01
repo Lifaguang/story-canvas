@@ -23,12 +23,13 @@ export async function collectExportData(
   nodes: any[],
   edges: any[],
 ): Promise<ExportNodeData[]> {
-  const result: ExportNodeData[] = []
   const nodeIdSet = new Set(nodeIds)
 
   const sourceEdges = edges.filter(
     (e) => nodeIdSet.has(e.source) && nodeIdSet.has(e.target),
   )
+
+  const result: ExportNodeData[] = []
 
   for (const nodeId of nodeIds) {
     const node = nodes.find((n) => n.id === nodeId)
@@ -57,25 +58,16 @@ export async function collectExportData(
         })),
     }
 
-    // 根据节点类型收集内容
     if (node.type === 'document') {
       try {
         const doc = await api.getDoc(nodeId)
-        if (doc) {
-          item.content = doc.content || ''
-        }
-      } catch {
-        // 获取失败时跳过内容
-      }
+        if (doc) item.content = doc.content || ''
+      } catch {}
     } else if (node.type === 'chat') {
       try {
         const conv = await api.getConversation(nodeId)
-        if (conv) {
-          item.messages = conv.messages || '[]'
-        }
-      } catch {
-        // 获取失败时跳过
-      }
+        if (conv) item.messages = conv.messages || '[]'
+      } catch {}
     } else if (node.type === 'image' || node.type === 'ai_image') {
       item.base64 = parsedData.base64 || ''
       if (parsedData.url) {
@@ -92,7 +84,25 @@ export async function collectExportData(
   return result
 }
 
-export function downloadExportJSON(data: ExportNodeData[]) {
+export async function saveJSONFile(json: string, filename: string): Promise<void> {
+  const appBridge = (window as any)?.go?.main?.App
+  if (appBridge?.SaveTextFile) {
+    await appBridge.SaveTextFile(json, filename)
+    return
+  }
+
+  const blob = new Blob([json], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+export async function downloadExportJSON(data: ExportNodeData[], projectName?: string) {
   const payload: ExportPayload = {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -101,14 +111,6 @@ export function downloadExportJSON(data: ExportNodeData[]) {
   }
 
   const json = JSON.stringify(payload, null, 2)
-  const blob = new Blob([json], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  const dateStr = new Date().toISOString().slice(0, 10)
-  a.download = `smart-alliance-selection-${dateStr}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  const cleanName = (projectName || '').trim().replace(/[\\/:*?"<>|]/g, '_') || 'smart-alliance'
+  await saveJSONFile(json, `${cleanName}-选中.json`)
 }

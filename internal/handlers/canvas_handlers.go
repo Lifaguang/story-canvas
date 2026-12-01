@@ -160,12 +160,16 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 	filename := header.Filename
 	reqType := strings.TrimSpace(r.FormValue("type"))
 
-	isImage := strings.HasPrefix(contentType, "image/") ||
+	isImage := reqType == "image" ||
+		strings.HasPrefix(contentType, "image/") ||
+		storage.IsEXRExtension(filename) ||
 		strings.HasSuffix(strings.ToLower(filename), ".png") ||
 		strings.HasSuffix(strings.ToLower(filename), ".jpg") ||
 		strings.HasSuffix(strings.ToLower(filename), ".jpeg") ||
 		strings.HasSuffix(strings.ToLower(filename), ".webp") ||
-		strings.HasSuffix(strings.ToLower(filename), ".gif")
+		strings.HasSuffix(strings.ToLower(filename), ".gif") ||
+		strings.HasSuffix(strings.ToLower(filename), ".bmp") ||
+		strings.HasSuffix(strings.ToLower(filename), ".svg")
 	isVideo := reqType == "video" || strings.HasPrefix(contentType, "video/") || storage.IsVideoExtension(filename)
 	isAudio := reqType == "audio" || strings.HasPrefix(contentType, "audio/") || storage.IsAudioExtension(filename)
 
@@ -212,6 +216,10 @@ func (h *RouterHandler) handleUploadNode(w http.ResponseWriter, r *http.Request)
 					heightVal = 240.0
 				}
 			}
+		} else if nodeType == "image" && storage.IsEXRExtension(filename) && asset.Width > 0 && asset.Height > 0 {
+			// 浏览器无法原生解码 .exr 宽高，使用服务端探测到的真实宽高修正比例
+			ratio := float64(asset.Width) / float64(asset.Height)
+			heightVal = math.Round(widthVal / ratio)
 		}
 
 		dataJSON, _ := json.Marshal(map[string]any{

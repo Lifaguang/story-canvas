@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import {
   Download,
+  FolderDown,
   Upload,
   LogOut,
   ArrowLeft,
@@ -139,20 +140,34 @@ export default function Toolbar() {
 
   const handleExportCanvas = async () => {
     try {
+      const { currentProjectId, currentProjectTitle } = useStore.getState()
+      const cleanName = (currentProjectTitle || '').trim().replace(/[\\/:*?"<>|]/g, '_') || 'smart-alliance'
+      const filename = `${cleanName}.json`
+      const appBridge = (window as any)?.go?.main?.App
+      if (appBridge?.ExportProjectToFile) {
+        await appBridge.ExportProjectToFile(currentProjectId || '', filename)
+        return
+      }
       const data = await api.exportCanvas()
-      const json = JSON.stringify(data, null, 2)
-      const blob = new Blob([json], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      const dateStr = new Date().toISOString().slice(0, 10)
-      a.download = `smart-alliance-${dateStr}.json`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+      const json = JSON.stringify(data)
+      const { saveJSONFile } = await import('../utils/export')
+      await saveJSONFile(json, filename)
     } catch (err) {
       console.error('导出失败:', err)
+    }
+  }
+
+  const handleExportBundle = async () => {
+    try {
+      const { currentProjectId, currentProjectTitle } = useStore.getState()
+      const appBridge = (window as any)?.go?.main?.App
+      if (appBridge?.ExportAssetsBundle) {
+        await appBridge.ExportAssetsBundle(currentProjectId || '', currentProjectTitle || 'smart-alliance', [])
+      } else {
+        await handleExportCanvas()
+      }
+    } catch (err) {
+      console.error('导出素材包失败:', err)
     }
   }
 
@@ -291,6 +306,14 @@ export default function Toolbar() {
 
             <button
               className="icon-tool-btn"
+              onClick={handleExportBundle}
+              title="导出分类素材包 (文档/图片/视频/音频 + JSON)"
+            >
+              <FolderDown size={15} />
+            </button>
+
+            <button
+              className="icon-tool-btn"
               onClick={() => setImportOpen(true)}
               title="导入整板数据"
             >
@@ -414,6 +437,16 @@ export default function Toolbar() {
                   >
                     <Download size={14} />
                     <span>导出整板 JSON</span>
+                  </button>
+                  <button
+                    className="more-action-btn"
+                    onClick={() => {
+                      setMoreMenuOpen(false)
+                      handleExportBundle()
+                    }}
+                  >
+                    <FolderDown size={14} />
+                    <span>导出分类素材包</span>
                   </button>
                   <button
                     className="more-action-btn"

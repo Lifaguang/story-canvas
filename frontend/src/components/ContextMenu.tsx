@@ -4,7 +4,6 @@ import { Download, FileText, Upload, MessageSquare, Film, FolderOpen, Save, Penc
 import { useStore } from '../store'
 import { api } from '../api'
 import { canvasHistoryApi } from './Canvas'
-import { collectExportData, downloadExportJSON } from '../utils/export'
 import { getStoredGroupId, sortGroupsFirst } from '../utils/parse'
 import { GROUP_PAD_X, GROUP_PAD_TOP, GROUP_PAD_BOTTOM, GROUP_MIN_W, GROUP_MIN_H, pickDistinctGroupColor, findFreeCanvasSlot } from '../utils/placement'
 import { getNodeBounds, resolveEnclosingGroupId, computeGroupExpansionUpdates, applyGroupRectMap } from '../utils/position'
@@ -402,7 +401,7 @@ export default function ContextMenu() {
           type: createdNode.type || kind,
           position: { x: createdNode.x ?? pos.x, y: createdNode.y ?? pos.y },
           data: { ...parsedData, title: createdNode.title || defaultTitle, collapsed: false, group_id: targetGroupId },
-          style: { width: w, height: h },
+          style: { width: createdNode.width || w, height: createdNode.height || h },
         }
         // 新素材首次上传时先预热并解码 ?type=thumb 到 WebKit 缓存，避免节点挂载后空白闪一帧再出图
         if ((kind === 'image' || kind === 'video') && typeof parsedData.url === 'string' && parsedData.url) {
@@ -761,10 +760,36 @@ export default function ContextMenu() {
             )}
 
             {isGroup && (
-              <button className="bubble-capsule-island ungroup" onClick={handleUngroup}>
-                <Ungroup size={15} />
-                <span>仅解散分组</span>
-              </button>
+              <>
+                <button className="bubble-capsule-island ungroup" onClick={handleUngroup}>
+                  <Ungroup size={15} />
+                  <span>仅解散分组</span>
+                </button>
+                {(window as any)?.go?.main?.App?.ExportAssetsBundle && (
+                  <button
+                    className="bubble-capsule-island export"
+                    onClick={async () => {
+                      const gid = contextMenu.nodeId
+                      if (!gid) return
+                      setContextMenu(null)
+                      const allNodes = getNodes()
+                      const memberIds = allNodes
+                        .filter(n => getStoredGroupId(n) === gid)
+                        .map(n => n.id)
+                      const exportIds = Array.from(new Set([gid, ...memberIds]))
+                      const { currentProjectId, currentProjectTitle } = useStore.getState()
+                      await (window as any).go.main.App.ExportAssetsBundle(
+                        currentProjectId || '',
+                        currentProjectTitle || 'smart-alliance',
+                        exportIds,
+                      )
+                    }}
+                  >
+                    <FolderOpen size={15} />
+                    <span>导出选中</span>
+                  </button>
+                )}
+              </>
             )}
 
             <button className="bubble-capsule-island danger" onClick={deleteNode}>
@@ -780,21 +805,25 @@ export default function ContextMenu() {
               <FolderOpen size={15} />
               <span>组合为组</span>
             </button>
-            <button
-              className="bubble-capsule-island export"
-              onClick={async () => {
-                const ids = contextMenu.boxNodeIds || []
-                if (ids.length === 0) return
-                setContextMenu(null)
-                const allNodes = getNodes()
-                const allEdges = (await api.getCanvas()).edges
-                const data = await collectExportData(ids, allNodes, allEdges)
-                downloadExportJSON(data)
-              }}
-            >
-              <Download size={15} />
-              <span>导出选中 ({contextMenu.boxNodeIds?.length || 0})</span>
-            </button>
+            {(window as any)?.go?.main?.App?.ExportAssetsBundle && (
+              <button
+                className="bubble-capsule-island export"
+                onClick={async () => {
+                  const ids = contextMenu.boxNodeIds || []
+                  if (ids.length === 0) return
+                  setContextMenu(null)
+                  const { currentProjectId, currentProjectTitle } = useStore.getState()
+                  await (window as any).go.main.App.ExportAssetsBundle(
+                    currentProjectId || '',
+                    currentProjectTitle || 'smart-alliance',
+                    ids,
+                  )
+                }}
+              >
+                <FolderOpen size={15} />
+                <span>导出选中 ({contextMenu.boxNodeIds?.length || 0})</span>
+              </button>
+            )}
           </>
         )}
       </div>

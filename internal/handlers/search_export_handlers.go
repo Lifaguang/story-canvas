@@ -155,6 +155,8 @@ func (h *RouterHandler) handleExportCanvas(w http.ResponseWriter, r *http.Reques
 	var fullConvs []models.Conversation
 	assetsMap := make(map[string]string)
 
+	includeAssets := r.URL.Query().Get("assets") != "0"
+
 	for _, n := range nodes {
 		if doc, _ := database.GetDocByNodeID(projectDB, n.ID); doc != nil {
 			fullDocs = append(fullDocs, *doc)
@@ -162,7 +164,7 @@ func (h *RouterHandler) handleExportCanvas(w http.ResponseWriter, r *http.Reques
 		if conv, _ := database.GetConvByNodeID(projectDB, n.ID); conv != nil {
 			fullConvs = append(fullConvs, *conv)
 		}
-		if n.Type == "image" || n.Type == "ai_image" {
+		if includeAssets && (n.Type == "image" || n.Type == "ai_image") {
 			fileName := extractAssetFileFromNodeData(n.Data)
 			if fileName != "" {
 				if _, exists := assetsMap[fileName]; !exists {
