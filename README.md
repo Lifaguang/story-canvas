@@ -84,7 +84,7 @@ wails build
 
 ```bash
 mkdir -p ~/.gemini/config/skills ~/.agents/skills
-for name in smart-alliance story-canvas-consistency-prep; do
+for name in smart-alliance smart-alliance-consistency-prep; do
   ln -sfn "$(pwd)/skills/$name" "$HOME/.gemini/config/skills/$name"
   ln -sfn "$(pwd)/skills/$name" "$HOME/.agents/skills/$name"
 done

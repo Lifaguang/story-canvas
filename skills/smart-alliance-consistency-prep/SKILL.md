@@ -1,5 +1,5 @@
 ---
-name: story-canvas-consistency-prep
+name: smart-alliance-consistency-prep
 description: >-
   Enforce multi-character height calibration, ambient scene lighting/RGB matching,
   single-view/framing-matched turnaround cropping, and canonical scene anchoring
@@ -21,8 +21,8 @@ Prevents the four most common multi-shot visual consistency failures in Smart Al
 
 ## Dependencies
 
-- **`smart-alliance`** (`/home/guang/smart-alliance/skills/smart-alliance/SKILL.md`): Provides `sc-agent.mjs` canvas operations, two-step keyframe compositing, and ComfyUI `gen-image` / `gen-video`.
-- **`h3-prompt-writing`** (`/home/guang/smart-alliance/skills/h3-prompt/h3-prompt-writing/SKILL.md`): Provides 6-section `Ref2VA` prompt formatting for `MiniMax_H3_mr`.
+- **`smart-alliance`** (`$SMART_ALLIANCE_DIR/skills/smart-alliance/SKILL.md`): Provides `sc-agent.mjs` canvas operations, two-step keyframe compositing, and ComfyUI `gen-image` / `gen-video`.
+- **`h3-prompt-writing`** (`$SMART_ALLIANCE_DIR/skills/h3-prompt/h3-prompt-writing/SKILL.md`): Provides 6-section `Ref2VA` prompt formatting for `MiniMax_H3_mr`.
 - **`uv`**: Required to run `scripts/asset_prep.py` via `uv run`.
 
 ## Quick Start
@@ -30,8 +30,10 @@ Prevents the four most common multi-shot visual consistency failures in Smart Al
 Always run the mandatory inspection & calibration gate before two-step character swaps or multi-character `gen-video` calls:
 
 ```bash
+export SMART_ALLIANCE_DIR="${SMART_ALLIANCE_DIR:-$HOME/smart-alliance}"
+
 # 1. Inspect character sheet pixel heights and RGB gap vs. canonical scene
-uv run /home/guang/smart-alliance/skills/story-canvas-consistency-prep/scripts/asset_prep.py \
+uv run $SMART_ALLIANCE_DIR/skills/smart-alliance-consistency-prep/scripts/asset_prep.py \
   inspect-sheets \
   --sheets "/path/to/charA.png,/path/to/charB.png" \
   --scene "/path/to/scene00.png" \
@@ -39,7 +41,7 @@ uv run /home/guang/smart-alliance/skills/story-canvas-consistency-prep/scripts/a
   --output /tmp/sc-prep/inspect.json
 
 # 2. Calibrate shorter character sheet to exact physical height ratio (e.g. 1.58m vs 1.65m)
-uv run /home/guang/smart-alliance/skills/story-canvas-consistency-prep/scripts/asset_prep.py \
+uv run $SMART_ALLIANCE_DIR/skills/smart-alliance-consistency-prep/scripts/asset_prep.py \
   calibrate-height \
   --ref-sheet "/path/to/charA.png" \
   --target-sheet "/path/to/charB.png" \
@@ -57,14 +59,14 @@ All programmatic preprocessing is handled by `scripts/asset_prep.py` (invoked wi
 ### `inspect-sheets`
 Measures each turnaround sheet's thirds (`front`, `side`, `back`) bounding boxes, height ratios, and mean RGB, and compares exposure against `--scene`.
 ```bash
-uv run /home/guang/smart-alliance/skills/story-canvas-consistency-prep/scripts/asset_prep.py \
+uv run $SMART_ALLIANCE_DIR/skills/smart-alliance-consistency-prep/scripts/asset_prep.py \
   inspect-sheets --sheets "a.png,b.png" --scene "scene.png" --bg-threshold 12.0 --output /tmp/sc-prep/inspect.json
 ```
 
 ### `calibrate-height`
 Scales `--target-sheet` (the shorter character) proportionally to `--target-height / --ref-height` relative to `--ref-sheet`, aligns feet onto the exact same baseline on a seamless grain-matched canvas, and outputs the calibrated sheet PNG.
 ```bash
-uv run /home/guang/smart-alliance/skills/story-canvas-consistency-prep/scripts/asset_prep.py \
+uv run $SMART_ALLIANCE_DIR/skills/smart-alliance-consistency-prep/scripts/asset_prep.py \
   calibrate-height --ref-sheet "a.png" --target-sheet "b.png" \
   --ref-height 1.65 --target-height 1.58 --bg-threshold 12.0 \
   --out-image /tmp/sc-prep/b_cal.png --output /tmp/sc-prep/cal.json
@@ -73,7 +75,7 @@ uv run /home/guang/smart-alliance/skills/story-canvas-consistency-prep/scripts/a
 ### `match-lighting`
 Applies a warm/ambient gamma curve and bounded per-channel RGB scaling toward `--scene` so reference sheets (or bright upward sky scenes like `S01`) blend naturally into courtyard shadows without bright white glare.
 ```bash
-uv run /home/guang/smart-alliance/skills/story-canvas-consistency-prep/scripts/asset_prep.py \
+uv run $SMART_ALLIANCE_DIR/skills/smart-alliance-consistency-prep/scripts/asset_prep.py \
   match-lighting --input "/tmp/sc-prep/charA.png" --scene "/path/to/scene00.png" \
   --strength 0.85 --gamma 1.10 \
   --out-image /tmp/sc-prep/charA_warm.png --output /tmp/sc-prep/lit_a.json
@@ -85,7 +87,7 @@ Splits or reframes reference sheets to match the exact shot camera angle and sca
 - `--mode upper --upper-ratio 0.56`: Crops waist-up upper body so close-up edits do not zoom out to full body.
 - `--mode distant --scale-ratio 0.16`: Places a shrunk back/distant figure on a matched blank canvas so wide-shot edits do not enlarge distant figures.
 ```bash
-uv run /home/guang/smart-alliance/skills/story-canvas-consistency-prep/scripts/asset_prep.py \
+uv run $SMART_ALLIANCE_DIR/skills/smart-alliance-consistency-prep/scripts/asset_prep.py \
   crop-views --input /tmp/sc-prep/charB_warm.png --mode thirds \
   --out-dir /tmp/sc-prep/views --output /tmp/sc-prep/crop_b.json
 ```

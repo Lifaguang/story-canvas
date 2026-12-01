@@ -208,7 +208,7 @@ Smart Alliance 内置了面向本地 AI 助手的环回直连通道（`127.0.0.1
   * 新项目开工前建议先在画布建一张「全局视觉规范」文档卡（锁定画幅 `16:9` / `9:16`、画风基调、默认视频时长与加速开关），并将节点按「角色资产」「场景与道具」「剧本分镜」「视频成片」分 Group、统一标题前缀（如 `角色-主角-定妆`、`场景-雨夜巷口`、`S01-推镜对话`），便于 Agent 通过 `canvas --summary` 精准连线不出错。
 * **多角色身高标定、光影同调与母版空镜一致性门禁**：
   * 凡涉及**多角色同框、三视图替换或同场景多机位衍生**，先锁定一张母版空镜（`场景00`）并通过 `image_edit` 同源衍生其他视角、严控植物与建筑风格统一，且采用「先占位锁比例与光影 → 再替换人物特征」两步法；
-  * 同时自动联动 [`skills/story-canvas-consistency-prep/SKILL.md`](../skills/story-canvas-consistency-prep/SKILL.md)，通过 `uv run ./skills/story-canvas-consistency-prep/scripts/asset_prep.py` 完成空白底身高像素标定（`inspect-sheets` / `calibrate-height`）、参考图与目标场景色温/明暗同调（`match-lighting`）以及按景别单视角裁切（`crop-views`: `thirds` / `upper` / `distant`），彻底避免“人物发亮贴片、比例倒挂、侧背/近远景走形”。
+  * 同时自动联动 [`skills/smart-alliance-consistency-prep/SKILL.md`](../skills/smart-alliance-consistency-prep/SKILL.md)，通过 `uv run ./skills/smart-alliance-consistency-prep/scripts/asset_prep.py` 完成空白底身高像素标定（`inspect-sheets` / `calibrate-height`）、参考图与目标场景色温/明暗同调（`match-lighting`）以及按景别单视角裁切（`crop-views`: `thirds` / `upper` / `distant`），彻底避免“人物发亮贴片、比例倒挂、侧背/近远景走形”。
 
 ### 2. 常用 CLI 命令速查
 ```bash
@@ -260,10 +260,10 @@ node ./scripts/sc-agent.mjs gen-video \
 
 ### 3. 迁移到其他电脑部署
 1. **克隆仓库与迁移数据**：克隆本仓库，若需保留历史画布与媒体资产，拷贝 `./data/` 目录即可；也可在客户端使用「导出整板」导出包含资产的 JSON 包，再在新环境「导入整板」（Linux 源码环境部署步骤详见 [`USER_SETUP.md`](../USER_SETUP.md)）。
-2. **一键挂载全部 Skill 技能文件**（含 `smart-alliance`、`story-canvas-consistency-prep` 与 `h3-prompt` 下全部 9 个子技能；`asset_prep.py` 依赖 [`uv`](https://docs.astral.sh/uv/)）：
+2. **一键挂载全部 Skill 技能文件**（含 `smart-alliance`、`smart-alliance-consistency-prep` 与 `h3-prompt` 下全部 9 个子技能；`asset_prep.py` 依赖 [`uv`](https://docs.astral.sh/uv/)）：
    ```bash
    mkdir -p ~/.gemini/config/skills ~/.agents/skills
-   for name in smart-alliance story-canvas-consistency-prep; do
+   for name in smart-alliance smart-alliance-consistency-prep; do
      ln -sfn "$(pwd)/skills/$name" "$HOME/.gemini/config/skills/$name"
      ln -sfn "$(pwd)/skills/$name" "$HOME/.agents/skills/$name"
    done
